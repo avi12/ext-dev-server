@@ -4,6 +4,7 @@
 //! events relayed worlds listen to (so the worker wakes for them), and a swapped script's latest
 //! build runs in place of the loaded one, which is aborted where it paused.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,8 +15,11 @@ use tokio::time::timeout;
 use super::protocol::{EvaluationReply, Location, LocationsReply, Paused, SetBreakpointReply};
 use super::relay::{self, PERMISSION_EVENTS};
 use super::{Armed, Shared};
-use crate::driver::cdp::session::tracking::TRACKER;
+use crate::driver::cdp::session::tracking::isolated_ledger;
+use crate::driver::ledger;
 use crate::error::{Error, Result};
+use crate::refresh::{PageRefresh, Script};
+use crate::swap::SwapOrder;
 
 /// The background's script, as WXT builds it.
 pub(super) const BACKGROUND_PATH: &str = "/background.js";
@@ -23,11 +27,59 @@ const INSTRUMENTATION_REASON: &str = "instrumentation";
 /// How long a script may take from its pause to its first statement.
 const FIRST_STATEMENT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// What runs as a script starts: something before it, and something in its place.
+/// What runs as a script starts: something before it, something in its place, and something
+/// after that.
 struct Start {
     file: String,
     prelude: Option<String>,
     replacement: Option<String>,
+    postlude: Option<String>,
+}
+
+/// Tells apart the copies of an injected script started from one build, since the extension may
+/// inject it into one document again.
+static NEXT_START: AtomicU64 = AtomicU64::new(1);
+const START_QUERY: &str = "start";
+
+/// The latest build of a starting content script: an isolated copy keeps a ledger of what it
+/// leaves running, and a copy of a script the extension injects into the page's own world releases
+/// the copies already there, before or after it runs as the project's swap order says.
+fn content_start(origin: &str, refresh: &PageRefresh, file: &str) -> Result<Option<Start>> {
+    let of_file = |scripts: &[Script]| scripts.iter().find(|script| script.file == file).cloned();
+    if let Some(script) = of_file(&refresh.isolated_scripts) {
+        let install = isolated_ledger(Some(origin), refresh)?;
+        let begin = ledger::begin(&script.copy)?;
+        return Ok(Some(Start {
+            file: file.to_owned(),
+            prelude: Some(format!("{install}\n;{begin}")),
+            replacement: Some(script.source),
+            postlude: None,
+        }));
+    }
+    if let Some(script) = of_file(&refresh.injected_scripts) {
+        let start = NEXT_START.fetch_add(1, Ordering::Relaxed);
+        let unique = format!("&{START_QUERY}={start}");
+        let copy = format!("{}{unique}", script.copy);
+        let is_new_first = refresh.swap.order == SwapOrder::NewFirst;
+        let release = ledger::release(Some(file), is_new_first.then_some(copy.as_str()))?;
+        let (prelude, postlude) = if is_new_first {
+            (None, Some(release))
+        } else {
+            (Some(release), None)
+        };
+        return Ok(Some(Start {
+            file: file.to_owned(),
+            prelude,
+            replacement: Some(format!("{}{unique}", script.source)),
+            postlude,
+        }));
+    }
+    Ok(refresh.script_source(file).map(|source| Start {
+        file: file.to_owned(),
+        prelude: None,
+        replacement: Some(source.to_owned()),
+        postlude: None,
+    }))
 }
 
 fn plan(shared: &Shared, session: &str, paused: &Paused) -> Result<Option<(Start, String)>> {
@@ -41,35 +93,30 @@ fn plan(shared: &Shared, session: &str, paused: &Paused) -> Result<Option<(Start
     let state = shared.state();
     let is_background =
         state.worker.as_deref() == Some(session) && script.url.ends_with(BACKGROUND_PATH);
-    let replacement = state
-        .swapped
-        .as_ref()
-        .and_then(|refresh| refresh.script_source(file))
-        .map(str::to_owned);
-    let prelude = if is_background {
+    let start = if is_background {
         let events = state
             .events
             .iter()
             .map(String::as_str)
             .chain(PERMISSION_EVENTS);
-        Some(relay::worker_prelude(events)?)
+        let replacement = state
+            .swapped
+            .as_ref()
+            .and_then(|refresh| refresh.script_source(file))
+            .map(str::to_owned);
+        Some(Start {
+            file: file.to_owned(),
+            prelude: Some(relay::worker_prelude(events)?),
+            replacement,
+            postlude: None,
+        })
     } else {
-        // An isolated copy the dev server starts keeps a record of what it leaves running
-        let is_isolated = state.swapped.as_ref().is_some_and(|refresh| {
-            refresh
-                .isolated_scripts
-                .iter()
-                .any(|script| script.file == file)
-        });
-        (is_isolated && replacement.is_some()).then(|| TRACKER.to_owned())
+        match &state.swapped {
+            Some(refresh) => content_start(&shared.extension.origin, refresh, file)?,
+            None => None,
+        }
     };
-    let start = Start {
-        file: file.to_owned(),
-        prelude,
-        replacement,
-    };
-    let is_needed = start.prelude.is_some() || start.replacement.is_some();
-    Ok(is_needed.then(|| (start, script.script_id.clone())))
+    Ok(start.map(|start| (start, script.script_id.clone())))
 }
 
 /// Breaks on the script's first top-level statement and waits there.
@@ -139,6 +186,7 @@ async fn start(shared: &Shared, session: &str, start: Start, script_id: String) 
         file,
         prelude,
         replacement,
+        postlude,
     } = start;
     if let Some(prelude) = prelude {
         evaluate_on_frame(shared, session, &frame.call_frame_id, &prelude).await?;
@@ -147,6 +195,9 @@ async fn start(shared: &Shared, session: &str, start: Start, script_id: String) 
         match evaluate_on_frame(shared, session, &frame.call_frame_id, &replacement).await {
             Ok(()) => tracing::info!("Swapped the latest {file} in as it started"),
             Err(error) => tracing::warn!("the swapped {file} threw as it started: {error}"),
+        }
+        if let Some(postlude) = postlude {
+            evaluate_on_frame(shared, session, &frame.call_frame_id, &postlude).await?;
         }
         // The loaded copy is aborted where it paused, before its first statement. Not awaited: the
         // termination lands only once the script runs again

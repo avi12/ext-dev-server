@@ -8,6 +8,7 @@ pub mod driver;
 pub mod error;
 pub mod orchestrator;
 pub mod refresh;
+pub mod swap;
 pub mod types;
 
 pub use error::{Error, Result};

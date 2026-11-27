@@ -32,8 +32,9 @@ use self::protocol::{
     AttachedToTarget, BindingCalled, DetachedFromTarget, Paused, ATTACHED_EVENT, BINDING_EVENT,
     DETACHED_EVENT, PAUSED_EVENT,
 };
-use crate::content_scripts::HostAccess;
+use crate::content_scripts::{HostAccess, World};
 use crate::driver::cdp::http;
+use crate::driver::ledger;
 use crate::error::Result;
 use crate::refresh::PageRefresh;
 use crate::types::Port;
@@ -156,6 +157,23 @@ fn auto_attach_params() -> Value {
     })
 }
 
+/// Has every document of a page or frame keep a ledger in its own world from its first script on,
+/// so the extension's copies there are known from the start.
+fn keep_page_ledger(shared: &Shared, session: &str, loaded: &PageRefresh) {
+    let origin = Some(shared.extension.origin.as_str());
+    let source = match ledger::install(origin, World::Main, &loaded.swap.restored_globals) {
+        Ok(source) => source,
+        Err(error) => {
+            tracing::warn!("a page was left without a ledger: {error}");
+            return;
+        }
+    };
+    // The page agent injects the script into new documents only while it is enabled
+    shared.notify(session, "Page.enable", &json!({}));
+    let script = json!({ "source": source, "runImmediately": true });
+    shared.notify(session, "Page.addScriptToEvaluateOnNewDocument", &script);
+}
+
 fn on_attached(shared: &Shared, event: AttachedToTarget) {
     let AttachedToTarget {
         session_id: session,
@@ -169,15 +187,19 @@ fn on_attached(shared: &Shared, event: AttachedToTarget) {
     if is_document {
         // Frames in another process are targets of their own
         shared.notify(&session, "Target.setAutoAttach", &auto_attach_params());
-        let is_instrumented = {
+        let is_extension_page = target_info.url.starts_with(&shared.extension.origin);
+        let (is_instrumented, loaded) = {
             let mut state = shared.state();
             state
                 .documents
                 .insert(session.clone(), target_info.target_id);
-            state.is_instrumented
+            (state.is_instrumented, Arc::clone(&state.loaded))
         };
         if is_instrumented {
             shared.instrument(&session, true);
+        }
+        if loaded.swap.is_ledger_kept() && !is_extension_page {
+            keep_page_ledger(shared, &session, &loaded);
         }
     }
     if is_own_worker {
@@ -333,6 +355,11 @@ async fn run(
     }
 }
 
+/// Where the extension `id` serves its files from.
+pub(super) fn origin_of(id: &str) -> String {
+    format!("chrome-extension://{id}/")
+}
+
 /// Starts supervising the browser on `port` for the extension `id` named `name`, which the browser
 /// loaded as `loaded`. It runs until the returned sender is dropped or the browser goes away.
 pub async fn spawn(
@@ -351,7 +378,7 @@ pub async fn spawn(
         port,
         extension: Extension {
             id: id.to_owned(),
-            origin: format!("chrome-extension://{id}/"),
+            origin: origin_of(id),
             name: name.to_owned(),
         },
         state: Mutex::new(State {

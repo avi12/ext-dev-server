@@ -3,6 +3,7 @@
 //! permission or code.
 
 pub mod cdp;
+mod ledger;
 mod net;
 pub mod rdp;
 
@@ -12,6 +13,7 @@ use std::time::Duration;
 
 use crate::error::Result;
 use crate::refresh::{PageRefresh, Script};
+use crate::swap::SwapSettings;
 
 /// A page that stops answering can't hold up the refresh of the others.
 const PAGE_REFRESH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -30,8 +32,13 @@ pub trait BrowserDriver: Send + Sync {
     /// one the extension was loaded with, or lets them run the loaded one again.
     fn intercept_loads(&self, swapped: Option<Arc<PageRefresh>>);
 
-    /// Swaps the rebuilt background into its running worker; tells whether one was running.
-    fn swap_background(&self, background: &Script) -> impl Future<Output = Result<bool>> + Send;
+    /// Swaps the rebuilt background into its running worker as `swap` says; tells whether one was
+    /// running.
+    fn swap_background(
+        &self,
+        background: &Script,
+        swap: &SwapSettings,
+    ) -> impl Future<Output = Result<bool>> + Send;
 
     /// Draws the rebuilt icons on the toolbar; tells whether the background was running to do it.
     fn redraw_icon(&self) -> impl Future<Output = Result<bool>> + Send;
