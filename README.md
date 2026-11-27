@@ -14,6 +14,7 @@ It never touches the extension's source, its build config or the built manifest.
     "dev:edge": "bun run devtool dev --edge",
     "dev:opera": "bun run devtool dev --opera",
     "dev:firefox": "bun run devtool dev --firefox",
+    "dev:android": "bun run devtool dev --android",
     "devtool": "cargo run --release --quiet --manifest-path node_modules/ext-dev-server/Cargo.toml --target-dir node_modules/.cache/ext-dev-server --bin devtool --"
   },
   "devDependencies": {
@@ -51,13 +52,23 @@ env = { MY_FLAG = "1" }
 chrome = 9333
 edge = 9336
 opera = 9340
+
+[android]  # Firefox for Android, for `devtool dev --android`
+package = "org.mozilla.fenix"                  # the app: org.mozilla.fenix (Nightly, the default), org.mozilla.firefox (release), org.mozilla.firefox_beta
+start-url = "https://m.youtube.com"            # defaults to the start-url above
 ```
 
 `<BROWSER>_PATH` (e.g. `EDGE_PATH`) points at a browser installed somewhere unusual, `LANG` sets the browser's language, and each session logs to `.dev-logs/<browser>.log`. Add `user-profiles/` and `.dev-logs/` to the project's `.gitignore`.
 
+### Firefox for Android
+
+`devtool dev --android` runs the extension in Firefox for Android on a phone or emulator. Turn on USB debugging on the device and **Settings > Remote debugging via USB** in Firefox. adb is found on `PATH`, else under `ANDROID_HOME`/`ANDROID_SDK_ROOT`, else in Android Studio's default SDK. With one device connected it is used; with several, pick one with `--android-serial <serial>` as `adb devices` lists it.
+
+The app's own profile is used, nothing is cloned. For the session the server sets `media.volume_scale` to 0 (muted) and grants MV3 host access by default over RDP, and puts both back when it stops; a session that dies without stopping leaves the phone's Firefox muted until `media.volume_scale` is reset in `about:config`. Stopping the server leaves Firefox running, with the temporary add-on installed until Firefox restarts. The build is mirrored under `/data/local/tmp/devtool/<add-on id>/` (only changed files cross the cable) and each install is a fresh copy at a new path, since Firefox keeps serving what it first read from a path.
+
 ## What swaps, per browser
 
-| Output | Chrome, Edge, Opera | Firefox |
+| Output | Chrome, Edge, Opera | Firefox, Firefox for Android |
 | --- | --- | --- |
 | Content scripts (main and isolated world), CSS | Swapped into every open frame, and into pages that open later | Main world and CSS swapped (top frame); the isolated world reinstalls the add-on |
 | Background | Swapped inside the running service worker | Reinstalls the add-on |
