@@ -102,6 +102,28 @@ type = "yt-navigate-finish"
 
 On Firefox the web console reaches the top frame's page world only: the ledger (installed at the first swap, so the copy loaded before it is unknown and any add-on's calls count), `cleanup-selectors`, `replay-events` for main-world scripts, `reload-tabs-for` and `injected-scripts` work there; the isolated world and the background reinstall the add-on as before, so `order` applies to the main world, and `rerun-after-background-swap` and `fire-installed-event` have nothing to act on.
 
+### Keeping long-running jobs alive
+
+An extension that runs long jobs in the background (a download, an export, a sync) tells the server how to see one running, and no save cuts it off:
+
+```toml
+[jobs]
+# Evaluated in the background (or, while it sleeps, one of the extension's pages): truthy, or a
+# promise of truthy, while a job runs. A function is called first
+busy-when = "chrome.storage.local.get('statusProgress').then(({ statusProgress = {} }) => Object.values(statusProgress).some(entry => entry.isDownloading))"
+pages = ["download-worker.html"]  # pages the jobs run in; the [pages] keep-alive pages always count
+idle-check-ms = 2000              # how often a held change asks whether the jobs ended (default 2000)
+max-hold-minutes = 30             # a change held this long is applied anyway, cutting the job off (default 30)
+```
+
+After each rebuild the server asks the expression once. While a job runs:
+
+- **Held until the jobs end**: the background swap (the job's in-memory state lives in the running copy), an extension reload (a manifest change, or on Firefox any background, isolated-world or icon change) and every reload or close of the pages the jobs run in. They are applied together, from the latest build, the moment the expression turns falsy, and the log says what waits and when it goes in
+- **Applied at once**: content scripts in both worlds, stylesheets and every other extension page (the popup, options), which read the job's progress from storage as before
+- Only while something is held does the server ask again, every `idle-check-ms`; with nothing held it asks nothing between saves
+
+Not covered yet: a held background is not swapped in place while the job runs (the job's module state is not handed to the new copy, since a minified build names it differently in each build), and a change that has to apply anyway (`max-hold-minutes`) cuts the job off with no replay of its requests.
+
 `<BROWSER>_PATH` (e.g. `EDGE_PATH`) points at a browser installed somewhere unusual, `LANG` sets the browser's language, and each session logs to `.dev-logs/<browser>.log`. Add `user-profiles/` and `.dev-logs/` to the project's `.gitignore`.
 
 ### Firefox for Android
