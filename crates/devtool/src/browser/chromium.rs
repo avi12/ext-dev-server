@@ -32,6 +32,8 @@ const OPERA_LINUX_BINARY: &str = "opera";
 #[derive(Deserialize)]
 struct ManifestName {
     name: String,
+    /// Present on a theme.
+    theme: Option<serde_json::Value>,
 }
 
 fn version_numbers(name: &str) -> Option<Vec<u64>> {
@@ -111,7 +113,7 @@ pub(crate) async fn launch(launch: Launch<'_>) -> Result<(Child, CdpClient)> {
     } = launch;
     profile::chromium::setup(profile_directory, browser, environment)?;
     let manifest = std::fs::read_to_string(extension_directory.join(MANIFEST_FILE))?;
-    let ManifestName { name } = serde_json::from_str(&manifest)?;
+    let ManifestName { name, theme } = serde_json::from_str(&manifest)?;
     let is_opera = browser == Browser::Opera;
     let port = claim_port(project.port(browser), "debug")?;
     let mut command = Command::new(find_binary(browser, environment)?);
@@ -127,6 +129,14 @@ pub(crate) async fn launch(launch: Launch<'_>) -> Result<(Child, CdpClient)> {
         .arg("--disable-blink-features=AutomationControlled")
         .args(language_argument(environment))
         .args(&project.chromium_args);
+    if theme.is_some() {
+        // The profile is seeded from the real one, whose own installed theme the browser would
+        // otherwise put back over the developed one moments after each repaint
+        command.arg(format!(
+            "--disable-extensions-except={}",
+            extension_directory.display()
+        ));
+    }
     if is_opera {
         // An Opera without the pipe's load command still sideloads from the command line
         command.arg(format!(
@@ -145,15 +155,13 @@ pub(crate) async fn launch(launch: Launch<'_>) -> Result<(Child, CdpClient)> {
     } = pipe::launch(command, extension_directory, &project.start_url).await?;
     log_event(&format!("{} debug port {}", browser.name(), port.get()));
     let client = CdpClient::new(port, name, loader);
+    let loaded = PageRefresh::read(extension_directory, project.swap.settings())?;
     match outcome {
+        // A theme runs no script, so there is no load to hold
+        Ok(_extension_id) if loaded.is_theme => Ok((process, client)),
         Ok(extension_id) => Ok((
             process,
-            client
-                .supervising_loads(
-                    &extension_id,
-                    PageRefresh::read(extension_directory, project.swap.settings())?,
-                )
-                .await?,
+            client.supervising_loads(&extension_id, loaded).await?,
         )),
         Err(error) if is_opera => {
             log_event(&format!(

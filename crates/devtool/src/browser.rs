@@ -57,6 +57,28 @@ impl Browser {
             Self::Firefox | Self::FirefoxAndroid => "firefox",
         }
     }
+
+    /// How the browser takes an extension theme (a manifest `theme` key), the one place that says
+    /// which browsers can apply one.
+    pub const fn theme_support(self) -> ThemeSupport {
+        match self {
+            Self::Chrome | Self::Edge => ThemeSupport::Chromium,
+            Self::Firefox => ThemeSupport::Firefox,
+            Self::Opera | Self::FirefoxAndroid => ThemeSupport::None,
+        }
+    }
+}
+
+/// How a browser takes an extension theme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThemeSupport {
+    /// Loaded again over the debugging pipe, which rebuilds its theme pack and repaints; the
+    /// native repaint library can be loaded into it on Windows.
+    Chromium,
+    /// Installed again as a temporary add-on, which replaces the running theme in place.
+    Firefox,
+    /// The browser can't apply extension themes at all.
+    None,
 }
 
 /// What a launch needs.

@@ -45,6 +45,7 @@ struct Manifest {
     icons: Value,
     #[serde(default)]
     action: Value,
+    theme: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -111,6 +112,8 @@ pub struct PageRefresh {
     pub style_sheets: Vec<(String, String)>,
     /// The manifest as the extension reads it.
     pub manifest: Value,
+    /// Whether the build is a theme: no code, just the manifest's `theme` and its images.
+    pub is_theme: bool,
     /// The extension's own HTML pages.
     pub pages: Vec<ExtensionPage>,
     /// The build output the files are read from.
@@ -206,6 +209,7 @@ impl PageRefresh {
         let manifest: Manifest = serde_json::from_str(&manifest_text)?;
         let mut refresh = Self {
             manifest_stamp: manifest_stamp(&manifest_text)?,
+            is_theme: manifest.theme.is_some(),
             ..Self::default()
         };
         for file in &swap.injected_scripts {

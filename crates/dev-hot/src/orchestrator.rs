@@ -47,6 +47,7 @@ pub trait Builder: Send {
 /// What a build did to the running browser.
 enum Applied {
     Nothing,
+    Repainted,
     Swapped {
         pages: usize,
         extension_pages: usize,
@@ -166,6 +167,11 @@ async fn apply<B: Builder, D: BrowserDriver>(
     let mut build = builder.build().await?;
     if build.changed_files.is_empty() {
         return Ok(Applied::Nothing);
+    }
+    if build.refresh.is_theme {
+        driver.repaint_theme(&build.refresh).await?;
+        running.manifest_stamp = build.refresh.manifest_stamp;
+        return Ok(Applied::Repainted);
     }
     build.refresh = with_registered(driver, build.refresh).await;
     let is_busy = is_busy(driver, &running.jobs).await;
@@ -346,6 +352,7 @@ async fn release_held<D: BrowserDriver>(driver: &D, running: &mut Running) {
 fn report(outcome: Result<Applied>, seconds: f32) {
     match outcome {
         Ok(Applied::Nothing) => tracing::info!("No effective output change ({seconds:.1}s)"),
+        Ok(Applied::Repainted) => tracing::info!("Repainted the theme ({seconds:.1}s)"),
         Ok(Applied::Swapped {
             pages,
             extension_pages,

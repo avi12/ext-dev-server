@@ -9,6 +9,7 @@ mod launcher;
 pub mod process;
 mod profile;
 pub mod project;
+mod theme;
 
 pub use browser::Browser;
 pub use error::{Error, Result};

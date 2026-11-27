@@ -97,6 +97,12 @@ impl BrowserDriver for AndroidDriver {
         })
     }
 
+    /// Never reached: Firefox for Android applies no extension theme, so a theme is refused
+    /// before it launches (`Browser::theme_support`); installing again is the nearest there is.
+    async fn repaint_theme(&self, theme: &PageRefresh) -> dev_hot::Result<()> {
+        self.reload_extension(theme).await
+    }
+
     fn refresh_pages(
         &self,
         refresh: &PageRefresh,

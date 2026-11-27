@@ -4,16 +4,17 @@ use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use dev_hot::orchestrator::{Build, Builder};
-use dev_hot::refresh::PageRefresh;
+use dev_hot::refresh::{PageRefresh, MANIFEST_FILE};
 use dev_hot::swap::SwapSettings;
 use tokio::time::sleep;
 
 use crate::browser::Browser;
 use crate::error::{Error, Result};
 use crate::launcher::log::log_output;
+use crate::launcher::log_event;
 use crate::process::Invocation;
 use crate::project::BuildSettings;
 
@@ -24,6 +25,16 @@ const INLINE_SOURCEMAPS_VARIABLE: &str = "WXT_INLINE_SOURCEMAPS";
 const TRANSIENT_LOCK_MARKERS: [&str; 2] = ["EPERM", "EBUSY"];
 const MAX_BUILD_ATTEMPTS: u32 = 3;
 const BUILD_RETRY_DELAY: Duration = Duration::from_millis(300);
+/// How deep under the project an output folder is looked for (e.g. `dist/chrome-mv3-dev`).
+const OUTPUT_SEARCH_DEPTH: u32 = 3;
+const SKIPPED_FOLDERS: [&str; 6] = [
+    "node_modules",
+    ".git",
+    "user-profiles",
+    "target",
+    ".wxt",
+    "public",
+];
 
 /// Each output file's bytes by its path in the build, written as the manifest names it.
 pub(crate) type Snapshot = BTreeMap<String, Vec<u8>>;
@@ -71,6 +82,42 @@ pub(crate) fn snapshot(directory: &Path) -> Result<Snapshot> {
         }
     }
     Ok(files)
+}
+
+/// Whether a folder can hold a build output: not dependencies, history or the dev server's own.
+fn is_searched_folder(name: &str) -> bool {
+    !SKIPPED_FOLDERS.contains(&name)
+}
+
+/// The newest folder under `project_root`, a few levels down, holding a manifest written since
+/// `since`.
+fn written_output(project_root: &Path, since: SystemTime) -> Option<PathBuf> {
+    let mut newest: Option<(SystemTime, PathBuf)> = None;
+    let mut pending = vec![(project_root.to_path_buf(), 0)];
+    while let Some((folder, depth)) = pending.pop() {
+        let written = std::fs::metadata(folder.join(MANIFEST_FILE))
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .filter(|written| *written >= since);
+        if let Some(written) = written {
+            if newest.as_ref().is_none_or(|(time, _)| written > *time) {
+                newest = Some((written, folder.clone()));
+            }
+        }
+        if depth == OUTPUT_SEARCH_DEPTH {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        let subfolders = entries
+            .filter_map(std::result::Result::ok)
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .filter(|entry| entry.file_name().to_str().is_some_and(is_searched_folder))
+            .map(|entry| (entry.path(), depth + 1));
+        pending.extend(subfolders);
+    }
+    newest.map(|(_time, folder)| folder)
 }
 
 /// The files removed.
@@ -128,6 +175,28 @@ impl ExtensionBuilder {
             }
             attempt += 1;
         }
+    }
+
+    /// The first build; when nothing landed in the configured output folder (a project with its
+    /// own `outDir` and no `devserver.toml`), the folder whose manifest this build wrote is used.
+    pub(super) async fn first_build(&mut self) -> Result<()> {
+        let started = SystemTime::now();
+        self.build_with_lock_retry().await?;
+        if self.output_directory.join(MANIFEST_FILE).is_file() {
+            return Ok(());
+        }
+        let Some(found) = written_output(&self.project_root, started) else {
+            return Err(Error::Build(format!(
+                "the build wrote no {MANIFEST_FILE} in {} - set output-directory and output-template in devserver.toml",
+                self.output_directory.display()
+            )));
+        };
+        log_event(&format!(
+            "The build wrote to {} - using it (set output-directory in devserver.toml to skip the search)",
+            found.display()
+        ));
+        self.output_directory = found;
+        Ok(())
     }
 
     async fn compared_build(&self) -> Result<Build> {

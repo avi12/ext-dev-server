@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use dev_hot::changes::ENV_FILES_MOST_SPECIFIC_FIRST;
 
 pub(crate) use self::chromium::CHROMIUM_PROFILE_NAME;
+#[cfg(windows)]
+pub(crate) use self::processes::confirm_launched_browser;
 pub(crate) use self::processes::stop_on_profile as stop_leftover_instances;
 use crate::browser::Browser;
 use crate::error::Result;

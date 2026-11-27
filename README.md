@@ -63,7 +63,12 @@ keep-alive = ["offscreen.html"]  # left alone unless its own output changed, the
 [android]  # Firefox for Android, for `devtool dev --android`
 package = "org.mozilla.firefox"                # the app: org.mozilla.firefox (release, the default), org.mozilla.firefox_beta, org.mozilla.fenix (Nightly)
 start-url = "https://m.youtube.com"            # defaults to the start-url above
+
+[theme]  # only read for a theme (a manifest `theme` key)
+repaint = "native"  # or "reload": skip the repaint library on Chromium
 ```
+
+Without `output-directory`, a build that writes elsewhere (a WXT `outDir` of its own) is found by the manifest it just wrote. In a monorepo, `--package <folder>` develops one workspace package (`devtool dev --package dark` for `packages/dark`): its own `devserver.toml` wins over the workspace's, and the workspace's other top-level folders are watched too.
 
 ### Extension pages
 
@@ -162,6 +167,18 @@ The app's own profile is used, nothing is cloned. For the session the server set
 | Extension pages (popup, options, side panel...) | Stylesheets swapped in place, otherwise reloaded in place keeping the scroll position, or `hot` | Pages open as tabs: stylesheets swapped or reloaded; `hot` reloads (RDP can't hold a page's requests), and the popup panel and sidebar are not reachable |
 | Manifest keys the browser never reads (version, description...) | Nothing to do | Nothing to do |
 | Any other manifest change | Reloads the extension; open tabs are relinked | Reinstalls the add-on |
+
+## Themes
+
+A theme (a manifest `theme` key and its images, no code) repaints live on every rebuild, with no restart and no tab closing:
+
+| Browser | How |
+| --- | --- |
+| Chrome, Edge | The theme is loaded again over the debugging pipe, which rebuilds its theme pack and repaints every window. The browser starts with every other extension off (`--disable-extensions-except`), since a theme installed in the real profile the dev profile is seeded from would otherwise be put back over the developed one moments after each repaint. On Windows (`repaint = "native"`, the default) a repaint library is then signalled inside the browser: it hands every window of that browser the notifications Windows sends on a system theme change, so the browser's own theme-change handling repaints. It calls no browser function by address, so it works on any build |
+| Firefox | The add-on is installed again, which replaces the running theme in place |
+| Opera, Firefox for Android | Refused up front: neither can apply extension themes |
+
+The repaint library (`crates/theme-native`) is built on first use into the server's own target folder and loaded only into the browser process the server launched, confirmed by its process id and its dev profile in the system's process listing. Each load is a fresh copy under `user-profiles/theme-native/` named after a session token, and its events carry that token and the browser's process id, so nothing reaches another browser. A rebuilt library is swapped in by unloading the old copy (bounded wait) and loading a new one.
 
 ## Develop it
 

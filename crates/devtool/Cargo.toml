@@ -18,6 +18,8 @@ path = "src/main.rs"
 
 [dependencies]
 dev-hot = { path = "../dev-hot" }
+# The theme repaint library's names, and loading it into the browser the server launched
+theme-inject = { path = "../theme-inject" }
 clap = { version = "4", features = ["derive"] }
 tokio = { version = "1", features = [
   "rt-multi-thread",

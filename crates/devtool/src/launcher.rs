@@ -7,6 +7,7 @@ mod sidecar;
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use clap::Args;
@@ -23,10 +24,13 @@ use tokio_util::sync::CancellationToken;
 use self::build::ExtensionBuilder;
 pub use self::log::log_event;
 use self::log::{install_log_layer, open_dev_log};
-use crate::browser::{android, chromium, firefox, Browser, Launch};
-use crate::error::Result;
+use crate::browser::{android, chromium, firefox, Browser, Launch, ThemeSupport};
+use crate::error::{Error, Result};
 use crate::profile::{self, Environment};
-use crate::project::{Project, SidecarSettings};
+use crate::project::{
+    package_root, shared_workspace_paths, Project, SidecarSettings, ThemeRepaint,
+};
+use crate::theme::{NativeRepaint, ThemeDriver};
 
 const WATCH_POLL_INTERVAL: Duration = Duration::from_millis(500);
 /// Doubles as the write-settle window, so a build never reads a half-written source.
@@ -57,9 +61,13 @@ pub struct DevArgs {
     /// The device to use when several are connected, as `adb devices` lists it.
     #[arg(long, requires = "is_android")]
     android_serial: Option<String>,
-    /// The extension project.
+    /// The extension project, or the monorepo holding it.
     #[arg(long, default_value = ".")]
     project_root: PathBuf,
+    /// In a monorepo, the workspace package to develop, by its folder's name (`--package dark`
+    /// for `packages/dark`).
+    #[arg(long)]
+    package: Option<String>,
 }
 
 impl DevArgs {
@@ -80,13 +88,14 @@ impl DevArgs {
     }
 }
 
-fn watch_config(root: &Path, project: &Project) -> WatchConfig {
+fn watch_config(root: &Path, project: &Project, workspace_paths: Vec<RelPath>) -> WatchConfig {
     let paths = project
         .watch
         .iter()
         .map(String::as_str)
         .chain(ENV_FILES_MOST_SPECIFIC_FIRST)
         .map(RelPath::new)
+        .chain(workspace_paths)
         .collect();
     WatchConfig {
         root: root.to_path_buf(),
@@ -141,6 +150,32 @@ impl Session {
     }
 }
 
+/// The repaint library loaded into the Chromium browser just launched, when the theme asks for it.
+async fn native_repaint(
+    is_native: bool,
+    launched_pid: Option<u32>,
+    profile: &Path,
+) -> Option<NativeRepaint> {
+    if !is_native || !cfg!(windows) {
+        return None;
+    }
+    let Some(pid) = launched_pid else {
+        log_event("Native theme repaint is off: the launched browser has no process id");
+        return None;
+    };
+    start_native_repaint(pid, profile).await
+}
+
+#[cfg(windows)]
+async fn start_native_repaint(pid: u32, profile: &Path) -> Option<NativeRepaint> {
+    NativeRepaint::start(pid, profile).await
+}
+
+#[cfg(not(windows))]
+async fn start_native_repaint(_pid: u32, _profile: &Path) -> Option<NativeRepaint> {
+    None
+}
+
 /// Resolves once the browser the server started exits; the process lives as long as the wait.
 async fn exited(mut process: Child) {
     process.wait().await.ok();
@@ -149,11 +184,20 @@ async fn exited(mut process: Child) {
 /// Runs the dev server until the browser closes or Ctrl+C.
 pub async fn run(args: DevArgs) -> Result<()> {
     let browser = args.browser();
-    let project_root = std::path::absolute(&args.project_root)?;
+    let workspace_root = std::path::absolute(&args.project_root)?;
+    let project_root = match &args.package {
+        Some(name) => package_root(&workspace_root, name)?,
+        None => workspace_root.clone(),
+    };
     open_dev_log(&project_root, browser.slug())?;
     install_log_layer()?;
 
-    let project = Project::read(&project_root)?;
+    let project = Project::read_first(&[&project_root, &workspace_root])?;
+    let workspace_paths = if args.package.is_some() {
+        shared_workspace_paths(&workspace_root, &project_root)?
+    } else {
+        Vec::new()
+    };
     let environment = Environment::read(&project_root);
     let profile_directory = profile::directory(&project_root, browser);
     profile::stop_leftover_instances(&profile_directory).await?;
@@ -164,16 +208,25 @@ pub async fn run(args: DevArgs) -> Result<()> {
     ));
     // Watching starts before the build, so a save made while the browser starts is not lost
     let shutdown = CancellationToken::new();
-    let batches = watcher::spawn(watch_config(&project_root, &project), shutdown.clone())?;
-    let extension_directory = project.output_directory(&project_root, browser);
-    let builder = ExtensionBuilder {
+    let watched = watch_config(&project_root, &project, workspace_paths);
+    let batches = watcher::spawn(watched, shutdown.clone())?;
+    let mut builder = ExtensionBuilder {
         project_root: project_root.clone(),
         browser,
         settings: project.build.clone(),
-        output_directory: extension_directory.clone(),
+        output_directory: project.output_directory(&project_root, browser),
         swap: project.swap.settings(),
     };
-    builder.build_with_lock_retry().await?;
+    builder.first_build().await?;
+    let extension_directory = builder.output_directory.clone();
+    let loaded = PageRefresh::read(&extension_directory, project.swap.settings())?;
+    let is_theme = loaded.is_theme;
+    if is_theme && browser.theme_support() == ThemeSupport::None {
+        return Err(Error::Browser(format!(
+            "{} can't apply extension themes",
+            browser.name()
+        )));
+    }
 
     let launch = Launch {
         browser,
@@ -186,7 +239,7 @@ pub async fn run(args: DevArgs) -> Result<()> {
         batches,
         builder,
         loaded: Loaded {
-            refresh: PageRefresh::read(&extension_directory, project.swap.settings())?,
+            refresh: loaded,
             pages: project.page_settings(&project_root, browser),
             jobs: project.jobs.settings(&project.pages.keep_alive),
         },
@@ -208,7 +261,12 @@ pub async fn run(args: DevArgs) -> Result<()> {
             Box::pin(session.serve(browser, exited(process), driver)).await;
         }
         Browser::Chrome | Browser::Edge | Browser::Opera => {
-            let (process, driver) = chromium::launch(launch).await?;
+            let (process, inner) = chromium::launch(launch).await?;
+            let is_native = is_theme && project.theme.repaint == ThemeRepaint::Native;
+            let native = native_repaint(is_native, process.id(), &profile_directory)
+                .await
+                .map(Arc::new);
+            let driver = ThemeDriver { inner, native };
             Box::pin(session.serve(browser, exited(process), driver)).await;
         }
     }

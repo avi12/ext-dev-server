@@ -2,6 +2,7 @@
 //! Every setting has a default, so a project without the file runs as a plain WXT extension.
 
 mod jobs;
+mod workspace;
 
 pub use self::jobs::JobsConfig;
 
@@ -13,6 +14,7 @@ use dev_hot::pages::{PagePolicy, PageSettings};
 use dev_hot::swap::{ReplayEvent, SwapOrder, SwapSettings};
 use serde::Deserialize;
 
+pub use self::workspace::{package_root, shared_workspace_paths};
 use crate::browser::Browser;
 use crate::error::{Error, Result};
 
@@ -23,7 +25,14 @@ const DEFAULT_START_URL: &str = "about:blank";
 const DEFAULT_OUTPUT_DIRECTORY: &str = "build";
 const DEFAULT_OUTPUT_TEMPLATE: &str = "{browser}-mv3-development";
 const BROWSER_PLACEHOLDER: &str = "{browser}";
-const DEFAULT_WATCHED: [&str; 4] = ["src", "wxt.config.ts", "package.json", "bun.lock"];
+const DEFAULT_WATCHED: [&str; 6] = [
+    "src",
+    "entrypoints",
+    "public",
+    "wxt.config.ts",
+    "package.json",
+    "bun.lock",
+];
 const DEFAULT_BUILD_COMMAND: [&str; 5] = ["bun", "run", "wxt", "build", "--mv3"];
 const DEFAULT_CHROME_PORT: u16 = 9333;
 const DEFAULT_EDGE_PORT: u16 = 9336;
@@ -70,9 +79,32 @@ pub struct Project {
     pub swap: SwapConfig,
     /// The extension's long-running jobs, which no swap or reload cuts off while they run.
     pub jobs: JobsConfig,
+    /// How a theme (a manifest with a `theme` key and no code) is repainted after a rebuild.
+    pub theme: ThemeSettings,
     /// Programs built beside the extension, such as a native messaging host, each rerun when its
     /// own files change.
     pub sidecars: Vec<SidecarSettings>,
+}
+
+/// How a theme is repainted after a rebuild.
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ThemeSettings {
+    /// The Chromium route; Firefox always installs the theme again, which repaints it in place.
+    pub repaint: ThemeRepaint,
+}
+
+/// How a Chromium browser is made to repaint a rebuilt theme.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ThemeRepaint {
+    /// Load the theme again over the debugging pipe, then have a library injected into the
+    /// browser the dev server launched repaint it through the browser's own theme-change
+    /// handling (Windows; elsewhere the reload alone).
+    #[default]
+    Native,
+    /// Only load the theme again over the debugging pipe.
+    Reload,
 }
 
 /// A program built beside the extension (`[[sidecars]]`): its own files, its own command, and what
@@ -190,6 +222,7 @@ impl Default for Project {
             build: BuildSettings::default(),
             ports: Ports::default(),
             chromium_args: Vec::new(),
+            theme: ThemeSettings::default(),
             entrypoints_directory: PathBuf::from(DEFAULT_ENTRYPOINTS_DIRECTORY),
             pages: Pages::default(),
             android: AndroidSettings::default(),
@@ -262,6 +295,13 @@ impl Default for Ports {
 }
 
 impl Project {
+    /// Reads `devserver.toml` from the first of `roots` that has one, or the defaults when none
+    /// does: a monorepo package's own file, then the workspace's.
+    pub fn read_first(roots: &[&Path]) -> Result<Self> {
+        let found = roots.iter().find(|root| root.join(CONFIG_FILE).is_file());
+        found.map_or_else(|| Ok(Self::default()), |root| Self::read(root))
+    }
+
     /// Reads `devserver.toml` under `root`, or the defaults when there is none.
     pub fn read(root: &Path) -> Result<Self> {
         let path = root.join(CONFIG_FILE);

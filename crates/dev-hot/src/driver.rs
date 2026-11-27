@@ -61,6 +61,9 @@ pub trait BrowserDriver: Send + Sync {
     /// had them yet, without reloading it; returns how many pages were handed them.
     fn refresh_pages(&self, refresh: &PageRefresh) -> impl Future<Output = Result<usize>> + Send;
 
+    /// Puts the rebuilt theme on the browser's frame, which repaints without a restart or a tab
+    /// closing.
+    fn repaint_theme(&self, theme: &PageRefresh) -> impl Future<Output = Result<()>> + Send;
     /// Serves the hot pages' bundles in place of their built entry scripts as each extension page
     /// loads; tells whether this browser can.
     fn serve_hot_scripts(&self, scripts: ServedScripts) -> bool;
