@@ -1,0 +1,233 @@
+//! The CDP client against an in-process fake browser: `/json/list` over HTTP and one WebSocket
+//! per target, on a single loopback listener.
+
+use std::sync::{Arc, Mutex};
+
+use dev_hot::driver::cdp::{CdpClient, ExtensionLoader};
+use dev_hot::driver::BrowserDriver;
+use dev_hot::refresh::{PageRefresh, Script};
+use dev_hot::types::Port;
+use dev_hot::Result;
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{json, Value};
+use tokio::io::AsyncWriteExt;
+use tokio::net::{TcpListener, TcpStream};
+use tokio_tungstenite::tungstenite::Message;
+
+type CallLog = Arc<Mutex<Vec<String>>>;
+
+/// Longer than any client waits for the socket to close.
+const LINGER: std::time::Duration = std::time::Duration::from_secs(30);
+
+struct Fake {
+    client: CdpClient,
+    calls: CallLog,
+}
+
+/// What the fake browser's own plumbing can fail with.
+type FakeResult<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+impl Fake {
+    fn calls(&self) -> Vec<String> {
+        let mut calls = self
+            .calls
+            .lock()
+            .map_or_else(|_| Vec::new(), |calls| calls.clone());
+        calls.sort();
+        calls
+    }
+}
+
+/// The request line's path, e.g. `/devtools/page/tab-a` gives `tab-a`.
+fn requested_tab(request: &str) -> FakeResult<String> {
+    let path = request.split_whitespace().nth(1).ok_or("no request path")?;
+    let tab = path.rsplit('/').next().ok_or("no tab in the path")?;
+    Ok(tab.to_owned())
+}
+
+fn client(port: u16) -> Result<CdpClient> {
+    let (loader, _requests) = ExtensionLoader::channel();
+    Ok(CdpClient::new(
+        Port::new(port)?,
+        "Extension".to_owned(),
+        loader,
+    ))
+}
+
+fn target(port: u16, id: &str, kind: &str, url: &str) -> Value {
+    json!({
+        "id": id,
+        "type": kind,
+        "url": url,
+        "webSocketDebuggerUrl": format!("ws://127.0.0.1:{port}/devtools/page/{id}"),
+    })
+}
+
+/// The first bytes of a request, without consuming them.
+async fn peek_request(stream: &TcpStream, length: usize) -> FakeResult<String> {
+    let mut peeked = vec![0_u8; length];
+    let read = stream.peek(&mut peeked).await?;
+    peeked.truncate(read);
+    Ok(String::from_utf8_lossy(&peeked).into_owned())
+}
+
+async fn serve_http(mut stream: TcpStream, list: &str) -> FakeResult<()> {
+    let request = peek_request(&stream, 32).await?;
+    assert!(request.starts_with("GET /json/list"));
+    let body = list.to_owned();
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let mut sink = vec![0_u8; 4096];
+    tokio::io::AsyncReadExt::read(&mut stream, &mut sink).await?;
+    stream.write_all(response.as_bytes()).await?;
+    // Like Chrome's DevTools server: `Connection: close` is ignored and the socket stays open.
+    tokio::time::sleep(LINGER).await;
+    Ok(())
+}
+
+async fn serve_websocket(stream: TcpStream, calls: CallLog) -> FakeResult<()> {
+    let tab = requested_tab(&peek_request(&stream, 128).await?)?;
+    let mut socket = tokio_tungstenite::accept_async(stream).await?;
+    while let Some(Ok(Message::Text(text))) = socket.next().await {
+        let command: Value = serde_json::from_str(text.as_str())?;
+        let method = command
+            .get("method")
+            .and_then(Value::as_str)
+            .ok_or("a command without a method")?
+            .to_owned();
+        let context = command.pointer("/params/contextId").and_then(Value::as_u64);
+        let call = context.map_or_else(
+            || format!("{tab} {method}"),
+            |id| format!("{tab} {method} {id}"),
+        );
+        if let Ok(mut log) = calls.lock() {
+            log.push(call);
+        }
+        let result = match method.as_str() {
+            "Page.getFrameTree" => json!({ "frameTree": {
+                "frame": { "id": "top", "url": "https://www.youtube.com/" },
+                "childFrames": [{ "frame": { "id": "ad", "url": "https://example.com/" } }],
+            } }),
+            "Runtime.enable" => {
+                for (id, frame, kind, name) in [
+                    (1, "top", "default", ""),
+                    (2, "top", "isolated", "Extension"),
+                    (3, "ad", "default", ""),
+                    (4, "top", "isolated", "Another"),
+                ] {
+                    let event = json!({ "method": "Runtime.executionContextCreated", "params": {
+                        "context": { "id": id, "name": name, "auxData": {
+                            "frameId": frame, "isDefault": kind == "default", "type": kind,
+                        } },
+                    } });
+                    socket.send(Message::text(event.to_string())).await?;
+                }
+                json!({})
+            }
+            "Runtime.queryObjects" => json!({ "objects": { "type": "object", "objectId": "all" } }),
+            "DOMDebugger.getEventListeners" => json!({ "listeners": [] }),
+            "Runtime.releaseObjectGroup" => json!({}),
+            // Answers the staleness and link checks, and hands out a handle for the rest
+            _ => json!({ "result": { "type": "boolean", "value": true, "objectId": "o" } }),
+        };
+        let reply = json!({ "id": command.get("id"), "result": result });
+        socket.send(Message::text(reply.to_string())).await?;
+    }
+    Ok(())
+}
+
+async fn start_fake(targets: impl FnOnce(u16) -> Vec<Value>) -> Result<Fake> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let port = listener.local_addr()?.port();
+    let list = serde_json::to_string(&targets(port))?;
+    let calls = CallLog::default();
+    let served = Arc::clone(&calls);
+    tokio::spawn(async move {
+        while let Ok((stream, _peer)) = listener.accept().await {
+            let Ok(request) = peek_request(&stream, 16).await else {
+                continue;
+            };
+            let is_list = request.starts_with("GET /json");
+            let (list, served) = (list.clone(), Arc::clone(&served));
+            tokio::spawn(async move {
+                if is_list {
+                    return serve_http(stream, &list).await;
+                }
+                serve_websocket(stream, served).await
+            });
+        }
+    });
+    Ok(Fake {
+        client: client(port)?,
+        calls,
+    })
+}
+
+fn mixed_targets(port: u16) -> Vec<Value> {
+    vec![
+        target(port, "tab-a", "page", "https://www.youtube.com/watch?v=1"),
+        target(port, "tab-b", "page", "https://www.youtube.com/"),
+        target(port, "other", "page", "https://example.com/"),
+        target(
+            port,
+            "worker",
+            "service_worker",
+            "https://www.youtube.com/sw.js",
+        ),
+        json!({ "id": "held", "type": "page", "url": "https://www.youtube.com/held" }),
+    ]
+}
+
+#[tokio::test]
+async fn matching_pages_are_evaluated_into_their_own_matching_frames() -> Result<()> {
+    let fake = start_fake(mixed_targets).await?;
+    let refresh = PageRefresh {
+        matches: vec!["https://www.youtube.com/*".to_owned()],
+        page_scripts: vec![Script {
+            file: "main.js".to_owned(),
+            source: "run()".to_owned(),
+        }],
+        isolated_scripts: vec![Script {
+            file: "bridge.js".to_owned(),
+            source: "bridge()".to_owned(),
+        }],
+        ..PageRefresh::default()
+    };
+    assert_eq!(fake.client.refresh_pages(&refresh).await?, 2);
+    // Context 1: the staleness check, the styles, the page script and the mark. Context 2: the
+    // link check, the old copy shut down from its record (the fake keeps one), the relay reset, a
+    // new record, then the isolated script - no scan of the heap
+    let per_tab = |tab: &str| {
+        let mut calls = vec!["Page.getFrameTree", "Runtime.enable"];
+        calls.extend(["Runtime.evaluate 1"; 4]);
+        calls.extend(["Runtime.evaluate 2"; 5]);
+        calls
+            .into_iter()
+            .map(|call| format!("{tab} {call}"))
+            .collect::<Vec<_>>()
+    };
+    let mut expected = [per_tab("tab-a"), per_tab("tab-b")].concat();
+    expected.sort();
+    assert_eq!(fake.calls(), expected);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_browser_that_never_answers_times_out() -> Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let port = listener.local_addr()?.port();
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((stream, _peer)) = listener.accept().await {
+            held.push(stream);
+        }
+    });
+    let silent = client(port)?;
+    assert!(matches!(
+        silent.list_targets().await,
+        Err(dev_hot::Error::Timeout(_))
+    ));
+    Ok(())
+}

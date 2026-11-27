@@ -1,0 +1,122 @@
+//! Swaps the rebuilt background into the running service worker, so the extension is never
+//! reloaded and no open tab is cut off from it. What the old script left running is shut down
+//! first: its extension event listeners, found among the worker's live functions, and its timers.
+//! The new script then gets the `onInstalled` a reload would have fired.
+
+use crate::driver::cdp::protocol::EvaluateParams;
+use crate::driver::cdp::session::Session;
+use crate::error::Result;
+use crate::refresh::Script;
+use serde_json::Value;
+
+/// Called on the array of the worker's live functions; tells how many listeners it removed.
+pub(super) const REMOVE_LISTENERS_FUNCTION: &str = r#"function () {
+  // A world a reload cut off throws on reading its extension APIs, which hold nothing live anyway
+  const safely = (read, fallback) => {
+    try {
+      return read();
+    } catch {
+      return fallback;
+    }
+  };
+  const api = globalThis.chrome ?? {};
+  const namespaces = safely(() => Object.values(api).concat(Object.values(api.storage ?? {})), []);
+  const events = namespaces
+    .flatMap(namespace => safely(() => Object.entries(namespace ?? {}), []))
+    .filter(([name, event]) => name.startsWith("on") && safely(() => typeof event?.hasListener === "function", false))
+    .map(([, event]) => event);
+  // Some objects inherit from Function.prototype without being callable
+  const listeners = this.filter(listener => typeof listener === "function");
+  let removed = 0;
+  for (const event of events) {
+    for (const listener of listeners) {
+      if (safely(() => event.hasListener(listener), false)) {
+        safely(() => event.removeListener(listener));
+        removed++;
+      }
+    }
+  }
+  return removed;
+}"#;
+/// A worker's timer ids count up from one, and only its scripts set them.
+const CLEAR_TIMERS: &str = r"(() => {
+  const last = setTimeout(() => {}, 0);
+  for (let id = 1; id <= last; id++) {
+    clearTimeout(id);
+    clearInterval(id);
+  }
+})()";
+const FIRE_INSTALLED_FUNCTION: &str = r#"function () {
+  const details = { reason: "update", previousVersion: chrome.runtime.getManifest().version };
+  for (const listener of this.filter(listener => typeof listener === "function")) {
+    if (chrome.runtime.onInstalled.hasListener(listener)) {
+      listener(details);
+    }
+  }
+}"#;
+const REDRAW_ICON: &str = r"(() => {
+  const manifest = chrome.runtime.getManifest();
+  return chrome.action.setIcon({ path: manifest.action?.default_icon ?? manifest.icons });
+})()";
+
+impl Session {
+    /// Whether the worker at `url` runs the named extension, on an open session.
+    async fn open_extension_worker(url: &str, extension_name: &str) -> Result<Option<Self>> {
+        let name = serde_json::to_string(extension_name)?;
+        // A browser's own workers can lack `chrome` altogether
+        let is_ours = format!("globalThis.chrome?.runtime?.getManifest?.().name === {name}");
+        let mut session = Self::open(url).await?;
+        let reply = session
+            .evaluated(&EvaluateParams::by_value(&is_ours))
+            .await?;
+        if reply.value == Some(true.into()) {
+            return Ok(Some(session));
+        }
+        session.close().await;
+        Ok(None)
+    }
+
+    /// Swaps `background` into the worker at `url` if it is the named extension's; tells whether it
+    /// was.
+    pub(in crate::driver::cdp) async fn swap_background(
+        url: &str,
+        background: &Script,
+        extension_name: &str,
+    ) -> Result<bool> {
+        let Some(mut session) = Self::open_extension_worker(url, extension_name).await? else {
+            return Ok(false);
+        };
+        let removed = session
+            .call_on_functions(REMOVE_LISTENERS_FUNCTION, None)
+            .await?;
+        let removed = removed.as_ref().and_then(Value::as_u64).unwrap_or_default();
+        tracing::debug!("removed {removed} listener(s) from the background");
+        session
+            .evaluated(&EvaluateParams::by_value(CLEAR_TIMERS))
+            .await?;
+        session
+            .evaluated(&EvaluateParams::by_reference(&background.source))
+            .await?;
+        session
+            .call_on_functions(FIRE_INSTALLED_FUNCTION, None)
+            .await?;
+        session.close().await;
+        Ok(true)
+    }
+
+    /// Draws the rebuilt icons on the toolbar from the worker at `url`, if it is the named
+    /// extension's; tells whether it was.
+    pub(in crate::driver::cdp) async fn redraw_icon(
+        url: &str,
+        extension_name: &str,
+    ) -> Result<bool> {
+        let Some(mut session) = Self::open_extension_worker(url, extension_name).await? else {
+            return Ok(false);
+        };
+        session
+            .evaluated(&EvaluateParams::awaited(REDRAW_ICON))
+            .await?;
+        session.close().await;
+        Ok(true)
+    }
+}

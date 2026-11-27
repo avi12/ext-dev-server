@@ -1,0 +1,163 @@
+//! One WebSocket to the browser, shared by every task: each command awaits its own reply, and the
+//! events (from the browser and every attached target) go to one receiver.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use futures_util::{SinkExt, StreamExt};
+use serde::Deserialize;
+use serde_json::Value;
+use tokio::sync::{mpsc, oneshot};
+use tokio_tungstenite::connect_async;
+use tokio_tungstenite::tungstenite::Message;
+
+use super::protocol::command;
+use crate::driver::net::within;
+use crate::error::{Error, Result};
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+/// Long enough for a relayed extension call that wakes the background first.
+const REPLY_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// One event, and the target session it came from (none for the browser itself).
+#[derive(Debug)]
+pub(super) struct Event {
+    pub(super) session: Option<String>,
+    pub(super) method: String,
+    pub(super) params: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Frame {
+    id: Option<u64>,
+    result: Option<Value>,
+    error: Option<Value>,
+    method: Option<String>,
+    #[serde(default)]
+    params: Value,
+    session_id: Option<String>,
+}
+
+type Waiters = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value>>>>>;
+
+/// The browser connection's sending side.
+#[derive(Debug)]
+pub(super) struct Connection {
+    outgoing: mpsc::UnboundedSender<Message>,
+    waiters: Waiters,
+    next_id: AtomicU64,
+}
+
+fn lock(
+    waiters: &Waiters,
+) -> std::sync::MutexGuard<'_, HashMap<u64, oneshot::Sender<Result<Value>>>> {
+    waiters.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Hands each reply to its waiter and each event to `events`, until the socket closes.
+fn route(text: &str, waiters: &Waiters, events: &mpsc::UnboundedSender<Event>) -> Result<()> {
+    let frame: Frame = serde_json::from_str(text)?;
+    if let Some(id) = frame.id {
+        let waiter = lock(waiters).remove(&id);
+        let reply = match frame.error {
+            Some(error) => Err(Error::Protocol(format!("CDP error: {error}"))),
+            None => Ok(frame.result.unwrap_or_default()),
+        };
+        if let Some(waiter) = waiter {
+            waiter.send(reply).ok();
+        }
+        return Ok(());
+    }
+    if let Some(method) = frame.method {
+        let event = Event {
+            session: frame.session_id,
+            method,
+            params: frame.params,
+        };
+        events.send(event).ok();
+    }
+    Ok(())
+}
+
+impl Connection {
+    /// Connects to the browser's own WebSocket; returns the connection and its events, which end
+    /// when the browser goes away.
+    pub(super) async fn open(url: &str) -> Result<(Arc<Self>, mpsc::UnboundedReceiver<Event>)> {
+        let (socket, _response) = within(
+            CONNECT_TIMEOUT,
+            "the browser's CDP WebSocket",
+            connect_async(url),
+        )
+        .await?;
+        let (mut sink, mut stream) = socket.split();
+        let (outgoing, mut queued) = mpsc::unbounded_channel::<Message>();
+        let (events, received) = mpsc::unbounded_channel();
+        let waiters = Waiters::default();
+        tokio::spawn(async move {
+            while let Some(message) = queued.recv().await {
+                if sink.send(message).await.is_err() {
+                    return;
+                }
+            }
+        });
+        let routed = Arc::clone(&waiters);
+        tokio::spawn(async move {
+            while let Some(Ok(message)) = stream.next().await {
+                let Message::Text(text) = message else {
+                    continue;
+                };
+                if let Err(error) = route(text.as_str(), &routed, &events) {
+                    tracing::debug!("an unreadable CDP message was skipped: {error}");
+                }
+            }
+            // Every caller still waiting learns the browser is gone
+            lock(&routed).clear();
+        });
+        let connection = Self {
+            outgoing,
+            waiters,
+            next_id: AtomicU64::new(1),
+        };
+        Ok((Arc::new(connection), received))
+    }
+
+    fn post(&self, id: u64, session: Option<&str>, method: &str, params: &Value) -> Result<()> {
+        let text = command(id, method, params, session)?;
+        self.outgoing
+            .send(Message::text(text))
+            .map_err(|_closed| Error::Protocol("the browser connection is closed".to_owned()))
+    }
+
+    /// Sends a command and waits for its result.
+    pub(super) async fn call(
+        &self,
+        session: Option<&str>,
+        method: &str,
+        params: Value,
+    ) -> Result<Value> {
+        let (waiter, reply) = oneshot::channel();
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        // Registered before sending, so a fast reply always finds its waiter
+        lock(&self.waiters).insert(id, waiter);
+        if let Err(error) = self.post(id, session, method, &params) {
+            lock(&self.waiters).remove(&id);
+            return Err(error);
+        }
+        let closed = || Error::Protocol("the browser connection is closed".to_owned());
+        let waiting = async { reply.await.map_err(|_dropped| closed()) };
+        let outcome = within(REPLY_TIMEOUT, "a CDP reply", waiting).await;
+        lock(&self.waiters).remove(&id);
+        outcome?
+    }
+
+    /// Sends a command whose result nobody reads.
+    pub(super) fn notify(&self, session: Option<&str>, method: &str, params: &Value) {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        if let Err(error) = self.post(id, session, method, params) {
+            tracing::debug!("{method} was not sent: {error}");
+        }
+    }
+}

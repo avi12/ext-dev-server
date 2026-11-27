@@ -1,0 +1,163 @@
+//! A page's frames and the extension's worlds in each, and shutting one of those worlds down.
+
+use serde_json::Value;
+
+use crate::driver::cdp::protocol::{FrameTree, FrameTreeResult, Method, NoParams};
+use crate::driver::cdp::session::{Session, LINKED_CHECK};
+use crate::error::Result;
+
+const ABOUT_SCHEME: &str = "about:";
+
+/// The kind of world a content script copy is stopped in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::driver::cdp) enum WorldKind {
+    /// The page's own, shared with the page: only the copy's own cleanups run.
+    Page,
+    /// An isolated world that still reaches the extension.
+    Linked,
+    /// An isolated world a reload cut off from the extension.
+    CutOff,
+}
+
+/// One frame of a page and the contexts in it.
+#[derive(Debug, Clone)]
+pub(in crate::driver::cdp) struct FrameWorlds {
+    pub(in crate::driver::cdp) frame_id: String,
+    pub(in crate::driver::cdp) url: String,
+    /// The nearest ancestor's URL that is no `about:` one.
+    pub(in crate::driver::cdp) parent_url: Option<String>,
+    pub(in crate::driver::cdp) is_top: bool,
+    /// The page's own context.
+    pub(in crate::driver::cdp) page: Option<u64>,
+    /// The extension's isolated contexts, each with whether it still reaches the extension.
+    pub(in crate::driver::cdp) extension: Vec<(u64, bool)>,
+}
+
+/// The frames of `tree`, top first, each with the URL it inherits.
+fn flatten(tree: FrameTree) -> Vec<FrameWorlds> {
+    let mut pending = vec![(tree, None::<String>, true)];
+    let mut frames = Vec::new();
+    while let Some((
+        FrameTree {
+            frame,
+            child_frames,
+        },
+        parent_url,
+        is_top,
+    )) = pending.pop()
+    {
+        let inherited = if frame.url.starts_with(ABOUT_SCHEME) {
+            parent_url.clone()
+        } else {
+            Some(frame.url.clone())
+        };
+        for child in child_frames {
+            pending.push((child, inherited.clone(), false));
+        }
+        frames.push(FrameWorlds {
+            frame_id: frame.id,
+            url: frame.url,
+            parent_url,
+            is_top,
+            page: None,
+            extension: Vec::new(),
+        });
+    }
+    frames
+}
+
+impl Session {
+    /// Every frame of the target and the contexts in it.
+    pub(in crate::driver::cdp) async fn frame_worlds(
+        &mut self,
+        extension_name: &str,
+    ) -> Result<Vec<FrameWorlds>> {
+        let result = self.call(Method::PageGetFrameTree, &NoParams {}).await?;
+        let FrameTreeResult { frame_tree } = serde_json::from_value(result)?;
+        let mut frames = flatten(frame_tree);
+        self.call(Method::RuntimeEnable, &NoParams {}).await?;
+        let contexts = std::mem::take(&mut self.contexts);
+        for frame in &mut frames {
+            let of_frame = contexts.iter().filter(|context| {
+                context.aux_data.frame_id.as_deref() == Some(frame.frame_id.as_str())
+            });
+            for context in of_frame {
+                if context.aux_data.is_default {
+                    frame.page = Some(context.id);
+                } else if context.is_content_script_of(extension_name) {
+                    let is_linked = self.value_in(LINKED_CHECK, context.id).await?;
+                    frame
+                        .extension
+                        .push((context.id, is_linked == Some(Value::Bool(true))));
+                }
+            }
+        }
+        Ok(frames)
+    }
+
+    /// Stops the content scripts running in one context: each is told a newer copy started (how
+    /// WXT retires a copy: it runs the script's own `onInvalidated` cleanups), then whatever it left
+    /// listening in an isolated world is removed.
+    pub(in crate::driver::cdp) async fn shut_down_world(
+        &mut self,
+        context_id: u64,
+        stop_expressions: &[String],
+        world: WorldKind,
+    ) -> Result<()> {
+        for expression in stop_expressions {
+            self.value_in(expression, context_id).await?;
+        }
+        match world {
+            WorldKind::Page => Ok(()),
+            WorldKind::Linked => self.release_world(context_id, true).await,
+            WorldKind::CutOff => self.release_world(context_id, false).await,
+        }
+    }
+
+    /// Runs `expression` in one context; a thrown exception is logged.
+    pub(in crate::driver::cdp) async fn run_in(
+        &mut self,
+        context_id: u64,
+        expression: &str,
+    ) -> Result<()> {
+        self.value_in(expression, context_id).await.map(|_value| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::driver::cdp::protocol::Frame;
+    use crate::driver::cdp::session::frames::*;
+
+    fn frame(id: &str, url: &str, child_frames: Vec<FrameTree>) -> FrameTree {
+        FrameTree {
+            frame: Frame {
+                id: id.to_owned(),
+                url: url.to_owned(),
+            },
+            child_frames,
+        }
+    }
+
+    #[test]
+    fn about_frames_inherit_the_nearest_real_url() {
+        let blank = frame(
+            "blank",
+            "about:blank",
+            vec![frame("inner", "about:srcdoc", Vec::new())],
+        );
+        let tree = frame("top", "https://a.b/", vec![blank]);
+        let frames = flatten(tree);
+        let parent_of = |id: &str| {
+            frames
+                .iter()
+                .find(|frame| frame.frame_id == id)
+                .and_then(|frame| frame.parent_url.clone())
+        };
+        assert_eq!(parent_of("blank").as_deref(), Some("https://a.b/"));
+        assert_eq!(parent_of("inner").as_deref(), Some("https://a.b/"));
+        assert!(frames
+            .first()
+            .is_some_and(|top| top.is_top && top.parent_url.is_none()));
+    }
+}

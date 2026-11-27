@@ -1,0 +1,200 @@
+//! Chrome `DevTools` Protocol client: `/json` over plain HTTP on the debug port, one WebSocket per
+//! target for the swaps a rebuild makes, and one browser-wide WebSocket that swaps the latest build
+//! into whatever starts afterwards. The extension is reloaded by loading it again over the
+//! debugging pipe.
+
+mod http;
+mod loader;
+pub mod protocol;
+mod session;
+pub mod supervisor;
+mod target;
+
+use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures_util::future::join_all;
+use tokio::sync::mpsc;
+use tokio::time::{sleep, timeout, Instant};
+
+pub use self::loader::{ExtensionLoader, LoadRequest};
+use self::session::Session;
+use self::supervisor::Command;
+pub use self::target::{is_background_worker, CdpTarget, TargetId, TargetKind};
+use crate::driver::{BrowserDriver, PAGE_REFRESH_TIMEOUT};
+use crate::error::Result;
+use crate::refresh::{PageRefresh, Script};
+use crate::types::Port;
+
+const BACKGROUND_START_TIMEOUT: Duration = Duration::from_secs(5);
+const BACKGROUND_POLL_INTERVAL: Duration = Duration::from_millis(250);
+const BACKGROUND_START_ATTEMPTS: u32 = 3;
+
+/// A CDP client for one browser's debug port, driving the extension of one name.
+#[derive(Debug, Clone)]
+pub struct CdpClient {
+    port: Port,
+    extension_name: String,
+    loader: ExtensionLoader,
+    /// The load supervisor, when one runs.
+    supervisor: Option<mpsc::UnboundedSender<Command>>,
+}
+
+impl CdpClient {
+    /// A client for the browser listening on `port`.
+    pub const fn new(port: Port, extension_name: String, loader: ExtensionLoader) -> Self {
+        Self {
+            port,
+            extension_name,
+            loader,
+            supervisor: None,
+        }
+    }
+
+    /// The same client, with the latest build swapped into every page and background worker of the
+    /// extension served from `extension_id` as it starts.
+    pub async fn supervising_loads(
+        mut self,
+        extension_id: &str,
+        loaded: PageRefresh,
+    ) -> Result<Self> {
+        let sender = supervisor::spawn(
+            self.port,
+            extension_id,
+            &self.extension_name,
+            Arc::new(loaded),
+        )
+        .await?;
+        self.supervisor = Some(sender);
+        Ok(self)
+    }
+
+    fn tell(&self, command: Command) {
+        if let Some(supervisor) = &self.supervisor {
+            supervisor.send(command).ok();
+        }
+    }
+
+    /// All targets of the browser (`/json/list`).
+    pub async fn list_targets(&self) -> Result<Vec<CdpTarget>> {
+        let list = http::get(self.port, "/json/list").await?;
+        Ok(serde_json::from_str(&list)?)
+    }
+
+    async fn background_worker_ids(&self) -> Vec<TargetId> {
+        let targets = self.list_targets().await.unwrap_or_default();
+        targets
+            .into_iter()
+            .filter(is_background_worker)
+            .map(|target| target.id)
+            .collect()
+    }
+
+    async fn is_new_worker_started(&self, previous: &[TargetId]) -> bool {
+        let deadline = Instant::now() + BACKGROUND_START_TIMEOUT;
+        while Instant::now() < deadline {
+            let ids = self.background_worker_ids().await;
+            if ids.iter().any(|id| !previous.contains(id)) {
+                return true;
+            }
+            sleep(BACKGROUND_POLL_INTERVAL).await;
+        }
+        false
+    }
+
+    /// Runs `operation` on every running background worker; tells whether one was the extension's.
+    /// A sleeping worker has no target, and the load supervisor hands it the latest build as it
+    /// wakes.
+    async fn on_workers<F>(&self, operation: impl Fn(String) -> F) -> Result<bool>
+    where
+        F: Future<Output = Result<bool>>,
+    {
+        let mut is_reached = false;
+        let workers = self.list_targets().await?.into_iter();
+        let urls = workers
+            .filter(is_background_worker)
+            .filter_map(|worker| worker.web_socket_debugger_url);
+        for url in urls {
+            // One worker that can't be reached never fails the others
+            match timeout(PAGE_REFRESH_TIMEOUT, operation(url)).await {
+                Ok(Ok(is_ours)) => is_reached |= is_ours,
+                Ok(Err(error)) => tracing::warn!("a background worker was skipped: {error}"),
+                Err(_elapsed) => tracing::warn!("a background worker stopped answering"),
+            }
+        }
+        Ok(is_reached)
+    }
+}
+
+/// A closed, vanished or silent page never fails the batch.
+async fn refresh_target(target: CdpTarget, refresh: &PageRefresh, extension_name: &str) -> bool {
+    let Some(url) = target.debugger_url() else {
+        return false;
+    };
+    let refreshing = Session::refresh(url, refresh, extension_name);
+    match timeout(PAGE_REFRESH_TIMEOUT, refreshing).await {
+        Ok(Ok(is_reached)) => is_reached,
+        Ok(Err(error)) => {
+            tracing::warn!("CDP refresh of {} skipped: {error}", target.id);
+            false
+        }
+        Err(_elapsed) => false,
+    }
+}
+
+impl BrowserDriver for CdpClient {
+    fn is_extension_reachable(&self) -> bool {
+        true
+    }
+
+    fn is_load_intercepted(&self) -> bool {
+        self.supervisor.is_some()
+    }
+
+    fn intercept_loads(&self, swapped: Option<Arc<PageRefresh>>) {
+        self.tell(Command::Swapped(swapped));
+    }
+
+    async fn swap_background(&self, background: &Script) -> Result<bool> {
+        let name = &self.extension_name;
+        self.on_workers(|url| async move { Session::swap_background(&url, background, name).await })
+            .await
+    }
+
+    async fn redraw_icon(&self) -> Result<bool> {
+        let name = &self.extension_name;
+        self.on_workers(|url| async move { Session::redraw_icon(&url, name).await })
+            .await
+    }
+
+    /// A reload that lands while the previous reload's service worker is still registering fails
+    /// that registration and leaves the extension with no background at all, so each reload waits
+    /// for a fresh worker and retries without one.
+    async fn reload_extension(&self, loaded: &PageRefresh) -> Result<()> {
+        for attempt in 1..=BACKGROUND_START_ATTEMPTS {
+            let previous = self.background_worker_ids().await;
+            self.loader.load().await?;
+            if self.is_new_worker_started(&previous).await {
+                // The open tabs are cut off from the reloaded extension until they are relinked
+                self.tell(Command::Reloaded(Arc::new(loaded.clone())));
+                return Ok(());
+            }
+            tracing::info!(
+                "The extension's background didn't start (attempt {attempt}/{BACKGROUND_START_ATTEMPTS})"
+            );
+        }
+        Ok(())
+    }
+
+    async fn refresh_pages(&self, refresh: &PageRefresh) -> Result<usize> {
+        let pages = self
+            .list_targets()
+            .await?
+            .into_iter()
+            .filter(|target| target.kind.is_frame_host() && refresh.is_matching(&target.url));
+        let refreshing = pages.map(|target| refresh_target(target, refresh, &self.extension_name));
+        let outcomes = join_all(refreshing).await;
+        Ok(outcomes.into_iter().filter(|reached| *reached).count())
+    }
+}

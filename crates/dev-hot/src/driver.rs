@@ -1,0 +1,46 @@
+//! How the dev server talks to the running browser: the Chrome `DevTools` Protocol for Chromium,
+//! Firefox's remote debugging protocol (RDP) for Firefox. The extension needs no dev-only
+//! permission or code.
+
+pub mod cdp;
+mod net;
+pub mod rdp;
+
+use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::error::Result;
+use crate::refresh::{PageRefresh, Script};
+
+/// A page that stops answering can't hold up the refresh of the others.
+const PAGE_REFRESH_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Operations on a running browser.
+pub trait BrowserDriver: Send + Sync {
+    /// Whether the extension's own contexts, its background and isolated content scripts, can be
+    /// evaluated into.
+    fn is_extension_reachable(&self) -> bool;
+
+    /// Whether everything that starts gets the latest swapped build, so nothing has to look for
+    /// newly loaded pages.
+    fn is_load_intercepted(&self) -> bool;
+
+    /// Hands every page and background worker that starts from now on this build in place of the
+    /// one the extension was loaded with, or lets them run the loaded one again.
+    fn intercept_loads(&self, swapped: Option<Arc<PageRefresh>>);
+
+    /// Swaps the rebuilt background into its running worker; tells whether one was running.
+    fn swap_background(&self, background: &Script) -> impl Future<Output = Result<bool>> + Send;
+
+    /// Draws the rebuilt icons on the toolbar; tells whether the background was running to do it.
+    fn redraw_icon(&self) -> impl Future<Output = Result<bool>> + Send;
+
+    /// Loads the freshly built extension into the browser, which then runs `loaded`, and links the
+    /// open tabs to it again.
+    fn reload_extension(&self, loaded: &PageRefresh) -> impl Future<Output = Result<()>> + Send;
+
+    /// Evaluates the rebuilt scripts into every open page the content scripts run on that has not
+    /// had them yet, without reloading it; returns how many pages were handed them.
+    fn refresh_pages(&self, refresh: &PageRefresh) -> impl Future<Output = Result<usize>> + Send;
+}

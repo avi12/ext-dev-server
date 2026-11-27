@@ -1,0 +1,38 @@
+[package]
+name = "dev-hot"
+description = "Hot loop of the browser extension dev server: file watching, the rebuild loop and the CDP/RDP drivers that swap a rebuilt extension into a running browser"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "dev_hot"
+path = "src/lib.rs"
+
+[dependencies]
+# Async runtime: select! loop, timers (pausable in tests), TCP
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "net", "sync", "time"] }
+# CancellationToken: one shutdown signal every task selects on
+tokio-util = { version = "0.7", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Typed errors for the library; the binary only prints them
+thiserror = "2"
+# File watching; the polling backend is used so reads (builds, TS server) never register as edits
+notify = "8"
+# The CDP client
+tokio-tungstenite = "0.30"
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["alloc", "sink", "std"] }
+
+[dev-dependencies]
+# Paused clocks for deterministic timer tests
+tokio = { version = "1", features = ["test-util"] }
+
+# avi12-lint:begin rust-config (generated from lint-config rust-config; edit avi12-rust.local.toml)
+[lints]
+workspace = true
+# avi12-lint:end
