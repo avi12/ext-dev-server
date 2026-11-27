@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/dev-hot", "crates/devtool"]
+members = ["crates/dev-hot", "crates/devtool", "crates/theme-inject", "crates/theme-native"]
 resolver = "2"
 
 [workspace.package]

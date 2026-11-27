@@ -3,3 +3,13 @@
 # interprocess (the browser's debugging pipe) pulls two crates under 0BSD, which asks even less than MIT
 [deny.licenses]
 exceptions = [{ crate = "doctest-file", allow = ["0BSD"] }, { crate = "recvmsg", allow = ["0BSD"] }]
+
+# Loading the theme repaint library into the browser the dev server launched takes Win32 calls
+# (OpenProcess, VirtualAllocEx, WriteProcessMemory, CreateRemoteThread); each block has a SAFETY comment
+[member.theme-inject.rust]
+unsafe_code = "allow"
+
+# The library itself: its DllMain entry point, named events, its waiting thread and the window
+# messages it sends are Win32 calls; each block has a SAFETY comment
+[member.theme-native.rust]
+unsafe_code = "allow"

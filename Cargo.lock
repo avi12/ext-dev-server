@@ -209,6 +209,7 @@ dependencies = [
  "jiff",
  "serde",
  "serde_json",
+ "theme-inject",
  "thiserror",
  "tokio",
  "tokio-util",
@@ -771,6 +772,21 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "theme-inject"
+version = "0.1.0"
+dependencies = [
+ "windows-sys",
+]
+
+[[package]]
+name = "theme-native"
+version = "0.1.0"
+dependencies = [
+ "theme-inject",
+ "windows-sys",
 ]
 
 [[package]]
