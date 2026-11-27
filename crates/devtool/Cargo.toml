@@ -1,0 +1,56 @@
+[package]
+name = "devtool"
+description = "Browser extension dev server: builds the extension, launches an isolated muted browser with it and hot swaps every rebuild into it"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "devtool"
+path = "src/lib.rs"
+
+[[bin]]
+name = "devtool"
+path = "src/main.rs"
+
+[dependencies]
+dev-hot = { path = "../dev-hot" }
+clap = { version = "4", features = ["derive"] }
+tokio = { version = "1", features = [
+  "rt-multi-thread",
+  "macros",
+  "io-util",
+  "net",
+  "sync",
+  "time",
+  "process",
+  "fs",
+  "signal"
+] }
+tokio-util = { version = "0.7", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The project's devserver.toml
+toml = { version = "0.9", default-features = false, features = ["parse", "serde", "std"] }
+thiserror = "2"
+# Reads the .env cascade without touching this process's environment
+dotenvy = "0.15"
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry"] }
+# Local wall-clock time in the "[2:05:33 PM]" log prefix
+jiff = "0.2"
+
+# The browser's debugging pipe: handles the child inherits (Windows), file descriptors 3 and 4 (elsewhere)
+[target."cfg(windows)".dependencies]
+interprocess = "2.4"
+
+[target."cfg(unix)".dependencies]
+command-fds = "0.3"
+
+# avi12-lint:begin rust-config (generated from lint-config rust-config; edit avi12-rust.local.toml)
+[lints]
+workspace = true
+# avi12-lint:end
