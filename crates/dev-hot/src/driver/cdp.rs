@@ -203,13 +203,18 @@ impl BrowserDriver for CdpClient {
         .await
     }
 
-    /// The background holds the jobs' state, so it is asked first.
+    /// The background holds the jobs' state, so it is asked first. Once the extension's origin is
+    /// known, a copy of the same extension the profile installed itself is never asked.
     async fn is_busy(&self, probe: &str) -> Result<bool> {
+        let is_ours = |target: &CdpTarget| match &self.origin {
+            Some(origin) => target.url.starts_with(origin.as_str()),
+            None => is_extension_target(target),
+        };
         let mut targets: Vec<CdpTarget> = self
             .list_targets()
             .await?
             .into_iter()
-            .filter(is_extension_target)
+            .filter(is_ours)
             .collect();
         targets.sort_by_key(|target| !is_background_worker(target));
         for url in targets.iter().filter_map(CdpTarget::debugger_url) {

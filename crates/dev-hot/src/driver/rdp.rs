@@ -29,6 +29,10 @@ use crate::types::Port;
 const ROOT_ACTOR: &str = "root";
 const EVALUATION_RESULT_TYPE: &str = "evaluationResult";
 const MANIFEST_FILE_NAME: &str = "manifest.json";
+/// The watcher's target type of documents, the add-on's background page among them.
+const FRAME_TARGETS: &str = "frame";
+const TARGET_AVAILABLE_TYPE: &str = "target-available-form";
+const EXTENSION_SCHEME: &str = "moz-extension://";
 
 /// A client of one Firefox's debugger server, installing the extension from one build output.
 #[derive(Debug, Clone)]
@@ -109,16 +113,29 @@ async fn extension_origin(connection: &mut Connection) -> Result<Option<String>>
         .map(str::to_owned))
 }
 
-/// The console of the temporarily installed add-on's background page.
+/// The console of the temporarily installed add-on's background page, if it is awake. The add-on's
+/// watcher announces each of its documents before it answers `watchTargets`, the background page
+/// first, since the add-on starts with it.
 async fn background_console(connection: &mut Connection) -> Result<Option<String>> {
     let addon = temporary_addon(connection).await?;
     let Some(actor) = addon.as_ref().and_then(|addon| field(addon, "actor")) else {
         return Ok(None);
     };
-    let target = connection
-        .request(json!({ "to": actor, "type": "getTarget" }))
+    let watcher = connection
+        .request(
+            json!({ "to": actor, "type": "getWatcher", "isServerTargetSwitchingEnabled": true }),
+        )
         .await?;
-    Ok(text_at(&target, "/form/consoleActor").ok())
+    let watcher = text_at(&watcher, "/actor")?;
+    connection
+        .request(json!({ "to": watcher, "type": "watchTargets", "targetType": FRAME_TARGETS }))
+        .await?;
+    let target = connection.received(|packet| {
+        let url = packet.pointer("/target/url").and_then(Value::as_str);
+        field(packet, "type") == Some(TARGET_AVAILABLE_TYPE)
+            && url.is_some_and(|url| url.starts_with(EXTENSION_SCHEME))
+    });
+    Ok(target.and_then(|target| text_at(&target, "/target/consoleActor").ok()))
 }
 
 /// Hands one extension tab its update. The web console reaches the page alone, with no hold on

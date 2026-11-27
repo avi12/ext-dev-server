@@ -64,6 +64,12 @@ impl Connection {
         Ok(())
     }
 
+    /// The first packet already received that `matches`, without waiting for more.
+    pub(super) fn received(&mut self, matches: impl Fn(&Value) -> bool) -> Option<Value> {
+        let index = self.queue.iter().position(matches)?;
+        self.queue.remove(index)
+    }
+
     /// The first packet that `matches`, within the reply timeout.
     pub(super) async fn wait_for(
         &mut self,
