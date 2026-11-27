@@ -54,7 +54,7 @@ edge = 9336
 opera = 9340
 
 [android]  # Firefox for Android, for `devtool dev --android`
-package = "org.mozilla.fenix"                  # the app: org.mozilla.fenix (Nightly, the default), org.mozilla.firefox (release), org.mozilla.firefox_beta
+package = "org.mozilla.firefox"                # the app: org.mozilla.firefox (release, the default), org.mozilla.firefox_beta, org.mozilla.fenix (Nightly)
 start-url = "https://m.youtube.com"            # defaults to the start-url above
 ```
 

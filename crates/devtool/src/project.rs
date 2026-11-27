@@ -21,7 +21,7 @@ const DEFAULT_BUILD_COMMAND: [&str; 5] = ["bun", "run", "wxt", "build", "--mv3"]
 const DEFAULT_CHROME_PORT: u16 = 9333;
 const DEFAULT_EDGE_PORT: u16 = 9336;
 const DEFAULT_OPERA_PORT: u16 = 9340;
-const DEFAULT_ANDROID_PACKAGE: &str = "org.mozilla.fenix";
+const DEFAULT_ANDROID_PACKAGE: &str = "org.mozilla.firefox";
 
 /// The project's settings.
 #[derive(Debug, Deserialize)]
@@ -49,7 +49,7 @@ pub struct Project {
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct AndroidSettings {
-    /// The app's package: Nightly is `org.mozilla.fenix`, the release `org.mozilla.firefox`.
+    /// The app's package: the release is `org.mozilla.firefox`, Nightly `org.mozilla.fenix`.
     pub package: String,
     /// The page the app opens on, in place of the project's `start-url`.
     pub start_url: Option<String>,
