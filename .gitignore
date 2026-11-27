@@ -1,2 +1,4 @@
 target/
 node_modules/
+# avi12-lint's own build of the workspace
+.verify/
