@@ -141,12 +141,13 @@ pub(crate) async fn launch(launch: Launch<'_>) -> Result<(Child, CdpClient)> {
     } = pipe::launch(command, extension_directory, &project.start_url).await?;
     log_event(&format!("{} debug port {}", browser.name(), port.get()));
     let client = CdpClient::new(port, name, loader);
+    let loaded = PageRefresh::read(extension_directory)?;
     match outcome {
+        // A theme runs no script, so there is no load to hold
+        Ok(_extension_id) if loaded.is_theme => Ok((process, client)),
         Ok(extension_id) => Ok((
             process,
-            client
-                .supervising_loads(&extension_id, PageRefresh::read(extension_directory)?)
-                .await?,
+            client.supervising_loads(&extension_id, loaded).await?,
         )),
         Err(error) if is_opera => {
             log_event(&format!(
