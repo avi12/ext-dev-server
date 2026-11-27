@@ -14,7 +14,7 @@ path = "src/lib.rs"
 
 [dependencies]
 # Async runtime: select! loop, timers (pausable in tests), TCP
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "net", "sync", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "net", "sync", "time", "process"] }
 # CancellationToken: one shutdown signal every task selects on
 tokio-util = { version = "0.7", default-features = false }
 serde = { version = "1", features = ["derive"] }

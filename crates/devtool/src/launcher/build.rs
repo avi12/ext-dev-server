@@ -70,14 +70,22 @@ fn snapshot(directory: &Path) -> Result<Snapshot> {
     Ok(files)
 }
 
+/// The files removed.
+fn removed_files(before: &Snapshot, after: &Snapshot) -> Vec<String> {
+    let removed = before.keys().filter(|file| !after.contains_key(*file));
+    removed.cloned().collect()
+}
+
 /// The files added, removed or rewritten with other bytes.
 fn changed_files(before: &Snapshot, after: &Snapshot) -> Vec<String> {
-    let removed = before.keys().filter(|file| !after.contains_key(*file));
     let written = after
         .iter()
         .filter(|(file, bytes)| before.get(*file) != Some(*bytes))
-        .map(|(file, _bytes)| file);
-    removed.chain(written).cloned().collect()
+        .map(|(file, _bytes)| file.clone());
+    removed_files(before, after)
+        .into_iter()
+        .chain(written)
+        .collect()
 }
 
 impl ExtensionBuilder {
@@ -123,8 +131,10 @@ impl ExtensionBuilder {
         let output = &self.output_directory;
         let before = snapshot(output)?;
         self.build_with_lock_retry().await?;
+        let after = snapshot(output)?;
         Ok(Build {
-            changed_files: changed_files(&before, &snapshot(output)?),
+            changed_files: changed_files(&before, &after),
+            removed_files: removed_files(&before, &after),
             refresh: PageRefresh::read(output)?,
         })
     }

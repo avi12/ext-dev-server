@@ -35,6 +35,15 @@ pub enum Method {
     /// The event listeners on a DOM object.
     #[serde(rename = "DOMDebugger.getEventListeners")]
     DomDebuggerGetEventListeners,
+    /// Reports the page's lifecycle events.
+    #[serde(rename = "Page.enable")]
+    PageEnable,
+    /// Reloads the target's document.
+    #[serde(rename = "Page.reload")]
+    PageReload,
+    /// Runs a script as each new document of the target starts.
+    #[serde(rename = "Page.addScriptToEvaluateOnNewDocument")]
+    PageAddScriptToEvaluateOnNewDocument,
 }
 
 /// The parameters of `DOMDebugger.getEventListeners`.

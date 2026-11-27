@@ -7,6 +7,7 @@ pub mod content_scripts;
 pub mod driver;
 pub mod error;
 pub mod orchestrator;
+pub mod pages;
 pub mod refresh;
 pub mod types;
 

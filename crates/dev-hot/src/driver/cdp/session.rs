@@ -2,6 +2,7 @@
 //! evaluations the reloads run in it.
 
 pub(in crate::driver::cdp) mod frames;
+mod pages;
 pub(in crate::driver::cdp) mod tracking;
 mod worker;
 

@@ -24,12 +24,15 @@ use self::supervisor::Command;
 pub use self::target::{is_background_worker, CdpTarget, TargetId, TargetKind};
 use crate::driver::{BrowserDriver, PAGE_REFRESH_TIMEOUT};
 use crate::error::Result;
+use crate::pages::hot::ServedScripts;
+use crate::pages::{PageAction, PagePlan};
 use crate::refresh::{PageRefresh, Script};
 use crate::types::Port;
 
 const BACKGROUND_START_TIMEOUT: Duration = Duration::from_secs(5);
 const BACKGROUND_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const BACKGROUND_START_ATTEMPTS: u32 = 3;
+const CLOSE_PATH: &str = "/json/close/";
 
 /// A CDP client for one browser's debug port, driving the extension of one name.
 #[derive(Debug, Clone)]
@@ -39,6 +42,8 @@ pub struct CdpClient {
     loader: ExtensionLoader,
     /// The load supervisor, when one runs.
     supervisor: Option<mpsc::UnboundedSender<Command>>,
+    /// `chrome-extension://<id>/`, once the extension's id is known.
+    extension_origin: Option<String>,
 }
 
 impl CdpClient {
@@ -49,6 +54,7 @@ impl CdpClient {
             extension_name,
             loader,
             supervisor: None,
+            extension_origin: None,
         }
     }
 
@@ -67,6 +73,7 @@ impl CdpClient {
         )
         .await?;
         self.supervisor = Some(sender);
+        self.extension_origin = Some(supervisor::extension_origin(extension_id));
         Ok(self)
     }
 
@@ -143,6 +150,25 @@ async fn refresh_target(target: CdpTarget, refresh: &PageRefresh, extension_name
     }
 }
 
+/// A closed, vanished or silent extension page never fails the batch.
+async fn update_extension_target(target: &CdpTarget, plan: &PagePlan, origin: &str) -> usize {
+    let Some(url) = target.debugger_url() else {
+        return 0;
+    };
+    let updating = Session::update_extension_pages(url, plan, origin);
+    match timeout(PAGE_REFRESH_TIMEOUT, updating).await {
+        Ok(Ok(updated)) => updated,
+        Ok(Err(error)) => {
+            tracing::warn!(
+                "CDP update of extension page {} skipped: {error}",
+                target.id
+            );
+            0
+        }
+        Err(_elapsed) => 0,
+    }
+}
+
 impl BrowserDriver for CdpClient {
     fn is_extension_reachable(&self) -> bool {
         true
@@ -196,5 +222,35 @@ impl BrowserDriver for CdpClient {
         let refreshing = pages.map(|target| refresh_target(target, refresh, &self.extension_name));
         let outcomes = join_all(refreshing).await;
         Ok(outcomes.into_iter().filter(|reached| *reached).count())
+    }
+
+    fn serve_hot_scripts(&self, scripts: ServedScripts) -> bool {
+        self.tell(Command::ServeHot(scripts));
+        self.supervisor.is_some()
+    }
+
+    /// Pages the extension keeps alive are closed by target, since a script may not close a tab it
+    /// did not open.
+    async fn refresh_extension_pages(&self, plan: &PagePlan) -> Result<usize> {
+        let Some(origin) = &self.extension_origin else {
+            return Ok(0);
+        };
+        let pages = self.list_targets().await?.into_iter().filter(|target| {
+            target.kind != TargetKind::ServiceWorker && target.url.starts_with(origin.as_str())
+        });
+        let mut updated = 0;
+        for target in pages {
+            let path = target.url.get(origin.len()..).unwrap_or_default();
+            let is_closed = plan
+                .update_for(path)
+                .is_some_and(|update| update.action == PageAction::Close);
+            if is_closed {
+                http::get(self.port, &format!("{CLOSE_PATH}{}", target.id)).await?;
+                updated += 1;
+                continue;
+            }
+            updated += update_extension_target(&target, plan, origin).await;
+        }
+        Ok(updated)
     }
 }

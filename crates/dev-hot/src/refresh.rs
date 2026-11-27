@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use crate::content_scripts::{is_pattern_match, ContentScriptEntry, World};
 use crate::error::Result;
+use crate::pages::{read_pages, ExtensionPage};
 
 /// The manifest in a build output.
 pub const MANIFEST_FILE: &str = "manifest.json";
@@ -91,6 +92,8 @@ pub struct PageRefresh {
     pub style_sheets: Vec<(String, String)>,
     /// The manifest as the extension reads it.
     pub manifest: Value,
+    /// The extension's own HTML pages.
+    pub pages: Vec<ExtensionPage>,
 }
 
 fn hash_of(value: &impl Hash) -> u64 {
@@ -176,6 +179,7 @@ impl PageRefresh {
             style_expression(&refresh.style_sheets.iter().collect::<Vec<_>>())?;
         refresh.manifest = serde_json::from_str(&manifest_text)?;
         refresh.entries = manifest.content_scripts;
+        refresh.pages = read_pages(output_directory)?;
         Ok(refresh)
     }
 
@@ -225,8 +229,15 @@ impl PageRefresh {
         let is_descriptive_manifest_change =
             file == MANIFEST_FILE && self.manifest_stamp == loaded_stamp;
         is_page_file
+            || self.is_extension_page_file(file)
             || is_descriptive_manifest_change
             || (is_extension_reachable && is_extension_file)
+    }
+
+    /// Whether `file` is one of the extension's own pages or something one loads: the open pages
+    /// take it in place, each the way the project asks.
+    pub fn is_extension_page_file(&self, file: &str) -> bool {
+        self.pages.iter().any(|page| page.files.contains(file))
     }
 
     /// The same refresh for pages whose isolated context is out of reach.

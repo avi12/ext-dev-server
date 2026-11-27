@@ -11,7 +11,7 @@ use clap::Args;
 use dev_hot::changes::watcher::{self, ChangeBatch, WatchConfig};
 use dev_hot::changes::ENV_FILES_MOST_SPECIFIC_FIRST;
 use dev_hot::driver::BrowserDriver;
-use dev_hot::orchestrator;
+use dev_hot::orchestrator::{self, Loaded};
 use dev_hot::refresh::PageRefresh;
 use dev_hot::types::RelPath;
 use tokio::process::Child;
@@ -89,8 +89,8 @@ fn watch_config(root: &Path, project: &Project) -> WatchConfig {
 struct Session {
     batches: mpsc::Receiver<ChangeBatch>,
     builder: ExtensionBuilder,
-    /// Identifies the manifest the browser loads the extension with.
-    manifest_stamp: u64,
+    /// The build the browser loads the extension from, and how its pages take a rebuild.
+    loaded: Loaded,
     shutdown: CancellationToken,
 }
 
@@ -105,7 +105,7 @@ impl Session {
             self.batches,
             self.builder,
             driver,
-            self.manifest_stamp,
+            self.loaded,
             self.shutdown.clone(),
         );
         tokio::select! {
@@ -155,7 +155,10 @@ pub async fn run(args: DevArgs) -> Result<()> {
     let session = Session {
         batches,
         builder,
-        manifest_stamp: PageRefresh::read(&extension_directory)?.manifest_stamp,
+        loaded: Loaded {
+            refresh: PageRefresh::read(&extension_directory)?,
+            pages: project.page_settings(&project_root, browser),
+        },
         shutdown,
     };
     if browser == Browser::Firefox {

@@ -23,7 +23,7 @@ pub(super) fn loopback(port: Port) -> SocketAddr {
 }
 
 /// Runs `operation` for at most `limit`; an elapsed limit is [`Error::Timeout`] naming `what`.
-pub(super) async fn within<T, E>(
+pub(crate) async fn within<T, E>(
     limit: Duration,
     what: &'static str,
     operation: impl Future<Output = std::result::Result<T, E>>,

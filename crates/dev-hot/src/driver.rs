@@ -3,7 +3,7 @@
 //! permission or code.
 
 pub mod cdp;
-mod net;
+pub(crate) mod net;
 pub mod rdp;
 
 use std::future::Future;
@@ -11,6 +11,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::error::Result;
+use crate::pages::hot::ServedScripts;
+use crate::pages::PagePlan;
 use crate::refresh::{PageRefresh, Script};
 
 /// A page that stops answering can't hold up the refresh of the others.
@@ -43,4 +45,14 @@ pub trait BrowserDriver: Send + Sync {
     /// Evaluates the rebuilt scripts into every open page the content scripts run on that has not
     /// had them yet, without reloading it; returns how many pages were handed them.
     fn refresh_pages(&self, refresh: &PageRefresh) -> impl Future<Output = Result<usize>> + Send;
+
+    /// Serves the hot pages' bundles in place of their built entry scripts as each extension page
+    /// loads; tells whether this browser can.
+    fn serve_hot_scripts(&self, scripts: ServedScripts) -> bool;
+
+    /// Hands every open extension page its part of `plan`; returns how many were handed one.
+    fn refresh_extension_pages(
+        &self,
+        plan: &PagePlan,
+    ) -> impl Future<Output = Result<usize>> + Send;
 }

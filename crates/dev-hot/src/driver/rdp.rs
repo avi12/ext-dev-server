@@ -16,11 +16,15 @@ use self::connection::Connection;
 pub use self::packet::{encode_packet, PacketDecoder};
 use crate::driver::{BrowserDriver, PAGE_REFRESH_TIMEOUT};
 use crate::error::{Error, Result};
+use crate::pages::expressions::{CLOSE, RELOAD};
+use crate::pages::hot::ServedScripts;
+use crate::pages::{PageAction, PagePlan, PageUpdate};
 use crate::refresh::{PageRefresh, Script};
 use crate::types::Port;
 
 const ROOT_ACTOR: &str = "root";
 const EVALUATION_RESULT_TYPE: &str = "evaluationResult";
+const MANIFEST_FILE_NAME: &str = "manifest.json";
 
 /// A client of one Firefox's debugger server, installing the extension from one build output.
 #[derive(Debug, Clone)]
@@ -55,6 +59,38 @@ async fn evaluate(connection: &mut Connection, console: &str, expression: &str) 
                 && field(packet, "resultID") == Some(result_id.as_str())
         })
         .await
+}
+
+/// `moz-extension://<uuid>/` of the temporarily installed add-on, the one the dev server installed.
+async fn extension_origin(connection: &mut Connection) -> Result<Option<String>> {
+    let reply = connection
+        .request(json!({ "to": ROOT_ACTOR, "type": "listAddons" }))
+        .await?;
+    let addons = reply.get("addons").and_then(Value::as_array);
+    let manifest = addons
+        .into_iter()
+        .flatten()
+        .filter(|addon| addon.get("temporarilyInstalled") == Some(&Value::Bool(true)))
+        .find_map(|addon| field(addon, "manifestURL"));
+    Ok(manifest
+        .and_then(|url| url.strip_suffix(MANIFEST_FILE_NAME))
+        .map(str::to_owned))
+}
+
+/// Hands one extension tab its update. The web console reaches the page alone, with no hold on
+/// what it loads, so a hot page reloads.
+async fn update_tab(connection: &mut Connection, tab: &str, update: &PageUpdate) -> Result<()> {
+    let target = connection
+        .request(json!({ "to": tab, "type": "getTarget" }))
+        .await?;
+    let console = text_at(&target, "/frame/consoleActor")?;
+    let expression = match update.action {
+        PageAction::Styles => update.style_expression.as_str(),
+        PageAction::Close => CLOSE,
+        PageAction::Reload | PageAction::Hot { .. } => RELOAD,
+    };
+    evaluate(connection, &console, expression).await?;
+    Ok(())
 }
 
 /// A tab's web console evaluates in the page's own context regardless of the page's CSP. Tells
@@ -149,5 +185,45 @@ impl BrowserDriver for RdpClient {
             }
         }
         Ok(reached)
+    }
+
+    /// The web console can't hold a page's requests, so no page runs hot.
+    fn serve_hot_scripts(&self, _scripts: ServedScripts) -> bool {
+        false
+    }
+
+    /// Reaches extension pages open as tabs; the popup panel and sidebar are not tabs.
+    async fn refresh_extension_pages(&self, plan: &PagePlan) -> Result<usize> {
+        let mut connection = Connection::open(self.port).await?;
+        let Some(origin) = extension_origin(&mut connection).await? else {
+            return Ok(0);
+        };
+        let reply = connection
+            .request(json!({ "to": ROOT_ACTOR, "type": "listTabs" }))
+            .await?;
+        let tabs: Vec<(String, &PageUpdate)> = reply
+            .get("tabs")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|tab| {
+                let path = field(tab, "url")?.strip_prefix(origin.as_str())?;
+                Some((field(tab, "actor")?.to_owned(), plan.update_for(path)?))
+            })
+            .collect();
+        let mut updated = 0;
+        for (tab, update) in tabs {
+            match timeout(
+                PAGE_REFRESH_TIMEOUT,
+                update_tab(&mut connection, &tab, update),
+            )
+            .await
+            {
+                Ok(Ok(())) => updated += 1,
+                Ok(Err(error)) => tracing::warn!("RDP update of an extension tab skipped: {error}"),
+                Err(_elapsed) => tracing::warn!("an extension tab stopped answering"),
+            }
+        }
+        Ok(updated)
     }
 }

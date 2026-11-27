@@ -1,9 +1,10 @@
 //! What a project tells the dev server about itself, read from `devserver.toml` at its root.
 //! Every setting has a default, so a project without the file runs as a plain WXT extension.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use dev_hot::pages::{PagePolicy, PageSettings};
 use serde::Deserialize;
 
 use crate::browser::Browser;
@@ -21,6 +22,7 @@ const DEFAULT_BUILD_COMMAND: [&str; 5] = ["bun", "run", "wxt", "build", "--mv3"]
 const DEFAULT_CHROME_PORT: u16 = 9333;
 const DEFAULT_EDGE_PORT: u16 = 9336;
 const DEFAULT_OPERA_PORT: u16 = 9340;
+const DEFAULT_ENTRYPOINTS_DIRECTORY: &str = "src/entrypoints";
 
 /// The project's settings.
 #[derive(Debug, Deserialize)]
@@ -40,6 +42,26 @@ pub struct Project {
     pub ports: Ports,
     /// Extra command-line switches for every Chromium browser.
     pub chromium_args: Vec<String>,
+    /// Where the extension's page sources live, as `<name>/index.html` or `<name>.html`, relative
+    /// to the project root; a hot page's bundle starts from the script its source names.
+    pub entrypoints_directory: PathBuf,
+    /// How the extension's own pages take a rebuild.
+    pub pages: Pages,
+}
+
+/// How the extension's own pages (popup, options, side panel, offscreen documents...) take a
+/// rebuild. A page with no entry reloads in place; a change to its stylesheets alone always swaps
+/// them in place.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Pages {
+    /// Pages the extension keeps open in the background, such as an offscreen document: touched
+    /// only when their own output changed, and then closed for the extension to make again.
+    pub keep_alive: BTreeSet<String>,
+    /// Each page's policy by its path in the build (`"popup.html" = "hot"`): `reload` reloads it in
+    /// place keeping its scroll position, `hot` swaps changed Svelte components keeping state.
+    #[serde(flatten)]
+    pub policies: BTreeMap<String, PagePolicy>,
 }
 
 /// How the extension is built.
@@ -74,6 +96,8 @@ impl Default for Project {
             build: BuildSettings::default(),
             ports: Ports::default(),
             chromium_args: Vec::new(),
+            entrypoints_directory: PathBuf::from(DEFAULT_ENTRYPOINTS_DIRECTORY),
+            pages: Pages::default(),
         }
     }
 }
@@ -119,6 +143,17 @@ impl Project {
         root.join(&self.output_directory).join(folder)
     }
 
+    /// What the hot loop needs to know about the pages, for a project at `root` built for `browser`.
+    pub fn page_settings(&self, root: &Path, browser: Browser) -> PageSettings {
+        PageSettings {
+            policies: self.pages.policies.clone(),
+            keep_alive: self.pages.keep_alive.clone(),
+            project_root: root.to_path_buf(),
+            entrypoints_directory: root.join(&self.entrypoints_directory),
+            browser: browser.slug().to_owned(),
+        }
+    }
+
     /// The preferred debugging port of a Chromium `browser`.
     pub const fn port(&self, browser: Browser) -> u16 {
         match browser {
@@ -146,6 +181,24 @@ mod tests {
             project.output_directory(Path::new("/p"), Browser::Edge),
             Path::new("/p/build/edge-mv3-development")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn pages_take_a_policy_each_and_a_keep_alive_list() -> Result<()> {
+        let text = "[pages]\n\"popup.html\" = \"hot\"\n\"options.html\" = \"reload\"\nkeep-alive = [\"offscreen.html\"]";
+        let project: Project =
+            toml::from_str(text).map_err(|error| Error::Config(error.to_string()))?;
+        let settings = project.page_settings(Path::new("/p"), Browser::Chrome);
+        assert_eq!(settings.policy("popup.html"), PagePolicy::Hot);
+        assert_eq!(settings.policy("options.html"), PagePolicy::Reload);
+        assert_eq!(settings.policy("sidepanel.html"), PagePolicy::Reload);
+        assert!(settings.keep_alive.contains("offscreen.html"));
+        assert_eq!(
+            settings.entrypoints_directory,
+            Path::new("/p/src/entrypoints")
+        );
+        assert!(toml::from_str::<Project>("[pages]\n\"popup.html\" = \"fast\"").is_err());
         Ok(())
     }
 

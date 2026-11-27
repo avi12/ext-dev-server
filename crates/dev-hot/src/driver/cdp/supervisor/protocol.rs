@@ -12,6 +12,8 @@ pub(super) const ATTACHED_EVENT: &str = "Target.attachedToTarget";
 pub(super) const DETACHED_EVENT: &str = "Target.detachedFromTarget";
 /// A target stopped before a script, or at a breakpoint.
 pub(super) const PAUSED_EVENT: &str = "Debugger.paused";
+/// A request an interception holds waits for an answer.
+pub(super) const REQUEST_PAUSED_EVENT: &str = "Fetch.requestPaused";
 /// A world called one of the dev server's bindings.
 pub(super) const BINDING_EVENT: &str = "Runtime.bindingCalled";
 
