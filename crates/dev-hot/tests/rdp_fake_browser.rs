@@ -108,6 +108,11 @@ async fn only_matching_tabs_are_evaluated_into() -> Result<()> {
                 copy: format!("{source}.js"),
             })
             .into(),
+        entries: serde_json::from_value(json!([{
+            "matches": ["https://www.youtube.com/*"],
+            "js": ["one.js", "two.js"],
+            "world": "MAIN",
+        }]))?,
         ..PageRefresh::default()
     };
     assert_eq!(client.refresh_pages(&refresh).await?, 1);

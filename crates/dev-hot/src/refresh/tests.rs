@@ -174,3 +174,70 @@ fn a_tab_is_reloaded_for_a_script_that_runs_in_it() -> Result<()> {
     assert!(!plain.is_reloaded_on("https://a.b/watch"));
     Ok(())
 }
+
+#[test]
+fn registered_scripts_join_the_manifest_ones_and_replace_the_earlier_merge() -> Result<()> {
+    let fixture = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
+    let root =
+        std::env::temp_dir().join(format!("dev-registered-{}-{fixture}", std::process::id()));
+    std::fs::create_dir_all(root.join("content-scripts"))?;
+    std::fs::write(
+        root.join(MANIFEST_FILE),
+        fixture_manifest("1", &[]).to_string(),
+    )?;
+    for (file, text) in [
+        ("a.css", "body {}"),
+        ("isolated.js", "bridge()"),
+        ("main.js", "run()"),
+        ("worker.js", "serve()"),
+        ("content-scripts/twitch.js", "twitch()"),
+        ("content-scripts/twitch.css", "nav {}"),
+    ] {
+        std::fs::write(root.join(file), text)?;
+    }
+    let loaded = PageRefresh::read(&root, Arc::new(SwapSettings::default()))?;
+    let registered: Vec<ContentScriptEntry> = serde_json::from_value(json!([
+        {"id": "twitch", "matches": ["https://www.twitch.tv/*"], "js": ["content-scripts/twitch.js"], "css": ["content-scripts/twitch.css"], "runAt": "document_idle"},
+        {"id": "gone", "matches": ["https://gone.test/*"], "js": ["content-scripts/gone.js"]},
+    ]))?;
+    let merged = loaded.with_registered(registered.clone())?;
+
+    assert_eq!(merged.registered().len(), 1);
+    assert!(merged.is_matching("https://www.twitch.tv/somebody"));
+    assert!(merged.is_swappable("content-scripts/twitch.js", true, merged.manifest_stamp));
+    let twitch = merged
+        .script_source("content-scripts/twitch.js")
+        .unwrap_or_default();
+    let tag = format!("twitch.js?{BUILD_QUERY}={:x}", loaded.build_tag);
+    assert!(twitch.starts_with("twitch()") && twitch.contains(&tag));
+    assert_eq!(
+        merged.script_source("main.js"),
+        loaded.script_source("main.js")
+    );
+
+    let twitch_frame = FrameUrl {
+        url: "https://www.twitch.tv/somebody",
+        parent_url: None,
+        is_top: true,
+    };
+    let frame = merged.frame_scripts(twitch_frame, None);
+    assert_eq!(frame.isolated, ["content-scripts/twitch.js"]);
+    assert_eq!(frame.style_sheets, ["content-scripts/twitch.css"]);
+    let denied = HostAccess {
+        origins: vec!["https://a.b/*".to_owned()],
+    };
+    assert_eq!(
+        merged.frame_scripts(twitch_frame, Some(&denied)),
+        FrameScripts::default()
+    );
+
+    // Merging again replaces the earlier merge, and an unregistered script is gone
+    let again = merged.with_registered(registered)?;
+    assert_eq!(again, merged);
+    let unregistered = merged.with_registered(Vec::new())?;
+    assert_eq!(unregistered.registered(), []);
+    assert!(!unregistered.is_matching("https://www.twitch.tv/somebody"));
+    assert_eq!(unregistered.isolated_scripts, loaded.isolated_scripts);
+    std::fs::remove_dir_all(&root)?;
+    Ok(())
+}

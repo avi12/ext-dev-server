@@ -26,9 +26,13 @@ pub(super) const WORKER_BINDING: &str = "__devRelayEvent";
 /// The events the dev server itself follows, to keep each frame's scripts in line with the
 /// extension's host access.
 pub(super) const PERMISSION_EVENTS: [&str; 2] = ["permissions.onAdded", "permissions.onRemoved"];
+/// What the background reports once the extension's own call has changed the content scripts it
+/// registers at runtime; no extension event carries it.
+const REGISTRATION_EVENT: &str = "scripting.registrationChanged";
 
-/// Defines the calls the dev server makes into the background. It returns `true` once defined.
-const WORKER_HELPERS: &str = r#"(() => {
+/// Defines the calls the dev server makes into the background, called with the event a change of
+/// the registered content scripts is reported as. It returns `true` once defined.
+const WORKER_HELPERS: &str = r#"(registrationEvent => {
   if (globalThis.__devRelayCall) return true;
   const resolve = path => {
     let parent = globalThis.chrome;
@@ -44,6 +48,19 @@ const WORKER_HELPERS: &str = r#"(() => {
     if (typeof target !== "function") throw new Error(`chrome.${path} is not a function`);
     return await target.apply(parent, args);
   };
+  // The extension's calls that change its registered content scripts report once they settle
+  const scripting = globalThis.chrome?.scripting;
+  const announce = () => __devRelayEvent(JSON.stringify({ path: registrationEvent, args: [] }));
+  for (const name of ["registerContentScripts", "updateContentScripts", "unregisterContentScripts"]) {
+    const original = scripting?.[name];
+    if (typeof original !== "function") continue;
+    scripting[name] = function (...args) {
+      const callback = typeof args.at(-1) === "function" ? args.pop() : null;
+      const outcome = original.apply(this, args);
+      outcome.then(announce, () => {});
+      return callback ? outcome.then(callback) : outcome;
+    };
+  }
   const listening = new Set();
   globalThis.__devRelayListen = path => {
     if (listening.has(path)) return;
@@ -51,7 +68,7 @@ const WORKER_HELPERS: &str = r#"(() => {
     resolve(path)[1]?.addListener((...args) => __devRelayEvent(JSON.stringify({ path, args })));
   };
   return true;
-})()"#;
+})"#;
 
 /// The relayed world's `chrome`, filled with what the extension's own world reads synchronously.
 const PAGE_SHIM: &str = r#"(config => {
@@ -137,7 +154,8 @@ pub(super) fn page_shim(id: &str, origin: &str, manifest: &Value) -> Result<Stri
 pub(super) fn worker_prelude<'path>(
     events: impl IntoIterator<Item = &'path str>,
 ) -> Result<String> {
-    let mut prelude = format!("{WORKER_HELPERS};");
+    let registration = serde_json::to_string(REGISTRATION_EVENT)?;
+    let mut prelude = format!("{WORKER_HELPERS}({registration});");
     for path in events {
         // Writing into a String cannot fail
         write!(
@@ -343,6 +361,13 @@ pub(super) fn on_binding_called(shared: &Arc<Shared>, session: &str, called: Bin
         let outcome = serde_json::from_str::<Relayed>(&payload)
             .map_err(Error::from)
             .and_then(|event| {
+                if event.path == REGISTRATION_EVENT {
+                    tokio::spawn(reconcile::run(
+                        Arc::clone(shared),
+                        "the extension's registered content scripts changed",
+                    ));
+                    return Ok(());
+                }
                 if PERMISSION_EVENTS.contains(&event.path.as_str()) {
                     tokio::spawn(reconcile::run(
                         Arc::clone(shared),

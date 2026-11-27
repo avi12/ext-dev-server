@@ -19,14 +19,14 @@ use serde_json::json;
 use super::protocol::{CreatedWorld, EvaluationReply};
 use super::relay::{self, PAGE_BINDING};
 use super::{Relay, Shared};
-use crate::content_scripts::{FrameUrl, HostAccess, World};
+use crate::content_scripts::{ContentScriptEntry, FrameUrl, HostAccess, World};
 use crate::driver::cdp::http;
 use crate::driver::cdp::session::frames::{FrameWorlds, WorldKind};
 use crate::driver::cdp::session::tracking::isolated_ledger;
 use crate::driver::cdp::session::Session;
 use crate::driver::cdp::target::CdpTarget;
 use crate::error::{Error, Result};
-use crate::refresh::PageRefresh;
+use crate::refresh::{FrameScripts, PageRefresh};
 
 const TARGETS_PATH: &str = "/json/list";
 /// How WXT names a content script's "a newer copy started" event: `<id>:<entrypoint>:<event>`,
@@ -36,11 +36,7 @@ const PAGE_WORLD_ID: &str = "undefined";
 const STOP_MESSAGE_ID: &str = "dev-server";
 
 /// What one frame needs.
-struct Wanted<'refresh> {
-    isolated: Vec<&'refresh str>,
-    page: Vec<&'refresh str>,
-    style_sheets: Vec<&'refresh str>,
-}
+type Wanted<'refresh> = FrameScripts<'refresh>;
 
 fn wanted<'refresh>(
     loaded: &'refresh PageRefresh,
@@ -52,26 +48,7 @@ fn wanted<'refresh>(
         parent_url: frame.parent_url.as_deref(),
         is_top: frame.is_top,
     };
-    let mut wanted = Wanted {
-        isolated: Vec::new(),
-        page: Vec::new(),
-        style_sheets: Vec::new(),
-    };
-    for entry in loaded
-        .entries
-        .iter()
-        .filter(|entry| entry.is_for(url, access))
-    {
-        let scripts = entry.scripts.iter().map(String::as_str);
-        match entry.world {
-            World::Isolated => wanted.isolated.extend(scripts),
-            World::Main => wanted.page.extend(scripts),
-        }
-        wanted
-            .style_sheets
-            .extend(entry.css.iter().map(String::as_str));
-    }
-    wanted
+    loaded.frame_scripts(url, Some(access))
 }
 
 /// Tells each of `files` a newer copy of it started, in the world it runs in.
@@ -374,15 +351,60 @@ async fn sync_target(
     outcome.map(|()| changed)
 }
 
+/// The extension's host access and the content scripts it registered at runtime, read together.
+const EXTENSION_STATE: &str = r"Promise.all([
+  chrome.permissions.getAll(),
+  chrome.scripting?.getRegisteredContentScripts?.() ?? [],
+])";
+
+/// Merges `registered` into the loaded and the swapped build alike, and keeps it for the builds
+/// still to come; returns the build that runs now. A build the client swapped in meanwhile is left
+/// as the client merged it.
+fn merge_registered(
+    shared: &Shared,
+    registered: Vec<ContentScriptEntry>,
+) -> Result<Arc<PageRefresh>> {
+    let (loaded, swapped) = {
+        let state = shared.state();
+        (Arc::clone(&state.loaded), state.swapped.clone())
+    };
+    let merge = |refresh: &Arc<PageRefresh>| -> Result<Arc<PageRefresh>> {
+        if refresh.registered() == registered.as_slice() {
+            return Ok(Arc::clone(refresh));
+        }
+        Ok(Arc::new(refresh.with_registered(registered.clone())?))
+    };
+    let merged_loaded = merge(&loaded)?;
+    let merged_swapped = swapped.as_ref().map(merge).transpose()?;
+    let mut state = shared.state();
+    state.registered = registered;
+    if Arc::ptr_eq(&state.loaded, &loaded) {
+        state.loaded = merged_loaded;
+    }
+    let is_swapped_current = match (&state.swapped, &swapped) {
+        (Some(current), Some(read)) => Arc::ptr_eq(current, read),
+        (current, read) => current.is_none() && read.is_none(),
+    };
+    if is_swapped_current {
+        state.swapped = merged_swapped;
+    }
+    Ok(state
+        .swapped
+        .clone()
+        .unwrap_or_else(|| Arc::clone(&state.loaded)))
+}
+
 async fn reconcile(shared: &Shared) -> Result<usize> {
-    let granted = relay::in_worker(shared, "chrome.permissions.getAll()")
+    let read = relay::in_worker(shared, EXTENSION_STATE)
         .await?
         .map_err(Error::Protocol)?;
-    let access: HostAccess = serde_json::from_value(granted)?;
-    let (loaded, documents) = {
+    let (access, registered): (HostAccess, Vec<ContentScriptEntry>) = serde_json::from_value(read)?;
+    // What a frame starts is the build that runs now, the swapped one once there is one
+    let loaded = merge_registered(shared, registered)?;
+    let documents = {
         let mut state = shared.state();
         state.access = access.clone();
-        (Arc::clone(&state.loaded), state.documents.clone())
+        state.documents.clone()
     };
     let list = http::get(shared.port, TARGETS_PATH).await?;
     let targets: Vec<CdpTarget> = serde_json::from_str(&list)?;

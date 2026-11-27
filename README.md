@@ -124,6 +124,26 @@ After each rebuild the server asks the expression once. While a job runs:
 
 Not covered yet: a held background is not swapped in place while the job runs (the job's module state is not handed to the new copy, since a minified build names it differently in each build), and a change that has to apply anyway (`max-hold-minutes`) cuts the job off with no replay of its requests.
 
+### Sidecars
+
+A program built beside the extension, such as a native messaging host, is a `[[sidecars]]` entry. It watches its own files on its own debounce, and on a change runs its command from the project root, its output prefixed with its name in the terminal and the dev log. One run at a time: edits made during a run queue exactly one more. It never waits on the extension's rebuilds, or holds them up.
+
+```toml
+[[sidecars]]
+name = "companion"                         # the log prefix
+watch = ["companion/src", "companion/**/*.rs"]  # paths, or globs: * within a segment, ** across, ? one character
+command = ["bun", "run", "journeys"]       # run from the project root
+optional = true                            # skip silently when none of the watched paths exists
+after = "globalThis.reconnectCompanion?.()"  # evaluated in the extension's background once the command succeeds
+debounce-ms = 800                          # the default
+```
+
+`after` runs in the service worker over CDP (a sleeping worker is started for it) and in the background page through the add-on's console over RDP (a suspended event page is not reached, and the log says so). Its promise is awaited.
+
+### Content scripts registered at runtime
+
+Scripts the extension registers itself (`scripting.registerContentScripts`, WXT's `registration: "runtime"`) are treated like the manifest's. On Chromium the background's `register`/`update`/`unregisterContentScripts` calls report to the dev server once they settle, and `getRegisteredContentScripts()` is read beside the host access on start, after every such call and every `permissions.onAdded`/`onRemoved`, so a background swap that registers again is followed too. Each rebuild swaps them into the open frames whose entry takes them (matches, exclusions, `allFrames`, `world`, `js`, `css`), new pages get the latest build at their own moment, and a frame the extension can now reach starts them, or stops them once it can't. On Firefox they are read through the add-on's console on each rebuild, so their page-world scripts are swapped into the top frame; their isolated-world scripts reinstall the add-on like the manifest's, which drops runtime registrations until the background registers again.
+
 `<BROWSER>_PATH` (e.g. `EDGE_PATH`) points at a browser installed somewhere unusual, `LANG` sets the browser's language, and each session logs to `.dev-logs/<browser>.log`. Add `user-profiles/` and `.dev-logs/` to the project's `.gitignore`.
 
 ### Firefox for Android

@@ -16,7 +16,7 @@ use tokio::time::timeout;
 use self::connection::Connection;
 pub use self::packet::{encode_packet, PacketDecoder};
 pub use self::prefs::PrefValue;
-use crate::content_scripts::World;
+use crate::content_scripts::{ContentScriptEntry, FrameUrl, World};
 use crate::driver::{ledger, BrowserDriver, PAGE_REFRESH_TIMEOUT};
 use crate::error::{Error, Result};
 use crate::pages::expressions::{CLOSE, RELOAD};
@@ -33,6 +33,8 @@ const MANIFEST_FILE_NAME: &str = "manifest.json";
 const FRAME_TARGETS: &str = "frame";
 const TARGET_AVAILABLE_TYPE: &str = "target-available-form";
 const EXTENSION_SCHEME: &str = "moz-extension://";
+/// The content scripts the add-on registered at runtime, or none without `scripting`.
+const REGISTERED_EXPRESSION: &str = "browser.scripting?.getRegisteredContentScripts?.() ?? []";
 
 /// A client of one Firefox's debugger server, installing the extension from one build output.
 #[derive(Debug, Clone)]
@@ -48,6 +50,15 @@ fn text_at(packet: &Value, pointer: &'static str) -> Result<String> {
         .and_then(Value::as_str)
         .map(str::to_owned)
         .ok_or_else(|| Error::Protocol(format!("no {pointer} in {packet}")))
+}
+
+/// A tab's top frame at `url`, the one frame the web console reaches.
+const fn top_frame(url: &str) -> FrameUrl<'_> {
+    FrameUrl {
+        url,
+        parent_url: None,
+        is_top: true,
+    }
 }
 
 /// The string a packet holds under `key`.
@@ -94,12 +105,11 @@ async fn temporary_addon(connection: &mut Connection) -> Result<Option<Value>> {
     let mut reply = connection
         .request(json!({ "to": ROOT_ACTOR, "type": "listAddons" }))
         .await?;
-    let addons = reply.get_mut("addons").map(Value::take);
-    let Some(Value::Array(addons)) = addons else {
-        return Ok(None);
-    };
+    let addons = reply.get_mut("addons").and_then(Value::as_array_mut);
     Ok(addons
         .into_iter()
+        .flatten()
+        .map(Value::take)
         .find(|addon| addon.get("temporarilyInstalled") == Some(&Value::Bool(true))))
 }
 
@@ -138,6 +148,21 @@ async fn background_console(connection: &mut Connection) -> Result<Option<String
     Ok(target.and_then(|target| text_at(&target, "/target/consoleActor").ok()))
 }
 
+/// The value of `expression` in the add-on's background, through its own web console, which
+/// hands a value back as a grip: the value crosses as JSON text instead.
+async fn evaluate_in_addon(connection: &mut Connection, expression: &str) -> Result<Option<Value>> {
+    let Some(console) = background_console(connection).await? else {
+        return Ok(None);
+    };
+    let text = format!("(async () => JSON.stringify(await ({expression})) ?? \"null\")()");
+    let evaluated = evaluate_awaited(connection, &console, &text).await?;
+    if let Some(thrown) = field(&evaluated, "exceptionMessage") {
+        return Err(Error::Protocol(thrown.to_owned()));
+    }
+    let json = text_at(&evaluated, "/result")?;
+    Ok(Some(serde_json::from_str(&json)?))
+}
+
 /// Hands one extension tab its update. The web console reaches the page alone, with no hold on
 /// what it loads, so a hot page reloads.
 async fn update_tab(connection: &mut Connection, tab: &str, update: &PageUpdate) -> Result<()> {
@@ -160,11 +185,14 @@ async fn page_copies<'refresh>(
     connection: &mut Connection,
     console: &str,
     refresh: &'refresh PageRefresh,
+    url: &str,
 ) -> Result<Vec<&'refresh Script>> {
     let swap = &refresh.swap;
+    let in_tab = refresh.frame_scripts(top_frame(url), None).page;
     let mut scripts: Vec<&Script> = refresh
         .page_scripts
         .iter()
+        .filter(|script| in_tab.contains(&script.file.as_str()))
         .filter(|script| !swap.is_reloaded_for(&script.file))
         .collect();
     if !swap.is_ledger_kept() {
@@ -201,14 +229,15 @@ async fn release_old_copies(
     Ok(())
 }
 
-/// Hands the page's own world its scripts as the project's swap settings say.
+/// Hands the page's own world of the tab at `url` its scripts as the project's swap settings say.
 async fn hand_over(
     connection: &mut Connection,
     console: &str,
     refresh: &PageRefresh,
+    url: &str,
 ) -> Result<()> {
     let swap = &refresh.swap;
-    let scripts = page_copies(connection, console, refresh).await?;
+    let scripts = page_copies(connection, console, refresh, url).await?;
     let is_new_first = swap.order == SwapOrder::NewFirst;
     let is_ledger_kept = swap.is_ledger_kept();
     if is_ledger_kept && !is_new_first {
@@ -253,8 +282,14 @@ async fn refresh_tab(
         connection.request(reload).await?;
         return Ok(true);
     }
-    evaluate(connection, &console, &refresh.style_expression).await?;
-    hand_over(connection, &console, refresh).await?;
+    let style_sheets = refresh.frame_scripts(top_frame(url), None).style_sheets;
+    evaluate(
+        connection,
+        &console,
+        &refresh.style_expression_for(&style_sheets)?,
+    )
+    .await?;
+    hand_over(connection, &console, refresh, url).await?;
     evaluate(connection, &console, &refresh.mark_expression()).await?;
     Ok(true)
 }
@@ -359,6 +394,21 @@ impl BrowserDriver for RdpClient {
             }
         }
         Ok(reached)
+    }
+
+    /// The add-on's background page, through its own web console; an event page that is
+    /// suspended is not reached.
+    async fn evaluate_in_background(&self, expression: &str) -> Result<Option<Value>> {
+        let mut connection = Connection::open(self.port).await?;
+        evaluate_in_addon(&mut connection, expression).await
+    }
+
+    async fn registered_content_scripts(&self) -> Result<Vec<ContentScriptEntry>> {
+        let registered = self
+            .evaluate_in_background(REGISTERED_EXPRESSION)
+            .await?
+            .unwrap_or_default();
+        Ok(serde_json::from_value(registered).unwrap_or_default())
     }
 
     /// The web console can't hold a page's requests, so no page runs hot.

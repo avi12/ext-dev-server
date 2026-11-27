@@ -7,10 +7,13 @@ mod ledger;
 pub(crate) mod net;
 pub mod rdp;
 
-use std::future::Future;
+use std::future::{ready, Future};
 use std::sync::Arc;
 use std::time::Duration;
 
+use serde_json::Value;
+
+use crate::content_scripts::ContentScriptEntry;
 use crate::error::Result;
 use crate::pages::hot::ServedScripts;
 use crate::pages::PagePlan;
@@ -67,4 +70,21 @@ pub trait BrowserDriver: Send + Sync {
         &self,
         plan: &PagePlan,
     ) -> impl Future<Output = Result<usize>> + Send;
+
+    /// Evaluates `expression` in the extension's background, starting it first where the browser
+    /// can, and waits on its promise; the value, or `None` when no background was reached.
+    fn evaluate_in_background(
+        &self,
+        _expression: &str,
+    ) -> impl Future<Output = Result<Option<Value>>> + Send {
+        ready(Ok(None))
+    }
+
+    /// The content scripts the extension registered at runtime (`scripting.registerContentScripts`),
+    /// as the browser last reported them; none where the background can't be read.
+    fn registered_content_scripts(
+        &self,
+    ) -> impl Future<Output = Result<Vec<ContentScriptEntry>>> + Send {
+        ready(Ok(Vec::new()))
+    }
 }

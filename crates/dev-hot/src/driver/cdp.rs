@@ -15,7 +15,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::join_all;
-use tokio::sync::mpsc;
+use serde_json::Value;
+use tokio::sync::{mpsc, oneshot};
 use tokio::time::{sleep, timeout, Instant};
 
 pub use self::loader::{ExtensionLoader, LoadRequest};
@@ -25,6 +26,7 @@ use self::supervisor::Command;
 pub use self::target::{
     is_background_worker, is_extension_target, CdpTarget, TargetId, TargetKind,
 };
+use crate::content_scripts::ContentScriptEntry;
 use crate::driver::{BrowserDriver, PAGE_REFRESH_TIMEOUT};
 use crate::error::Result;
 use crate::pages::hot::ServedScripts;
@@ -144,8 +146,12 @@ async fn refresh_target(target: CdpTarget, handover: Handover<'_>, extension_nam
     let Some(url) = target.debugger_url() else {
         return false;
     };
-    let is_reloaded =
-        matches!(target.kind, TargetKind::Page) && handover.refresh.is_reloaded_on(&target.url);
+    let is_tab = matches!(target.kind, TargetKind::Page);
+    let is_reloaded = is_tab && handover.refresh.is_reloaded_on(&target.url);
+    let handover = Handover {
+        is_top_target: is_tab,
+        ..handover
+    };
     let refreshing = async {
         if is_reloaded {
             return Session::reload_if_stale(url, handover.refresh).await;
@@ -263,6 +269,7 @@ impl BrowserDriver for CdpClient {
         let handover = Handover {
             refresh,
             origin: self.origin.as_deref(),
+            is_top_target: false,
         };
         let refreshing = pages.map(|target| refresh_target(target, handover, &self.extension_name));
         let outcomes = join_all(refreshing).await;
@@ -276,6 +283,34 @@ impl BrowserDriver for CdpClient {
 
     /// Pages the extension keeps alive are closed by target, since a script may not close a tab it
     /// did not open.
+    /// Through the load supervisor, which starts a sleeping background; with none, nothing is
+    /// reached.
+    async fn evaluate_in_background(&self, expression: &str) -> Result<Option<Value>> {
+        if self.supervisor.is_none() {
+            return Ok(None);
+        }
+        let (reply, value) = oneshot::channel();
+        self.tell(Command::InBackground {
+            expression: expression.to_owned(),
+            reply,
+        });
+        match value.await {
+            Ok(value) => value.map(Some),
+            Err(_closed) => Ok(None),
+        }
+    }
+
+    /// As the load supervisor last read them: on start, after each change of host access and
+    /// each call of the extension's that changes them.
+    async fn registered_content_scripts(&self) -> Result<Vec<ContentScriptEntry>> {
+        if self.supervisor.is_none() {
+            return Ok(Vec::new());
+        }
+        let (reply, registered) = oneshot::channel();
+        self.tell(Command::Registered(reply));
+        Ok(registered.await.unwrap_or_default())
+    }
+
     async fn refresh_extension_pages(&self, plan: &PagePlan) -> Result<usize> {
         let Some(origin) = &self.origin else {
             return Ok(0);

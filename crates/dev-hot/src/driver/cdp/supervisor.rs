@@ -33,10 +33,10 @@ use self::protocol::{
     AttachedToTarget, BindingCalled, DetachedFromTarget, Paused, ATTACHED_EVENT, BINDING_EVENT,
     DETACHED_EVENT, PAUSED_EVENT, REQUEST_PAUSED_EVENT,
 };
-use crate::content_scripts::{HostAccess, World};
+use crate::content_scripts::{ContentScriptEntry, HostAccess, World};
 use crate::driver::cdp::http;
 use crate::driver::ledger;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::pages::hot::ServedScripts;
 use crate::refresh::PageRefresh;
 use crate::types::Port;
@@ -53,6 +53,16 @@ pub enum Command {
     Reloaded(Arc<PageRefresh>),
     /// Serve these scripts in place of the hot pages' built entry scripts.
     ServeHot(ServedScripts),
+    /// Answer with the content scripts the extension registered at runtime, as last read.
+    Registered(oneshot::Sender<Vec<ContentScriptEntry>>),
+    /// Evaluate an expression in the background, starting it when it sleeps, and answer with its
+    /// value.
+    InBackground {
+        /// The expression, whose promise is waited on.
+        expression: String,
+        /// Where the value goes.
+        reply: oneshot::Sender<Result<Value>>,
+    },
 }
 
 const VERSION_PATH: &str = "/json/version";
@@ -95,6 +105,8 @@ struct State {
     swapped: Swapped,
     loaded: Arc<PageRefresh>,
     access: HostAccess,
+    /// The content scripts the extension registered at runtime, as last read.
+    registered: Vec<ContentScriptEntry>,
     /// Page and frame sessions, by session, with their target ids.
     documents: HashMap<String, String>,
     worker: Option<String>,
@@ -330,6 +342,17 @@ fn on_command(shared: &Arc<Shared>, command: Command) {
                 state.swapped = None;
             }
             tokio::spawn(reconcile::run(Arc::clone(shared), "the extension reloaded"));
+        }
+        Command::Registered(reply) => {
+            reply.send(shared.state().registered.clone()).ok();
+        }
+        Command::InBackground { expression, reply } => {
+            let shared = Arc::clone(shared);
+            tokio::spawn(async move {
+                let outcome = relay::in_worker(&shared, &expression).await;
+                let value = outcome.and_then(|evaluated| evaluated.map_err(Error::Protocol));
+                reply.send(value).ok();
+            });
         }
         Command::ServeHot(scripts) => {
             let sessions: Vec<String> = {
