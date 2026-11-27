@@ -128,6 +128,12 @@ impl BrowserDriver for RdpClient {
         Ok(())
     }
 
+    /// Firefox applies a static theme as it installs it, and installing it again replaces the
+    /// running one in place.
+    async fn repaint_theme(&self, theme: &PageRefresh) -> Result<()> {
+        self.reload_extension(theme).await
+    }
+
     async fn refresh_pages(&self, refresh: &PageRefresh) -> Result<usize> {
         let mut connection = Connection::open(self.port).await?;
         let reply = connection

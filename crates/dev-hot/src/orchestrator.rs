@@ -36,6 +36,7 @@ pub trait Builder: Send {
 /// What a build did to the running browser.
 enum Applied {
     Nothing,
+    Repainted,
     Swapped { pages: usize },
     Reloaded { cause: String, pages: usize },
 }
@@ -85,6 +86,11 @@ async fn apply<B: Builder, D: BrowserDriver>(
     if changed_files.is_empty() {
         return Ok(Applied::Nothing);
     }
+    if refresh.is_theme {
+        driver.repaint_theme(&refresh).await?;
+        running.manifest_stamp = refresh.manifest_stamp;
+        return Ok(Applied::Repainted);
+    }
     let is_extension_reachable = driver.is_extension_reachable();
     let cause = changed_files
         .iter()
@@ -107,6 +113,7 @@ async fn apply<B: Builder, D: BrowserDriver>(
 fn report(outcome: Result<Applied>, seconds: f32) {
     match outcome {
         Ok(Applied::Nothing) => tracing::info!("No effective output change ({seconds:.1}s)"),
+        Ok(Applied::Repainted) => tracing::info!("Repainted the theme ({seconds:.1}s)"),
         Ok(Applied::Swapped { pages }) => {
             tracing::info!("Hot swapped, {pages} open page(s) included ({seconds:.1}s)");
         }

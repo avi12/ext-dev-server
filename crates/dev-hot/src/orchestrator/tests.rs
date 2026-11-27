@@ -38,6 +38,9 @@ enum Outcome {
         files: &'static [&'static str],
         manifest_stamp: u64,
     },
+    Theme {
+        files: &'static [&'static str],
+    },
     Broken,
 }
 
@@ -82,6 +85,13 @@ impl Builder for FakeBuilder {
                 changed_files: files.iter().map(|&file| file.to_owned()).collect(),
                 refresh: refresh(manifest_stamp),
             }),
+            Outcome::Theme { files } => Ok(Build {
+                changed_files: files.iter().map(|&file| file.to_owned()).collect(),
+                refresh: PageRefresh {
+                    is_theme: true,
+                    ..PageRefresh::default()
+                },
+            }),
             Outcome::Broken => Err(Error::Host {
                 message: "broken".to_owned(),
             }),
@@ -121,6 +131,11 @@ impl BrowserDriver for FakeDriver {
 
     fn reload_extension(&self, _loaded: &PageRefresh) -> impl Future<Output = Result<()>> + Send {
         self.log.push("reload extension");
+        ready(Ok(()))
+    }
+
+    fn repaint_theme(&self, _theme: &PageRefresh) -> impl Future<Output = Result<()>> + Send {
+        self.log.push("repaint theme");
         ready(Ok(()))
     }
 
@@ -214,4 +229,12 @@ async fn only_what_is_out_of_reach_reloads_the_extension() {
     }
     let page_only = ["build", "swap pages, 1 isolated", "intercept on"];
     assert_eq!(run_one(changed(&[PAGE_SCRIPT]), false).await, page_only);
+}
+
+#[tokio::test]
+async fn any_change_to_a_theme_repaints_it() {
+    let theme = Outcome::Theme {
+        files: &[MANIFEST_FILE],
+    };
+    assert_eq!(run_one(theme, true).await, ["build", "repaint theme"]);
 }

@@ -187,6 +187,12 @@ impl BrowserDriver for CdpClient {
         Ok(())
     }
 
+    /// Loading a theme again has Chromium build its theme pack afresh from the new files; a theme
+    /// has no background to wait for.
+    async fn repaint_theme(&self, _theme: &PageRefresh) -> Result<()> {
+        self.loader.load().await
+    }
+
     async fn refresh_pages(&self, refresh: &PageRefresh) -> Result<usize> {
         let pages = self
             .list_targets()

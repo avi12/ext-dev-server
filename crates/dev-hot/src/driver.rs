@@ -43,4 +43,8 @@ pub trait BrowserDriver: Send + Sync {
     /// Evaluates the rebuilt scripts into every open page the content scripts run on that has not
     /// had them yet, without reloading it; returns how many pages were handed them.
     fn refresh_pages(&self, refresh: &PageRefresh) -> impl Future<Output = Result<usize>> + Send;
+
+    /// Puts the rebuilt theme on the browser's frame, which repaints without a restart or a tab
+    /// closing.
+    fn repaint_theme(&self, theme: &PageRefresh) -> impl Future<Output = Result<()>> + Send;
 }
