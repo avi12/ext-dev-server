@@ -227,7 +227,11 @@ mod tests {
         for pid in [2, 3, 4, 5] {
             assert!(!is_launched_browser(&processes, pid, dev), "{pid}");
         }
-        assert!(!is_launched_browser(&processes, 1, "/p/user-profiles/chrom"));
+        assert!(!is_launched_browser(
+            &processes,
+            1,
+            "/p/user-profiles/chrom"
+        ));
         assert!(!is_launched_browser(&processes, 1, ""));
     }
 

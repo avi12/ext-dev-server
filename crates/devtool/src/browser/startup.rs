@@ -11,6 +11,8 @@ use crate::launcher::log_event;
 const MAX_PORT_PROBES: u16 = 50;
 /// How long a browser gets to open its debugger and take the extension.
 pub(super) const STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long to wait before asking a starting browser's debugger again.
+pub(super) const CONNECT_RETRY_DELAY: Duration = Duration::from_millis(500);
 
 fn is_port_free(port: u16) -> bool {
     TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok()

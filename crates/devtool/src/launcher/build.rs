@@ -3,10 +3,12 @@
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use dev_hot::orchestrator::{Build, Builder};
 use dev_hot::refresh::{PageRefresh, MANIFEST_FILE};
+use dev_hot::swap::SwapSettings;
 use tokio::time::sleep;
 
 use crate::browser::Browser;
@@ -35,13 +37,14 @@ const SKIPPED_FOLDERS: [&str; 6] = [
 ];
 
 /// Each output file's bytes by its path in the build, written as the manifest names it.
-type Snapshot = BTreeMap<String, Vec<u8>>;
+pub(crate) type Snapshot = BTreeMap<String, Vec<u8>>;
 
 pub(super) struct ExtensionBuilder {
     pub(super) project_root: PathBuf,
     pub(super) browser: Browser,
     pub(super) settings: BuildSettings,
     pub(super) output_directory: PathBuf,
+    pub(super) swap: Arc<SwapSettings>,
 }
 
 fn is_retryable(error: &Error, attempt: u32) -> bool {
@@ -59,7 +62,7 @@ fn manifest_path(path: &Path, directory: &Path) -> String {
 
 /// Every file under `directory` with its bytes: WXT rewrites each output on every build, often
 /// identically, so modified times can't tell a real change from a rewrite.
-fn snapshot(directory: &Path) -> Result<Snapshot> {
+pub(crate) fn snapshot(directory: &Path) -> Result<Snapshot> {
     let mut files = Snapshot::new();
     let mut pending = vec![directory.to_path_buf()];
     while let Some(next) = pending.pop() {
@@ -117,14 +120,22 @@ fn written_output(project_root: &Path, since: SystemTime) -> Option<PathBuf> {
     newest.map(|(_time, folder)| folder)
 }
 
+/// The files removed.
+fn removed_files(before: &Snapshot, after: &Snapshot) -> Vec<String> {
+    let removed = before.keys().filter(|file| !after.contains_key(*file));
+    removed.cloned().collect()
+}
+
 /// The files added, removed or rewritten with other bytes.
 fn changed_files(before: &Snapshot, after: &Snapshot) -> Vec<String> {
-    let removed = before.keys().filter(|file| !after.contains_key(*file));
     let written = after
         .iter()
         .filter(|(file, bytes)| before.get(*file) != Some(*bytes))
-        .map(|(file, _bytes)| file);
-    removed.chain(written).cloned().collect()
+        .map(|(file, _bytes)| file.clone());
+    removed_files(before, after)
+        .into_iter()
+        .chain(written)
+        .collect()
 }
 
 impl ExtensionBuilder {
@@ -134,7 +145,7 @@ impl ExtensionBuilder {
         };
         let invocation = Invocation::new(program)
             .args(arguments)
-            .args(["--browser", self.browser.slug()])
+            .args(["--browser", self.browser.build_target()])
             .args(["--mode", DEVELOPMENT_MODE])
             .current_directory(&self.project_root)
             .env(INLINE_SOURCEMAPS_VARIABLE, "1");
@@ -192,9 +203,11 @@ impl ExtensionBuilder {
         let output = &self.output_directory;
         let before = snapshot(output)?;
         self.build_with_lock_retry().await?;
+        let after = snapshot(output)?;
         Ok(Build {
-            changed_files: changed_files(&before, &snapshot(output)?),
-            refresh: PageRefresh::read(output)?,
+            changed_files: changed_files(&before, &after),
+            removed_files: removed_files(&before, &after),
+            refresh: PageRefresh::read(output, Arc::clone(&self.swap))?,
         })
     }
 }

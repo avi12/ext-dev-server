@@ -3,7 +3,8 @@
 //! permission or code.
 
 pub mod cdp;
-mod net;
+mod ledger;
+pub(crate) mod net;
 pub mod rdp;
 
 use std::future::Future;
@@ -11,7 +12,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::error::Result;
+use crate::pages::hot::ServedScripts;
+use crate::pages::PagePlan;
 use crate::refresh::{PageRefresh, Script};
+use crate::swap::SwapSettings;
 
 /// A page that stops answering can't hold up the refresh of the others.
 const PAGE_REFRESH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -30,8 +34,13 @@ pub trait BrowserDriver: Send + Sync {
     /// one the extension was loaded with, or lets them run the loaded one again.
     fn intercept_loads(&self, swapped: Option<Arc<PageRefresh>>);
 
-    /// Swaps the rebuilt background into its running worker; tells whether one was running.
-    fn swap_background(&self, background: &Script) -> impl Future<Output = Result<bool>> + Send;
+    /// Swaps the rebuilt background into its running worker as `swap` says; tells whether one was
+    /// running.
+    fn swap_background(
+        &self,
+        background: &Script,
+        swap: &SwapSettings,
+    ) -> impl Future<Output = Result<bool>> + Send;
 
     /// Draws the rebuilt icons on the toolbar; tells whether the background was running to do it.
     fn redraw_icon(&self) -> impl Future<Output = Result<bool>> + Send;
@@ -47,4 +56,13 @@ pub trait BrowserDriver: Send + Sync {
     /// Puts the rebuilt theme on the browser's frame, which repaints without a restart or a tab
     /// closing.
     fn repaint_theme(&self, theme: &PageRefresh) -> impl Future<Output = Result<()>> + Send;
+    /// Serves the hot pages' bundles in place of their built entry scripts as each extension page
+    /// loads; tells whether this browser can.
+    fn serve_hot_scripts(&self, scripts: ServedScripts) -> bool;
+
+    /// Hands every open extension page its part of `plan`; returns how many were handed one.
+    fn refresh_extension_pages(
+        &self,
+        plan: &PagePlan,
+    ) -> impl Future<Output = Result<usize>> + Send;
 }

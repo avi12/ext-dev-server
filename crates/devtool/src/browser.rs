@@ -1,5 +1,6 @@
 //! The dev browsers: what differs between them, and how each is launched.
 
+pub(crate) mod android;
 pub(crate) mod chromium;
 pub(crate) mod firefox;
 mod startup;
@@ -23,6 +24,8 @@ pub enum Browser {
     Opera,
     /// Mozilla Firefox (desktop).
     Firefox,
+    /// Firefox for Android on a device or emulator, over adb.
+    FirefoxAndroid,
 }
 
 impl Browser {
@@ -33,16 +36,25 @@ impl Browser {
             Self::Edge => "Edge",
             Self::Opera => "Opera",
             Self::Firefox => "Firefox",
+            Self::FirefoxAndroid => "Firefox for Android",
         }
     }
 
-    /// The name WXT builds for, which also names the profile and the dev log.
+    /// Names the profile and the dev log.
     pub const fn slug(self) -> &'static str {
+        match self {
+            Self::FirefoxAndroid => "firefox-android",
+            Self::Chrome | Self::Edge | Self::Opera | Self::Firefox => self.build_target(),
+        }
+    }
+
+    /// The browser WXT builds for, which also names the build's folder.
+    pub const fn build_target(self) -> &'static str {
         match self {
             Self::Chrome => "chrome",
             Self::Edge => "edge",
             Self::Opera => "opera",
-            Self::Firefox => "firefox",
+            Self::Firefox | Self::FirefoxAndroid => "firefox",
         }
     }
 
@@ -52,7 +64,7 @@ impl Browser {
         match self {
             Self::Chrome | Self::Edge => ThemeSupport::Chromium,
             Self::Firefox => ThemeSupport::Firefox,
-            Self::Opera => ThemeSupport::None,
+            Self::Opera | Self::FirefoxAndroid => ThemeSupport::None,
         }
     }
 }

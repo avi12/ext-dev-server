@@ -37,7 +37,9 @@ fn user_data_directory(browser: Browser, environment: &Environment) -> PathBuf {
         let (root, relative) = match browser {
             Browser::Opera => ("APPDATA", "Opera Software/Opera Stable"),
             Browser::Edge => ("LOCALAPPDATA", "Microsoft/Edge/User Data"),
-            Browser::Chrome | Browser::Firefox => ("LOCALAPPDATA", "Google/Chrome/User Data"),
+            Browser::Chrome | Browser::Firefox | Browser::FirefoxAndroid => {
+                ("LOCALAPPDATA", "Google/Chrome/User Data")
+            }
         };
         return environment.directory(root).join(relative);
     }
@@ -46,8 +48,12 @@ fn user_data_directory(browser: Browser, environment: &Environment) -> PathBuf {
         (Browser::Opera, false) => ".config/opera",
         (Browser::Edge, true) => "Library/Application Support/Microsoft Edge",
         (Browser::Edge, false) => ".config/microsoft-edge",
-        (Browser::Chrome | Browser::Firefox, true) => "Library/Application Support/Google/Chrome",
-        (Browser::Chrome | Browser::Firefox, false) => ".config/google-chrome",
+        (Browser::Chrome | Browser::Firefox | Browser::FirefoxAndroid, true) => {
+            "Library/Application Support/Google/Chrome"
+        }
+        (Browser::Chrome | Browser::Firefox | Browser::FirefoxAndroid, false) => {
+            ".config/google-chrome"
+        }
     };
     environment.home().join(relative)
 }

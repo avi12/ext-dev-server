@@ -3,7 +3,10 @@
 use std::sync::Arc;
 
 use dev_hot::driver::BrowserDriver;
+use dev_hot::pages::hot::ServedScripts;
+use dev_hot::pages::PagePlan;
 use dev_hot::refresh::{PageRefresh, Script};
+use dev_hot::swap::SwapSettings;
 
 use crate::theme::NativeRepaint;
 
@@ -26,8 +29,12 @@ impl<D: BrowserDriver> BrowserDriver for ThemeDriver<D> {
         self.inner.intercept_loads(swapped);
     }
 
-    async fn swap_background(&self, background: &Script) -> dev_hot::Result<bool> {
-        self.inner.swap_background(background).await
+    async fn swap_background(
+        &self,
+        background: &Script,
+        settings: &SwapSettings,
+    ) -> dev_hot::Result<bool> {
+        self.inner.swap_background(background, settings).await
     }
 
     async fn redraw_icon(&self) -> dev_hot::Result<bool> {
@@ -40,6 +47,14 @@ impl<D: BrowserDriver> BrowserDriver for ThemeDriver<D> {
 
     async fn refresh_pages(&self, refresh: &PageRefresh) -> dev_hot::Result<usize> {
         self.inner.refresh_pages(refresh).await
+    }
+
+    fn serve_hot_scripts(&self, scripts: ServedScripts) -> bool {
+        self.inner.serve_hot_scripts(scripts)
+    }
+
+    async fn refresh_extension_pages(&self, plan: &PagePlan) -> dev_hot::Result<usize> {
+        self.inner.refresh_extension_pages(plan).await
     }
 
     async fn repaint_theme(&self, theme: &PageRefresh) -> dev_hot::Result<()> {

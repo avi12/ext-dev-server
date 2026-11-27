@@ -71,7 +71,9 @@ fn windows_binary(browser: Browser, environment: &Environment) -> Option<PathBuf
             newest_version_directory(&install).map(|directory| directory.join(OPERA_BINARY))
         }
         Browser::Edge => installed_under(EDGE_WINDOWS_BINARY),
-        Browser::Chrome | Browser::Firefox => installed_under(CHROME_WINDOWS_BINARY),
+        Browser::Chrome | Browser::Firefox | Browser::FirefoxAndroid => {
+            installed_under(CHROME_WINDOWS_BINARY)
+        }
     }
 }
 
@@ -82,8 +84,10 @@ const fn unix_binary(browser: Browser) -> &'static str {
         (Browser::Opera, false) => OPERA_LINUX_BINARY,
         (Browser::Edge, true) => EDGE_MAC_BINARY,
         (Browser::Edge, false) => EDGE_LINUX_BINARY,
-        (Browser::Chrome | Browser::Firefox, true) => CHROME_MAC_BINARY,
-        (Browser::Chrome | Browser::Firefox, false) => CHROME_LINUX_BINARY,
+        (Browser::Chrome | Browser::Firefox | Browser::FirefoxAndroid, true) => CHROME_MAC_BINARY,
+        (Browser::Chrome | Browser::Firefox | Browser::FirefoxAndroid, false) => {
+            CHROME_LINUX_BINARY
+        }
     }
 }
 
@@ -141,7 +145,7 @@ pub(crate) async fn launch(launch: Launch<'_>) -> Result<(Child, CdpClient)> {
     } = pipe::launch(command, extension_directory, &project.start_url).await?;
     log_event(&format!("{} debug port {}", browser.name(), port.get()));
     let client = CdpClient::new(port, name, loader);
-    let loaded = PageRefresh::read(extension_directory)?;
+    let loaded = PageRefresh::read(extension_directory, project.swap.settings())?;
     match outcome {
         // A theme runs no script, so there is no load to hold
         Ok(_extension_id) if loaded.is_theme => Ok((process, client)),

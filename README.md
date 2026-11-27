@@ -14,6 +14,7 @@ It never touches the extension's source, its build config or the built manifest.
     "dev:edge": "bun run devtool dev --edge",
     "dev:opera": "bun run devtool dev --opera",
     "dev:firefox": "bun run devtool dev --firefox",
+    "dev:android": "bun run devtool dev --android",
     "devtool": "cargo run --release --quiet --manifest-path node_modules/ext-dev-server/Cargo.toml --target-dir node_modules/.cache/ext-dev-server --bin devtool --"
   },
   "devDependencies": {
@@ -43,6 +44,8 @@ output-template = "{browser}-mv3-development"              # WXT's outDirTemplat
 watch = ["src", "wxt.config.ts", "package.json", "bun.lock"] # the .env cascade is always watched
 chromium-args = ["--disable-features=Translate"]
 
+entrypoints-directory = "src/entrypoints"  # where page sources live, as <name>/index.html or <name>.html
+
 [build]
 command = ["bun", "run", "wxt", "build", "--mv3"]  # --browser <name> --mode development is appended
 env = { MY_FLAG = "1" }
@@ -52,21 +55,74 @@ chrome = 9333
 edge = 9336
 opera = 9340
 
+[pages]  # how the extension's own pages take a rebuild; a page not listed reloads
+"popup.html" = "hot"       # swap changed Svelte components in place, keeping state
+"options.html" = "reload"  # reload in place, keeping the scroll position (the default)
+keep-alive = ["offscreen.html"]  # left alone unless its own output changed, then closed for the extension to recreate
+
+[android]  # Firefox for Android, for `devtool dev --android`
+package = "org.mozilla.firefox"                # the app: org.mozilla.firefox (release, the default), org.mozilla.firefox_beta, org.mozilla.fenix (Nightly)
+start-url = "https://m.youtube.com"            # defaults to the start-url above
+
 [theme]  # only read for a theme (a manifest `theme` key)
 repaint = "native"  # or "reload": skip the repaint library on Chromium
 ```
 
 Without `output-directory`, a build that writes elsewhere (a WXT `outDir` of its own) is found by the manifest it just wrote. In a monorepo, `--package <folder>` develops one workspace package (`devtool dev --package dark` for `packages/dark`): its own `devserver.toml` wins over the workspace's, and the workspace's other top-level folders are watched too.
 
+### Extension pages
+
+The popup, options, new tab, side panel, offscreen documents and every other HTML page of the build are found by reading the built HTML and following its scripts' imports, so a rebuild touches only the pages whose files changed, and never reloads the extension for them:
+
+- A change to a page's stylesheets alone swaps them in place: the new `<link>` loads beside the old one, which is removed once it has
+- Any other change reloads the page in place (`Page.reload` on its target, `location.reload()` in an iframe) and scrolls it back to where it was once it has loaded
+- `hot` (Chromium, Svelte 5): every document holds the extension's own script requests (`Fetch`, one URL pattern), and a hot page's entry script is answered with a bundle of its source compiled with `hmr: true` by the project's own `svelte/compiler`. The bundle comes from the page's own origin, so `script-src 'self'` runs it, and nothing is written to the build. A changed component is recompiled and evaluated into the open page, linked to the very modules it already runs, and Svelte swaps it in place: every other component and module keeps its state. A change with no HMR boundary (a `.ts` module, a component's new import or a `<script module>` export) rebuilds the bundle and reloads the page. The compiler is one `bun -e` process whose program lives in Rust. It resolves `.wxt/tsconfig.json` path aliases, `#imports` and `import.meta.env`; WXT's auto-imports (globals with no import) are not resolved
+
+
+### Swapping an extension with no cleanup code
+
+By default a new copy of a content script simply runs, and the extension retires its old copy itself (as WXT's content script context does). An extension that never cleans up after itself describes how to swap it under `[swap]`; every key is optional and the defaults are the plain swap:
+
+```toml
+[swap]
+track-main-world = true      # the page's own world keeps a ledger of what each copy leaves running
+order = "new-first"          # "old-first" (default): release the old copy, then run the new one
+cleanup-selectors = ["[data-my-overlay]"]            # removed before the new copy runs
+reload-tabs-for = ["content-scripts/main-world.js"]  # never run twice: reload the tab instead
+rerun-after-background-swap = ["content-scripts/music.js"]  # run again once the background swaps
+fire-installed-event = false # skip the onInstalled ("update") a background swap fires (default true)
+injected-scripts = ["youtube-page.js"]  # scripts the extension injects itself (scripting.executeScript)
+restore-globals = ["fetch", "XMLHttpRequest.prototype.open", "XMLHttpRequest.prototype.send", "history.pushState", "history.replaceState"]  # the default
+
+[[swap.replay-events]]       # an event the script waits for that already fired in an open page
+script = "content-scripts/document-worker.js"
+target = "document"          # or "window"
+type = "yt-navigate-finish"
+```
+
+- **The ledger.** Every world a copy runs in records, per copy, the event listeners it adds (on any target), its Mutation/Resize/Intersection/Performance observers, timers, intervals, animation frames and idle callbacks, broadcast channels, sockets and event sources, its extension event listeners and ports, and the globals in `restore-globals` it overwrites. A copy is told apart by the script URL of the code that called: the loaded copy runs from the extension's origin, each copy the server hands a page from its file tagged with the build (`file?ext-dev-build=<hash>`). Releasing a copy undoes all of it in one call, with no heap scan. Isolated worlds always keep one once the server has swapped into them; `track-main-world` (or `injected-scripts`) adds it to the page's own world from each document's first script on, so it also knows the copies the browser started
+- **Order.** `new-first` runs the new copy first and releases the old one after, so what the old copy put on the page stays until it is replaced; releasing never removes DOM nodes. A global that both copies wrap is only restored in `old-first`. An isolated world the extension started itself, before any swap, has no ledger, so its first swap is always `old-first` (found by a scan)
+- **Replayed events** are fired at the new copy's own listeners only (with the event's `target` set), including listeners it adds within five seconds, so the page's own handlers never see a second event. A world without a ledger gets the event dispatched for real
+- **Injected scripts** are swapped into the frames whose ledger knows a copy of them, and each time the extension injects one again after a swap the latest build runs in its place, releasing the copies already there
+
+On Firefox the web console reaches the top frame's page world only: the ledger (installed at the first swap, so the copy loaded before it is unknown and any add-on's calls count), `cleanup-selectors`, `replay-events` for main-world scripts, `reload-tabs-for` and `injected-scripts` work there; the isolated world and the background reinstall the add-on as before, so `order` applies to the main world, and `rerun-after-background-swap` and `fire-installed-event` have nothing to act on.
+
 `<BROWSER>_PATH` (e.g. `EDGE_PATH`) points at a browser installed somewhere unusual, `LANG` sets the browser's language, and each session logs to `.dev-logs/<browser>.log`. Add `user-profiles/` and `.dev-logs/` to the project's `.gitignore`.
+
+### Firefox for Android
+
+`devtool dev --android` runs the extension in Firefox for Android on a phone or emulator. Turn on USB debugging on the device and **Settings > Remote debugging via USB** in Firefox. adb is found on `PATH`, else under `ANDROID_HOME`/`ANDROID_SDK_ROOT`, else in Android Studio's default SDK. With one device connected it is used; with several, pick one with `--android-serial <serial>` as `adb devices` lists it.
+
+The app's own profile is used, nothing is cloned. For the session the server sets `media.volume_scale` to 0 (muted) and grants MV3 host access by default over RDP, and puts both back when it stops; a session that dies without stopping leaves the phone's Firefox muted until `media.volume_scale` is reset in `about:config`. Stopping the server leaves Firefox running, with the temporary add-on installed until Firefox restarts. The build is mirrored under `/data/local/tmp/devtool/<add-on id>/` (only changed files cross the cable) and each install is a fresh copy at a new path, since Firefox keeps serving what it first read from a path.
 
 ## What swaps, per browser
 
-| Output | Chrome, Edge, Opera | Firefox |
+| Output | Chrome, Edge, Opera | Firefox, Firefox for Android |
 | --- | --- | --- |
 | Content scripts (main and isolated world), CSS | Swapped into every open frame, and into pages that open later | Main world and CSS swapped (top frame); the isolated world reinstalls the add-on |
 | Background | Swapped inside the running service worker | Reinstalls the add-on |
 | Icons | Redrawn | Reinstalls the add-on |
+| Extension pages (popup, options, side panel...) | Stylesheets swapped in place, otherwise reloaded in place keeping the scroll position, or `hot` | Pages open as tabs: stylesheets swapped or reloaded; `hot` reloads (RDP can't hold a page's requests), and the popup panel and sidebar are not reachable |
 | Manifest keys the browser never reads (version, description...) | Nothing to do | Nothing to do |
 | Any other manifest change | Reloads the extension; open tabs are relinked | Reinstalls the add-on |
 
@@ -78,7 +134,7 @@ A theme (a manifest `theme` key and its images, no code) repaints live on every 
 | --- | --- |
 | Chrome, Edge | The theme is loaded again over the debugging pipe, which rebuilds its theme pack and repaints every window. On Windows (`repaint = "native"`, the default) a repaint library is then signalled inside the browser: it hands every window of that browser the notifications Windows sends on a system theme change, so the browser's own theme-change handling repaints. It calls no browser function by address, so it works on any build |
 | Firefox | The add-on is installed again, which replaces the running theme in place |
-| Opera | Refused up front: Opera can't apply extension themes |
+| Opera, Firefox for Android | Refused up front: neither can apply extension themes |
 
 The repaint library (`crates/theme-native`) is built on first use into the server's own target folder and loaded only into the browser process the server launched, confirmed by its process id and its dev profile in the system's process listing. Each load is a fresh copy under `user-profiles/theme-native/` named after a session token, and its events carry that token and the browser's process id, so nothing reaches another browser. A rebuilt library is swapped in by unloading the old copy (bounded wait) and loading a new one.
 

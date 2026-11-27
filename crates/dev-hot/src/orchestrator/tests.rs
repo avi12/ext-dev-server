@@ -4,13 +4,19 @@ use std::sync::{Arc, Mutex, PoisonError};
 use crate::changes::watcher::{ChangeEvent, ChangeKind};
 use crate::error::Error;
 use crate::orchestrator::*;
+use crate::pages::hot::ServedScripts;
+use crate::pages::{ExtensionPage, PagePlan};
 use crate::refresh::{Script, MANIFEST_FILE};
+use crate::swap::SwapSettings;
 use crate::types::RelPath;
 
 const PAGE_SCRIPT: &str = "main.js";
 const ISOLATED_SCRIPT: &str = "bridge.js";
 const BACKGROUND_SCRIPT: &str = "background.js";
 const ICON: &str = "icons/16.png";
+const POPUP_PAGE: &str = "popup.html";
+const POPUP_CHUNK: &str = "chunks/popup-A.js";
+const OLD_POPUP_CHUNK: &str = "chunks/popup-old.js";
 const LOADED_MANIFEST: u64 = 1;
 
 #[derive(Debug, Clone, Default)]
@@ -55,6 +61,7 @@ fn script(file: &str) -> Script {
     Script {
         file: file.to_owned(),
         source: format!("{file}()"),
+        copy: file.to_owned(),
     }
 }
 
@@ -65,6 +72,16 @@ fn refresh(manifest_stamp: u64) -> PageRefresh {
         background: Some(script(BACKGROUND_SCRIPT)),
         icon_files: [ICON.to_owned()].into(),
         manifest_stamp,
+        pages: vec![ExtensionPage {
+            file: POPUP_PAGE.to_owned(),
+            files: [POPUP_PAGE.to_owned(), POPUP_CHUNK.to_owned()].into(),
+            script_stamp: manifest_stamp,
+            ..ExtensionPage::default()
+        }],
+        swap: Arc::new(SwapSettings {
+            rerun_after_background_swap: vec![ISOLATED_SCRIPT.to_owned()],
+            ..SwapSettings::default()
+        }),
         ..PageRefresh::default()
     }
 }
@@ -83,10 +100,12 @@ impl Builder for FakeBuilder {
                 manifest_stamp,
             } => Ok(Build {
                 changed_files: files.iter().map(|&file| file.to_owned()).collect(),
+                removed_files: vec![OLD_POPUP_CHUNK.to_owned()],
                 refresh: refresh(manifest_stamp),
             }),
             Outcome::Theme { files } => Ok(Build {
                 changed_files: files.iter().map(|&file| file.to_owned()).collect(),
+                removed_files: Vec::new(),
                 refresh: PageRefresh {
                     is_theme: true,
                     ..PageRefresh::default()
@@ -119,7 +138,11 @@ impl BrowserDriver for FakeDriver {
         self.log.push(format!("intercept {state}"));
     }
 
-    fn swap_background(&self, _background: &Script) -> impl Future<Output = Result<bool>> + Send {
+    fn swap_background(
+        &self,
+        _background: &Script,
+        _swap: &SwapSettings,
+    ) -> impl Future<Output = Result<bool>> + Send {
         self.log.push("swap background");
         ready(Ok(true))
     }
@@ -141,8 +164,33 @@ impl BrowserDriver for FakeDriver {
 
     fn refresh_pages(&self, refresh: &PageRefresh) -> impl Future<Output = Result<usize>> + Send {
         let isolated = refresh.isolated_scripts.len();
-        self.log.push(format!("swap pages, {isolated} isolated"));
+        let reruns: Vec<&str> = refresh.rerun_files.iter().map(String::as_str).collect();
+        let rerun = if reruns.is_empty() {
+            String::new()
+        } else {
+            format!(", rerun {}", reruns.join(" "))
+        };
+        self.log
+            .push(format!("swap pages, {isolated} isolated{rerun}"));
         ready(Ok(1))
+    }
+
+    fn serve_hot_scripts(&self, _scripts: ServedScripts) -> bool {
+        false
+    }
+
+    fn refresh_extension_pages(
+        &self,
+        plan: &PagePlan,
+    ) -> impl Future<Output = Result<usize>> + Send {
+        let files: Vec<&str> = plan
+            .updates
+            .iter()
+            .map(|update| update.file.as_str())
+            .collect();
+        self.log
+            .push(format!("update extension pages {}", files.join(" ")));
+        ready(Ok(files.len()))
     }
 }
 
@@ -170,7 +218,11 @@ async fn run_batches(
         outcome,
     };
     let shutdown = CancellationToken::new();
-    run(receiver, builder, driver, LOADED_MANIFEST, shutdown).await;
+    let loaded = Loaded {
+        refresh: refresh(LOADED_MANIFEST),
+        pages: PageSettings::default(),
+    };
+    run(receiver, builder, driver, loaded, shutdown).await;
     log.lines()
 }
 
@@ -203,8 +255,8 @@ async fn every_script_and_icon_swaps_without_a_reload() {
         "build",
         "swap background",
         "redraw icon",
-        "swap pages, 1 isolated",
         "intercept on",
+        "swap pages, 1 isolated, rerun bridge.js",
     ];
     assert_eq!(run_one(outcome, true).await, swapped);
 }
@@ -227,7 +279,7 @@ async fn only_what_is_out_of_reach_reloads_the_extension() {
     for files in extension_files {
         assert_eq!(run_one(changed(files), false).await, reloaded);
     }
-    let page_only = ["build", "swap pages, 1 isolated", "intercept on"];
+    let page_only = ["build", "intercept on", "swap pages, 1 isolated"];
     assert_eq!(run_one(changed(&[PAGE_SCRIPT]), false).await, page_only);
 }
 
@@ -237,4 +289,14 @@ async fn any_change_to_a_theme_repaints_it() {
         files: &[MANIFEST_FILE],
     };
     assert_eq!(run_one(theme, true).await, ["build", "repaint theme"]);
+}
+
+#[tokio::test]
+async fn an_extension_page_change_touches_that_page_alone() {
+    let rebuilt_popup = Outcome::Changed {
+        files: &[POPUP_PAGE, POPUP_CHUNK, OLD_POPUP_CHUNK],
+        manifest_stamp: LOADED_MANIFEST + 1,
+    };
+    let expected = ["build", "update extension pages popup.html"];
+    assert_eq!(run_one(rebuilt_popup, true).await, expected);
 }

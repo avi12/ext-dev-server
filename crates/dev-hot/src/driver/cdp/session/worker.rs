@@ -1,7 +1,8 @@
 //! Swaps the rebuilt background into the running service worker, so the extension is never
 //! reloaded and no open tab is cut off from it. What the old script left running is shut down
 //! first: its extension event listeners, found among the worker's live functions, and its timers.
-//! The new script then gets the `onInstalled` a reload would have fired.
+//! The new script then gets the `onInstalled` a reload would have fired, unless the project turns
+//! it off.
 
 use crate::driver::cdp::protocol::EvaluateParams;
 use crate::driver::cdp::session::Session;
@@ -82,6 +83,7 @@ impl Session {
         url: &str,
         background: &Script,
         extension_name: &str,
+        is_installed_fired: bool,
     ) -> Result<bool> {
         let Some(mut session) = Self::open_extension_worker(url, extension_name).await? else {
             return Ok(false);
@@ -97,9 +99,11 @@ impl Session {
         session
             .evaluated(&EvaluateParams::by_reference(&background.source))
             .await?;
-        session
-            .call_on_functions(FIRE_INSTALLED_FUNCTION, None)
-            .await?;
+        if is_installed_fired {
+            session
+                .call_on_functions(FIRE_INSTALLED_FUNCTION, None)
+                .await?;
+        }
         session.close().await;
         Ok(true)
     }

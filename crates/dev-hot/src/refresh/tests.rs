@@ -1,4 +1,5 @@
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
 
 use serde_json::{json, Value};
 
@@ -25,6 +26,10 @@ fn only_pages_the_content_scripts_run_on_match() {
 static NEXT_FIXTURE: AtomicU32 = AtomicU32::new(0);
 
 fn read_fixture(manifest: &Value) -> Result<PageRefresh> {
+    read_fixture_with(manifest, "run()", SwapSettings::default())
+}
+
+fn read_fixture_with(manifest: &Value, main: &str, swap: SwapSettings) -> Result<PageRefresh> {
     let fixture = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
     let root = std::env::temp_dir().join(format!("dev-refresh-{}-{fixture}", std::process::id()));
     std::fs::create_dir_all(&root)?;
@@ -32,12 +37,13 @@ fn read_fixture(manifest: &Value) -> Result<PageRefresh> {
     for (file, text) in [
         ("a.css", "body {}"),
         ("isolated.js", "bridge()"),
-        ("main.js", "run()"),
+        ("main.js", main),
         ("worker.js", "serve()"),
+        ("page.js", "inject()"),
     ] {
         std::fs::write(root.join(file), text)?;
     }
-    let refresh = PageRefresh::read(&root);
+    let refresh = PageRefresh::read(&root, Arc::new(swap));
     std::fs::remove_dir_all(&root)?;
     refresh
 }
@@ -63,14 +69,10 @@ fn each_context_gets_its_own_scripts() -> Result<()> {
     assert!(refresh
         .style_expression
         .contains(r#"[["a.css","body {}"]]"#));
-    assert_eq!(
-        refresh.script_source("main.js"),
-        Some("run()\n//# sourceURL=main.js")
-    );
-    assert_eq!(
-        refresh.script_source("isolated.js"),
-        Some("bridge()\n//# sourceURL=isolated.js")
-    );
+    let main = refresh.script_source("main.js").unwrap_or_default();
+    assert!(main.starts_with("run()\n//# sourceURL=main.js?ext-dev-build="));
+    let isolated = refresh.script_source("isolated.js").unwrap_or_default();
+    assert!(isolated.starts_with("bridge()\n//# sourceURL=isolated.js?ext-dev-build="));
     assert!(refresh.is_background("worker.js"));
     assert_eq!(
         refresh.icon_files,
@@ -109,6 +111,7 @@ fn the_mark_changes_with_the_scripts() {
     let script = |source: &str| Script {
         file: "main.js".to_owned(),
         source: source.to_owned(),
+        copy: "main.js".to_owned(),
     };
     let first = PageRefresh {
         page_scripts: vec![script("one")],
@@ -120,4 +123,54 @@ fn the_mark_changes_with_the_scripts() {
     };
     assert_ne!(first.mark_expression(), second.mark_expression());
     assert_eq!(first.mark_expression(), first.clone().mark_expression());
+}
+
+#[test]
+fn every_copy_is_named_after_its_build() -> Result<()> {
+    let manifest = fixture_manifest("1", &["storage"]);
+    let first = read_fixture(&manifest)?;
+    let again = read_fixture(&manifest)?;
+    let changed = read_fixture_with(&manifest, "run(2)", SwapSettings::default())?;
+    let copy_of = |refresh: &PageRefresh, file: &str| {
+        refresh
+            .content_scripts()
+            .find(|script| script.file == file)
+            .map(|script| script.copy.clone())
+    };
+    assert_eq!(copy_of(&first, "main.js"), copy_of(&again, "main.js"));
+    // An unchanged file is a new copy in a new build, so the old copy is told apart from it
+    assert_ne!(
+        copy_of(&first, "isolated.js"),
+        copy_of(&changed, "isolated.js")
+    );
+    assert_eq!(first.mark_expression(), again.mark_expression());
+    Ok(())
+}
+
+#[test]
+fn injected_scripts_are_read_and_swap_like_page_scripts() -> Result<()> {
+    let swap = SwapSettings {
+        injected_scripts: vec!["page.js".to_owned()],
+        ..SwapSettings::default()
+    };
+    let refresh = read_fixture_with(&fixture_manifest("1", &["storage"]), "run()", swap)?;
+    assert!(refresh
+        .script_source("page.js")
+        .is_some_and(|source| source.starts_with("inject()")));
+    assert!(refresh.is_swappable("page.js", false, refresh.manifest_stamp));
+    Ok(())
+}
+
+#[test]
+fn a_tab_is_reloaded_for_a_script_that_runs_in_it() -> Result<()> {
+    let swap = SwapSettings {
+        reload_tabs_for: vec!["main.js".to_owned()],
+        ..SwapSettings::default()
+    };
+    let refresh = read_fixture_with(&fixture_manifest("1", &["storage"]), "run()", swap)?;
+    assert!(refresh.is_reloaded_on("https://a.b/watch"));
+    assert!(!refresh.is_reloaded_on("https://c.d/"));
+    let plain = read_fixture(&fixture_manifest("1", &["storage"]))?;
+    assert!(!plain.is_reloaded_on("https://a.b/watch"));
+    Ok(())
 }

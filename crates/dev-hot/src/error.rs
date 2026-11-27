@@ -30,6 +30,9 @@ pub enum Error {
     /// A browser debugging protocol peer sent something unexpected.
     #[error("protocol: {0}")]
     Protocol(String),
+    /// The hot compiler failed or answered with an error.
+    #[error("hot compiler: {0}")]
+    HotCompile(String),
     /// A wait ran out.
     #[error("timed out waiting for {0}")]
     Timeout(&'static str),
