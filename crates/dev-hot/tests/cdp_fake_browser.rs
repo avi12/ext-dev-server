@@ -182,6 +182,15 @@ fn mixed_targets(port: u16) -> Vec<Value> {
     ]
 }
 
+/// The manifest's two entries on the video site: `main.js` in the page's world, `bridge.js` isolated.
+fn youtube_entries() -> Vec<ContentScriptEntry> {
+    serde_json::from_value(json!([
+        { "matches": ["https://www.youtube.com/*"], "js": ["main.js"], "world": "MAIN" },
+        { "matches": ["https://www.youtube.com/*"], "js": ["bridge.js"] },
+    ]))
+    .unwrap_or_default()
+}
+
 #[tokio::test]
 async fn matching_pages_are_evaluated_into_their_own_matching_frames() -> Result<()> {
     let fake = start_fake(mixed_targets).await?;
@@ -197,6 +206,7 @@ async fn matching_pages_are_evaluated_into_their_own_matching_frames() -> Result
             source: "bridge()".to_owned(),
             copy: "bridge.js?ext-dev-build=1".to_owned(),
         }],
+        entries: youtube_entries(),
         ..PageRefresh::default()
     };
     assert_eq!(fake.client.refresh_pages(&refresh).await?, 2);
@@ -224,17 +234,11 @@ fn scripts_refresh(swap: SwapSettings) -> PageRefresh {
         source: format!("{file}()"),
         copy: format!("{file}?ext-dev-build=1"),
     };
-    let entry: ContentScriptEntry = serde_json::from_value(json!({
-        "matches": ["https://www.youtube.com/*"],
-        "js": ["main.js"],
-        "world": "MAIN",
-    }))
-    .unwrap_or_default();
     PageRefresh {
         matches: vec!["https://www.youtube.com/*".to_owned()],
         page_scripts: vec![script("main.js")],
         isolated_scripts: vec![script("bridge.js")],
-        entries: vec![entry],
+        entries: youtube_entries(),
         swap: Arc::new(swap),
         ..PageRefresh::default()
     }
@@ -302,5 +306,32 @@ async fn a_browser_that_never_answers_times_out() -> Result<()> {
         silent.list_targets().await,
         Err(dev_hot::Error::Timeout(_))
     ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_registered_script_is_handed_only_to_the_frames_it_matches() -> Result<()> {
+    let fake =
+        start_fake(|port| vec![target(port, "tab", "page", "https://www.youtube.com/")]).await?;
+    let mut refresh = scripts_refresh(SwapSettings::default());
+    let registered: Vec<ContentScriptEntry> = serde_json::from_value(json!([{
+        "id": "twitch",
+        "matches": ["https://www.twitch.tv/*"],
+        "js": ["twitch.js"],
+        "runAt": "document_idle",
+    }]))?;
+    refresh.entries.extend(registered);
+    refresh.isolated_scripts.push(Script {
+        file: "twitch.js".to_owned(),
+        source: "twitch()".to_owned(),
+        copy: "twitch.js?ext-dev-build=1".to_owned(),
+    });
+    assert_eq!(fake.client.refresh_pages(&refresh).await?, 1);
+    // As without it: the YouTube tab's isolated world runs bridge.js alone
+    let mut expected = calls_of("tab", &["Page.getFrameTree", "Runtime.enable"]);
+    expected.extend(calls_of("tab", &["Runtime.evaluate 1"; 4]));
+    expected.extend(calls_of("tab", &["Runtime.evaluate 2"; 5]));
+    expected.sort();
+    assert_eq!(fake.calls(), expected);
     Ok(())
 }

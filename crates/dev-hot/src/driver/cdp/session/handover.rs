@@ -4,7 +4,7 @@
 
 use serde_json::Value;
 
-use crate::content_scripts::World;
+use crate::content_scripts::{FrameUrl, World};
 use crate::driver::cdp::session::tracking::isolated_ledger;
 use crate::driver::cdp::session::{FrameContexts, Session, LINKED_CHECK, RELAY_RESET};
 use crate::driver::ledger;
@@ -19,6 +19,9 @@ pub(in crate::driver::cdp) struct Handover<'refresh> {
     pub(in crate::driver::cdp) refresh: &'refresh PageRefresh,
     /// `chrome-extension://<id>/`, which tells the extension's own calls apart in the page's world.
     pub(in crate::driver::cdp) origin: Option<&'refresh str>,
+    /// Whether the target is a tab, whose root frame is its top frame, rather than a frame in
+    /// another process.
+    pub(in crate::driver::cdp) is_top_target: bool,
 }
 
 /// The copies one world of a frame is handed.
@@ -40,6 +43,7 @@ impl Session {
     pub(super) async fn swap_frame(
         &mut self,
         frame: &FrameContexts,
+        frame_url: FrameUrl<'_>,
         handover: Handover<'_>,
     ) -> Result<bool> {
         let refresh = handover.refresh;
@@ -50,9 +54,19 @@ impl Session {
         if !is_stale && refresh.rerun_files.is_empty() {
             return Ok(false);
         }
+        // Only what this frame's entries run, besides the scripts the extension injects itself
+        let in_frame = refresh.frame_scripts(frame_url, None);
+        let is_in_frame = |file: &str| {
+            in_frame.page.contains(&file)
+                || in_frame.isolated.contains(&file)
+                || refresh
+                    .injected_scripts
+                    .iter()
+                    .any(|script| script.file == file)
+        };
         let is_chosen = |script: &&Script| {
             let is_wanted = is_stale || refresh.rerun_files.contains(&script.file);
-            is_wanted && !refresh.swap.is_reloaded_for(&script.file)
+            is_wanted && is_in_frame(&script.file) && !refresh.swap.is_reloaded_for(&script.file)
         };
         let page = self.page_copies(frame.page, handover, &is_chosen).await?;
         let isolated = self
@@ -66,7 +80,8 @@ impl Session {
             return Ok(false);
         }
         if is_stale {
-            self.value_in(&refresh.style_expression, frame.page).await?;
+            let styles = refresh.style_expression_for(&in_frame.style_sheets)?;
+            self.value_in(&styles, frame.page).await?;
         }
         self.hand_over(&page, isolated.as_ref(), handover).await?;
         if is_stale {
