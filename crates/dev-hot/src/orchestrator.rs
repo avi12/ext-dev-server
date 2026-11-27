@@ -70,7 +70,7 @@ pub struct Loaded {
 
 async fn swap<D: BrowserDriver>(
     driver: &D,
-    refresh: PageRefresh,
+    mut refresh: PageRefresh,
     changed_files: &[String],
 ) -> Result<usize> {
     let background = refresh
@@ -78,10 +78,17 @@ async fn swap<D: BrowserDriver>(
         .as_ref()
         .filter(|background| changed_files.contains(&background.file));
     if let Some(background) = background {
-        let is_running = driver.swap_background(background).await?;
+        let is_running = driver.swap_background(background, &refresh.swap).await?;
         if !is_running {
             tracing::info!("The background is asleep - it gets the new build when it wakes");
         }
+        // Scripts that hold on to the old background (a port, say) start again in every page
+        refresh.rerun_files = refresh
+            .swap
+            .rerun_after_background_swap
+            .iter()
+            .cloned()
+            .collect();
     }
     let is_icon_changed = changed_files
         .iter()
@@ -89,9 +96,11 @@ async fn swap<D: BrowserDriver>(
     if is_icon_changed && !driver.redraw_icon().await? {
         tracing::info!("The background is asleep - the toolbar icon updates on the next reload");
     }
-    let pages = driver.refresh_pages(&refresh).await?;
-    driver.intercept_loads(Some(Arc::new(refresh)));
-    Ok(pages)
+    // Before the pages: a tab reloaded instead of swapped starts the latest build
+    let rerun_files = std::mem::take(&mut refresh.rerun_files);
+    driver.intercept_loads(Some(Arc::new(refresh.clone())));
+    refresh.rerun_files = rerun_files;
+    driver.refresh_pages(&refresh).await
 }
 
 async fn apply<B: Builder, D: BrowserDriver>(

@@ -71,7 +71,9 @@ fn windows_binary(browser: Browser, environment: &Environment) -> Option<PathBuf
             newest_version_directory(&install).map(|directory| directory.join(OPERA_BINARY))
         }
         Browser::Edge => installed_under(EDGE_WINDOWS_BINARY),
-        Browser::Chrome | Browser::Firefox => installed_under(CHROME_WINDOWS_BINARY),
+        Browser::Chrome | Browser::Firefox | Browser::FirefoxAndroid => {
+            installed_under(CHROME_WINDOWS_BINARY)
+        }
     }
 }
 
@@ -82,8 +84,10 @@ const fn unix_binary(browser: Browser) -> &'static str {
         (Browser::Opera, false) => OPERA_LINUX_BINARY,
         (Browser::Edge, true) => EDGE_MAC_BINARY,
         (Browser::Edge, false) => EDGE_LINUX_BINARY,
-        (Browser::Chrome | Browser::Firefox, true) => CHROME_MAC_BINARY,
-        (Browser::Chrome | Browser::Firefox, false) => CHROME_LINUX_BINARY,
+        (Browser::Chrome | Browser::Firefox | Browser::FirefoxAndroid, true) => CHROME_MAC_BINARY,
+        (Browser::Chrome | Browser::Firefox | Browser::FirefoxAndroid, false) => {
+            CHROME_LINUX_BINARY
+        }
     }
 }
 
@@ -145,7 +149,10 @@ pub(crate) async fn launch(launch: Launch<'_>) -> Result<(Child, CdpClient)> {
         Ok(extension_id) => Ok((
             process,
             client
-                .supervising_loads(&extension_id, PageRefresh::read(extension_directory)?)
+                .supervising_loads(
+                    &extension_id,
+                    PageRefresh::read(extension_directory, project.swap.settings())?,
+                )
                 .await?,
         )),
         Err(error) if is_opera => {

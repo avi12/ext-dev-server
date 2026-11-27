@@ -30,6 +30,11 @@ const SESSION_FILES: [&str; 11] = [
 /// Pins the `moz-extension://` UUID across sessions.
 const EXTENSION_UUID_VARIABLE: &str = "EXTENSION_UUID";
 const DEFAULT_EXTENSION_UUID: &str = "7c1e4a52-3b9d-4f60-a8e2-5d0c9b7f1e36";
+/// The dev browser is always muted; Firefox has no flag for it, so its volume scale is zero.
+pub(crate) const VOLUME_SCALE_PREF: &str = "media.volume_scale";
+pub(crate) const MUTED_VOLUME_SCALE: &str = "0.0";
+/// MV3 treats host permissions as optional; granting them lets the content scripts run.
+pub(crate) const GRANT_HOST_ACCESS_PREF: &str = "extensions.originControls.grantByDefault";
 /// Where automation tools attach.
 const MARIONETTE_PORT: u16 = 2829;
 /// Both halves of the Remote Agent: CDP and `BiDi`.
@@ -100,10 +105,8 @@ fn user_prefs(gecko_id: &str, uuid: &str) -> Result<String> {
     let uuids = serde_json::to_string(&BTreeMap::from([(gecko_id, uuid)]))?;
     let prefs: [(&str, Value); 14] = [
         ("extensions.webextensions.uuids", Value::String(uuids)),
-        // The dev browser is always muted; Firefox has no flag for it, so its volume scale is zero
-        ("media.volume_scale", json!("0.0")),
-        // MV3 treats host permissions as optional; granting them lets the content scripts run
-        ("extensions.originControls.grantByDefault", json!(true)),
+        (VOLUME_SCALE_PREF, json!(MUTED_VOLUME_SCALE)),
+        (GRANT_HOST_ACCESS_PREF, json!(true)),
         ("devtools.debugger.remote-enabled", json!(true)),
         ("devtools.debugger.prompt-connection", json!(false)),
         ("devtools.chrome.enabled", json!(true)),

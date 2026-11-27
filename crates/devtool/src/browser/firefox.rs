@@ -3,9 +3,8 @@
 //! can attach; both set `navigator.webdriver`, which makes Google refuse sign-in, so they can be
 //! left off.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::Duration;
 
 use dev_hot::driver::rdp::RdpClient;
 use dev_hot::driver::BrowserDriver;
@@ -14,7 +13,7 @@ use serde::Deserialize;
 use tokio::process::{Child, Command};
 use tokio::time::{sleep, Instant};
 
-use crate::browser::startup::{claim_port, STARTUP_TIMEOUT};
+use crate::browser::startup::{claim_port, CONNECT_RETRY_DELAY, STARTUP_TIMEOUT};
 use crate::browser::{language_argument, Launch};
 use crate::error::{Error, Result};
 use crate::launcher::log_event;
@@ -24,7 +23,6 @@ const PREFERRED_DEBUGGER_PORT: u16 = 6000;
 const PREFERRED_REMOTE_AGENT_PORT: u16 = 9230;
 /// Lets automation tools reach privileged pages, such as the extension's storage.
 const SYSTEM_ACCESS_VARIABLE: &str = "MOZ_REMOTE_ALLOW_SYSTEM_ACCESS";
-const CONNECT_RETRY_DELAY: Duration = Duration::from_millis(500);
 const MAC_BINARY: &str = "/Applications/Firefox.app/Contents/MacOS/firefox";
 const LINUX_BINARY: &str = "firefox";
 const WINDOWS_BINARY_PATH: &str = "Mozilla Firefox/firefox.exe";
@@ -43,6 +41,13 @@ struct BrowserSettings {
 #[derive(Deserialize)]
 struct Gecko {
     id: String,
+}
+
+/// The add-on id the built manifest gives Firefox.
+pub(crate) fn gecko_id(extension_directory: &Path) -> Result<String> {
+    let manifest = std::fs::read_to_string(extension_directory.join(MANIFEST_FILE))?;
+    let manifest: Manifest = serde_json::from_str(&manifest)?;
+    Ok(manifest.browser_specific_settings.gecko.id)
 }
 
 fn find_firefox(environment: &Environment) -> Result<PathBuf> {
@@ -86,9 +91,7 @@ pub(crate) async fn launch(
         environment,
         ..
     } = launch;
-    let manifest = std::fs::read_to_string(extension_directory.join(MANIFEST_FILE))?;
-    let manifest: Manifest = serde_json::from_str(&manifest)?;
-    let gecko_id = manifest.browser_specific_settings.gecko.id;
+    let gecko_id = gecko_id(extension_directory)?;
     profile::firefox::setup(profile_directory, environment, &gecko_id)?;
     let port = claim_port(PREFERRED_DEBUGGER_PORT, "Firefox debugger")?;
     let mut command = Command::new(find_firefox(environment)?);

@@ -2,6 +2,7 @@
 //! evaluations the reloads run in it.
 
 pub(in crate::driver::cdp) mod frames;
+pub(in crate::driver::cdp) mod handover;
 mod pages;
 pub(in crate::driver::cdp) mod tracking;
 mod worker;
@@ -15,6 +16,7 @@ use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::{Error as WebSocketError, Message};
 use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
 
+use self::handover::Handover;
 use self::worker::REMOVE_LISTENERS_FUNCTION;
 use crate::driver::cdp::protocol::{
     encode_command, CallArgument, CallFunctionParams, ContextCreated, EvaluateParams,
@@ -285,47 +287,14 @@ impl Session {
         }
     }
 
-    /// Hands one frame the scripts of both its worlds, unless its document already has them.
-    async fn swap_frame(&mut self, frame: &FrameContexts, refresh: &PageRefresh) -> Result<bool> {
-        let stale = self
-            .value_in(&refresh.is_stale_expression(), frame.page)
-            .await?;
-        if stale != Some(Value::Bool(true)) {
-            return Ok(false);
-        }
-        self.value_in(&refresh.style_expression, frame.page).await?;
-        for script in &refresh.page_scripts {
-            self.value_in(&script.source, frame.page).await?;
-        }
-        let isolated = frame
-            .isolated
-            .filter(|_| !refresh.isolated_scripts.is_empty());
-        if let Some(isolated) = isolated {
-            // A reload cuts a tab's context off from the extension, where a new copy would only
-            // retire the one still serving the page and then fail
-            let is_linked = self.value_in(LINKED_CHECK, isolated).await?;
-            if is_linked == Some(Value::Bool(true)) {
-                self.release_world(isolated, true).await?;
-                // A relayed world keeps its event listeners in its own `chrome`
-                self.value_in(RELAY_RESET, isolated).await?;
-                self.value_in(tracking::TRACKER, isolated).await?;
-                for script in &refresh.isolated_scripts {
-                    self.value_in(&script.source, isolated).await?;
-                }
-            }
-        }
-        self.value_in(&refresh.mark_expression(), frame.page)
-            .await?;
-        Ok(true)
-    }
-
     /// `Runtime.enable` replays one event per existing context before it replies, so the list is
     /// complete by then. CDP evaluates in a frame's own context regardless of the page's CSP.
     async fn refresh_frames(
         &mut self,
-        refresh: &PageRefresh,
+        handover: Handover<'_>,
         extension_name: &str,
     ) -> Result<bool> {
+        let refresh = handover.refresh;
         let result = self.call(Method::PageGetFrameTree, &NoParams {}).await?;
         let FrameTreeResult { frame_tree } = serde_json::from_value(result)?;
         let frames = matching_frames(frame_tree, refresh);
@@ -336,7 +305,7 @@ impl Session {
             .collect();
         let mut is_swapped = false;
         for frame in &targets {
-            is_swapped |= self.swap_frame(frame, refresh).await?;
+            is_swapped |= self.swap_frame(frame, handover).await?;
         }
         Ok(is_swapped)
     }
@@ -345,12 +314,26 @@ impl Session {
     /// tells whether any was handed them.
     pub(super) async fn refresh(
         url: &str,
-        refresh: &PageRefresh,
+        handover: Handover<'_>,
         extension_name: &str,
     ) -> Result<bool> {
         let mut session = Self::open(url).await?;
-        let outcome = session.refresh_frames(refresh, extension_name).await;
+        let outcome = session.refresh_frames(handover, extension_name).await;
         session.close().await;
         outcome
+    }
+
+    /// Reloads the tab at `url` unless its document already has the build; tells whether it did.
+    /// The browser starts the latest build in the new document.
+    pub(super) async fn reload_if_stale(url: &str, refresh: &PageRefresh) -> Result<bool> {
+        let mut session = Self::open(url).await?;
+        let stale = refresh.is_stale_expression();
+        let outcome = session.evaluated(&EvaluateParams::by_value(&stale)).await;
+        let is_stale = outcome.is_ok_and(|stale| stale.value == Some(Value::Bool(true)));
+        if is_stale {
+            session.call(Method::PageReload, &NoParams {}).await?;
+        }
+        session.close().await;
+        Ok(is_stale)
     }
 }

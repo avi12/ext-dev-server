@@ -3,9 +3,11 @@
 
 use std::sync::{Arc, Mutex};
 
+use dev_hot::content_scripts::ContentScriptEntry;
 use dev_hot::driver::cdp::{CdpClient, ExtensionLoader};
 use dev_hot::driver::BrowserDriver;
 use dev_hot::refresh::{PageRefresh, Script};
+use dev_hot::swap::{ReplayEvent, ReplayTarget, SwapOrder, SwapSettings};
 use dev_hot::types::Port;
 use dev_hot::Result;
 use futures_util::{SinkExt, StreamExt};
@@ -188,17 +190,19 @@ async fn matching_pages_are_evaluated_into_their_own_matching_frames() -> Result
         page_scripts: vec![Script {
             file: "main.js".to_owned(),
             source: "run()".to_owned(),
+            copy: "main.js?ext-dev-build=1".to_owned(),
         }],
         isolated_scripts: vec![Script {
             file: "bridge.js".to_owned(),
             source: "bridge()".to_owned(),
+            copy: "bridge.js?ext-dev-build=1".to_owned(),
         }],
         ..PageRefresh::default()
     };
     assert_eq!(fake.client.refresh_pages(&refresh).await?, 2);
     // Context 1: the staleness check, the styles, the page script and the mark. Context 2: the
-    // link check, the old copy shut down from its record (the fake keeps one), the relay reset, a
-    // new record, then the isolated script - no scan of the heap
+    // link check, the ledger check (the fake keeps one), the old copy released from it, the new
+    // copy named, then the isolated script - no scan of the heap
     let per_tab = |tab: &str| {
         let mut calls = vec!["Page.getFrameTree", "Runtime.enable"];
         calls.extend(["Runtime.evaluate 1"; 4]);
@@ -211,6 +215,75 @@ async fn matching_pages_are_evaluated_into_their_own_matching_frames() -> Result
     let mut expected = [per_tab("tab-a"), per_tab("tab-b")].concat();
     expected.sort();
     assert_eq!(fake.calls(), expected);
+    Ok(())
+}
+
+fn scripts_refresh(swap: SwapSettings) -> PageRefresh {
+    let script = |file: &str| Script {
+        file: file.to_owned(),
+        source: format!("{file}()"),
+        copy: format!("{file}?ext-dev-build=1"),
+    };
+    let entry: ContentScriptEntry = serde_json::from_value(json!({
+        "matches": ["https://www.youtube.com/*"],
+        "js": ["main.js"],
+        "world": "MAIN",
+    }))
+    .unwrap_or_default();
+    PageRefresh {
+        matches: vec!["https://www.youtube.com/*".to_owned()],
+        page_scripts: vec![script("main.js")],
+        isolated_scripts: vec![script("bridge.js")],
+        entries: vec![entry],
+        swap: Arc::new(swap),
+        ..PageRefresh::default()
+    }
+}
+
+fn calls_of(tab: &str, calls: &[&str]) -> Vec<String> {
+    calls.iter().map(|call| format!("{tab} {call}")).collect()
+}
+
+#[tokio::test]
+async fn new_first_runs_the_new_copies_then_releases_the_old_ones() -> Result<()> {
+    let fake =
+        start_fake(|port| vec![target(port, "tab", "page", "https://www.youtube.com/")]).await?;
+    let swap = SwapSettings {
+        is_main_world_tracked: true,
+        order: SwapOrder::NewFirst,
+        cleanup_selectors: vec!["[data-leftover]".to_owned()],
+        replay_events: vec![ReplayEvent {
+            script: "main.js".to_owned(),
+            target: ReplayTarget::Document,
+            kind: "ready".to_owned(),
+        }],
+        ..SwapSettings::default()
+    };
+    assert_eq!(fake.client.refresh_pages(&scripts_refresh(swap)).await?, 1);
+    // Context 1: staleness, ledger, styles, cleanup, the new copy, the old one released, the
+    // replay and the mark. Context 2: link and ledger checks, the copy named and run, the old one
+    // released
+    let mut expected = calls_of("tab", &["Page.getFrameTree", "Runtime.enable"]);
+    expected.extend(calls_of("tab", &["Runtime.evaluate 1"; 8]));
+    expected.extend(calls_of("tab", &["Runtime.evaluate 2"; 5]));
+    expected.sort();
+    assert_eq!(fake.calls(), expected);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_tab_running_a_script_that_never_swaps_is_reloaded() -> Result<()> {
+    let fake =
+        start_fake(|port| vec![target(port, "tab", "page", "https://www.youtube.com/")]).await?;
+    let swap = SwapSettings {
+        reload_tabs_for: vec!["main.js".to_owned()],
+        ..SwapSettings::default()
+    };
+    assert_eq!(fake.client.refresh_pages(&scripts_refresh(swap)).await?, 1);
+    assert_eq!(
+        fake.calls(),
+        calls_of("tab", &["Page.reload", "Runtime.evaluate"])
+    );
     Ok(())
 }
 

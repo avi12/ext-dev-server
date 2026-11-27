@@ -23,6 +23,9 @@ pub enum Method {
     /// The frames of a target.
     #[serde(rename = "Page.getFrameTree")]
     PageGetFrameTree,
+    /// Reloads a tab.
+    #[serde(rename = "Page.reload")]
+    PageReload,
     /// Every live object with a prototype, as an array.
     #[serde(rename = "Runtime.queryObjects")]
     RuntimeQueryObjects,
@@ -38,9 +41,6 @@ pub enum Method {
     /// Reports the page's lifecycle events.
     #[serde(rename = "Page.enable")]
     PageEnable,
-    /// Reloads the target's document.
-    #[serde(rename = "Page.reload")]
-    PageReload,
     /// Runs a script as each new document of the target starts.
     #[serde(rename = "Page.addScriptToEvaluateOnNewDocument")]
     PageAddScriptToEvaluateOnNewDocument,

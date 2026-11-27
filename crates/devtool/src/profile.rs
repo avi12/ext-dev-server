@@ -57,7 +57,7 @@ impl Environment {
         self.get(name).map_or_else(PathBuf::new, PathBuf::from)
     }
 
-    fn home(&self) -> PathBuf {
+    pub(crate) fn home(&self) -> PathBuf {
         self.directory(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
     }
 }
