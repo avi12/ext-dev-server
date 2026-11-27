@@ -58,6 +58,34 @@ package = "org.mozilla.firefox"                # the app: org.mozilla.firefox (r
 start-url = "https://m.youtube.com"            # defaults to the start-url above
 ```
 
+### Swapping an extension with no cleanup code
+
+By default a new copy of a content script simply runs, and the extension retires its old copy itself (as WXT's content script context does). An extension that never cleans up after itself describes how to swap it under `[swap]`; every key is optional and the defaults are the plain swap:
+
+```toml
+[swap]
+track-main-world = true      # the page's own world keeps a ledger of what each copy leaves running
+order = "new-first"          # "old-first" (default): release the old copy, then run the new one
+cleanup-selectors = ["[data-my-overlay]"]            # removed before the new copy runs
+reload-tabs-for = ["content-scripts/main-world.js"]  # never run twice: reload the tab instead
+rerun-after-background-swap = ["content-scripts/music.js"]  # run again once the background swaps
+fire-installed-event = false # skip the onInstalled ("update") a background swap fires (default true)
+injected-scripts = ["youtube-page.js"]  # scripts the extension injects itself (scripting.executeScript)
+restore-globals = ["fetch", "XMLHttpRequest.prototype.open", "XMLHttpRequest.prototype.send", "history.pushState", "history.replaceState"]  # the default
+
+[[swap.replay-events]]       # an event the script waits for that already fired in an open page
+script = "content-scripts/document-worker.js"
+target = "document"          # or "window"
+type = "yt-navigate-finish"
+```
+
+- **The ledger.** Every world a copy runs in records, per copy, the event listeners it adds (on any target), its Mutation/Resize/Intersection/Performance observers, timers, intervals, animation frames and idle callbacks, broadcast channels, sockets and event sources, its extension event listeners and ports, and the globals in `restore-globals` it overwrites. A copy is told apart by the script URL of the code that called: the loaded copy runs from the extension's origin, each copy the server hands a page from its file tagged with the build (`file?ext-dev-build=<hash>`). Releasing a copy undoes all of it in one call, with no heap scan. Isolated worlds always keep one once the server has swapped into them; `track-main-world` (or `injected-scripts`) adds it to the page's own world from each document's first script on, so it also knows the copies the browser started
+- **Order.** `new-first` runs the new copy first and releases the old one after, so what the old copy put on the page stays until it is replaced; releasing never removes DOM nodes. A global that both copies wrap is only restored in `old-first`. An isolated world the extension started itself, before any swap, has no ledger, so its first swap is always `old-first` (found by a scan)
+- **Replayed events** are fired at the new copy's own listeners only (with the event's `target` set), including listeners it adds within five seconds, so the page's own handlers never see a second event. A world without a ledger gets the event dispatched for real
+- **Injected scripts** are swapped into the frames whose ledger knows a copy of them, and each time the extension injects one again after a swap the latest build runs in its place, releasing the copies already there
+
+On Firefox the web console reaches the top frame's page world only: the ledger (installed at the first swap, so the copy loaded before it is unknown and any add-on's calls count), `cleanup-selectors`, `replay-events` for main-world scripts, `reload-tabs-for` and `injected-scripts` work there; the isolated world and the background reinstall the add-on as before, so `order` applies to the main world, and `rerun-after-background-swap` and `fire-installed-event` have nothing to act on.
+
 `<BROWSER>_PATH` (e.g. `EDGE_PATH`) points at a browser installed somewhere unusual, `LANG` sets the browser's language, and each session logs to `.dev-logs/<browser>.log`. Add `user-profiles/` and `.dev-logs/` to the project's `.gitignore`.
 
 ### Firefox for Android

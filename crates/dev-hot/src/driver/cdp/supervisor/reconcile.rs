@@ -22,7 +22,7 @@ use super::{Relay, Shared};
 use crate::content_scripts::{FrameUrl, HostAccess, World};
 use crate::driver::cdp::http;
 use crate::driver::cdp::session::frames::{FrameWorlds, WorldKind};
-use crate::driver::cdp::session::tracking::TRACKER;
+use crate::driver::cdp::session::tracking::isolated_ledger;
 use crate::driver::cdp::session::Session;
 use crate::driver::cdp::target::CdpTarget;
 use crate::error::{Error, Result};
@@ -137,7 +137,8 @@ async fn start_relayed(
     let extension = &shared.extension;
     let shim = relay::page_shim(&extension.id, &extension.origin, &loaded.manifest)?;
     evaluate(shared, session, context_id, &shim).await?;
-    evaluate(shared, session, context_id, TRACKER).await?;
+    let ledger = isolated_ledger(Some(&extension.origin), loaded)?;
+    evaluate(shared, session, context_id, &ledger).await?;
     // The world shares the document, so its stylesheets apply to the page
     let styles = loaded.style_expression_for(&wanted.style_sheets)?;
     evaluate(shared, session, context_id, &styles).await?;
@@ -219,7 +220,8 @@ async fn start_frame(
 ) -> Result<()> {
     let loaded = tab.loaded;
     if let Some(&context_id) = frame.stopped_linked.first() {
-        inspector.run_in(context_id, TRACKER).await?;
+        let ledger = isolated_ledger(Some(&shared.extension.origin), loaded)?;
+        inspector.run_in(context_id, &ledger).await?;
         inspector
             .run_in(
                 context_id,

@@ -105,6 +105,7 @@ async fn only_matching_tabs_are_evaluated_into() -> Result<()> {
             .map(|source| Script {
                 file: format!("{source}.js"),
                 source: source.to_owned(),
+                copy: format!("{source}.js"),
             })
             .into(),
         ..PageRefresh::default()

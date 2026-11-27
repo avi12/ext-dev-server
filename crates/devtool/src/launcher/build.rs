@@ -3,10 +3,12 @@
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use dev_hot::orchestrator::{Build, Builder};
 use dev_hot::refresh::PageRefresh;
+use dev_hot::swap::SwapSettings;
 use tokio::time::sleep;
 
 use crate::browser::Browser;
@@ -31,6 +33,7 @@ pub(super) struct ExtensionBuilder {
     pub(super) browser: Browser,
     pub(super) settings: BuildSettings,
     pub(super) output_directory: PathBuf,
+    pub(super) swap: Arc<SwapSettings>,
 }
 
 fn is_retryable(error: &Error, attempt: u32) -> bool {
@@ -125,7 +128,7 @@ impl ExtensionBuilder {
         self.build_with_lock_retry().await?;
         Ok(Build {
             changed_files: changed_files(&before, &snapshot(output)?),
-            refresh: PageRefresh::read(output)?,
+            refresh: PageRefresh::read(output, Arc::clone(&self.swap))?,
         })
     }
 }

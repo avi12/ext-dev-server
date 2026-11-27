@@ -149,7 +149,10 @@ pub(crate) async fn launch(launch: Launch<'_>) -> Result<(Child, CdpClient)> {
         Ok(extension_id) => Ok((
             process,
             client
-                .supervising_loads(&extension_id, PageRefresh::read(extension_directory)?)
+                .supervising_loads(
+                    &extension_id,
+                    PageRefresh::read(extension_directory, project.swap.settings())?,
+                )
                 .await?,
         )),
         Err(error) if is_opera => {

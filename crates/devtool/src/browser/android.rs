@@ -15,6 +15,7 @@ use std::sync::Arc;
 use dev_hot::driver::rdp::{PrefValue, RdpClient};
 use dev_hot::driver::BrowserDriver;
 use dev_hot::refresh::{PageRefresh, Script};
+use dev_hot::swap::SwapSettings;
 use dev_hot::types::Port;
 use tokio::time::{sleep, Instant};
 
@@ -73,8 +74,9 @@ impl BrowserDriver for AndroidDriver {
     fn swap_background(
         &self,
         background: &Script,
+        swap: &SwapSettings,
     ) -> impl Future<Output = dev_hot::Result<bool>> + Send {
-        self.client.swap_background(background)
+        self.client.swap_background(background, swap)
     }
 
     fn redraw_icon(&self) -> impl Future<Output = dev_hot::Result<bool>> + Send {

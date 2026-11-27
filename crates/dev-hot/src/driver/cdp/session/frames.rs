@@ -108,7 +108,7 @@ impl Session {
             self.value_in(expression, context_id).await?;
         }
         match world {
-            WorldKind::Page => Ok(()),
+            WorldKind::Page => self.release_page_world(context_id).await,
             WorldKind::Linked => self.release_world(context_id, true).await,
             WorldKind::CutOff => self.release_world(context_id, false).await,
         }

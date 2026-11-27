@@ -162,6 +162,7 @@ pub async fn run(args: DevArgs) -> Result<()> {
         browser,
         settings: project.build.clone(),
         output_directory: extension_directory.clone(),
+        swap: project.swap.settings(),
     };
     builder.build_with_lock_retry().await?;
 
@@ -175,7 +176,8 @@ pub async fn run(args: DevArgs) -> Result<()> {
     let session = Session {
         batches,
         builder,
-        manifest_stamp: PageRefresh::read(&extension_directory)?.manifest_stamp,
+        manifest_stamp: PageRefresh::read(&extension_directory, project.swap.settings())?
+            .manifest_stamp,
         shutdown,
     };
     match browser {
