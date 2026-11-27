@@ -4,6 +4,7 @@
 
 mod connection;
 mod packet;
+mod prefs;
 
 use std::future::{ready, Future};
 use std::path::PathBuf;
@@ -14,6 +15,7 @@ use tokio::time::timeout;
 
 use self::connection::Connection;
 pub use self::packet::{encode_packet, PacketDecoder};
+pub use self::prefs::PrefValue;
 use crate::driver::{BrowserDriver, PAGE_REFRESH_TIMEOUT};
 use crate::error::{Error, Result};
 use crate::refresh::{PageRefresh, Script};
@@ -88,6 +90,33 @@ impl RdpClient {
             extension_directory,
         }
     }
+
+    /// Installs the unpacked extension at `addon_path`, a path as the browser's own file system
+    /// names it, as a temporary add-on; an installed one with the same id is replaced.
+    pub async fn install_temporary_addon(&self, addon_path: &str) -> Result<()> {
+        let mut connection = Connection::open(self.port).await?;
+        let root = connection
+            .request(json!({ "to": ROOT_ACTOR, "type": "getRoot" }))
+            .await?;
+        let addons = text_at(&root, "/addonsActor")?;
+        let install = json!({
+            "to": addons,
+            "type": "installTemporaryAddon",
+            "addonPath": addon_path,
+        });
+        let reply = connection.request(install).await?;
+        text_at(&reply, "/addon/id")?;
+        Ok(())
+    }
+
+    /// Resolves once the debugger server goes away: the browser closed or stopped debugging.
+    pub async fn wait_closed(&self) -> Result<()> {
+        Connection::open(self.port)
+            .await?
+            .drain_until_closed()
+            .await;
+        Ok(())
+    }
 }
 
 impl BrowserDriver for RdpClient {
@@ -113,19 +142,8 @@ impl BrowserDriver for RdpClient {
 
     /// Installing an installed temporary add-on again is how Firefox reloads it.
     async fn reload_extension(&self, _loaded: &PageRefresh) -> Result<()> {
-        let mut connection = Connection::open(self.port).await?;
-        let root = connection
-            .request(json!({ "to": ROOT_ACTOR, "type": "getRoot" }))
-            .await?;
-        let addons = text_at(&root, "/addonsActor")?;
-        let install = json!({
-            "to": addons,
-            "type": "installTemporaryAddon",
-            "addonPath": self.extension_directory,
-        });
-        let reply = connection.request(install).await?;
-        text_at(&reply, "/addon/id")?;
-        Ok(())
+        let directory = self.extension_directory.to_string_lossy();
+        self.install_temporary_addon(&directory).await
     }
 
     async fn refresh_pages(&self, refresh: &PageRefresh) -> Result<usize> {

@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use dev_hot::driver::rdp::{encode_packet, PacketDecoder, RdpClient};
+use dev_hot::driver::rdp::{encode_packet, PacketDecoder, PrefValue, RdpClient};
 use dev_hot::driver::BrowserDriver;
 use dev_hot::refresh::{PageRefresh, Script};
 use dev_hot::types::Port;
@@ -23,7 +23,14 @@ fn field<'request>(request: &'request Value, name: &str) -> &'request str {
 fn replies(request: &Value) -> Vec<Value> {
     let from = field(request, "to");
     match field(request, "type") {
-        "getRoot" => vec![json!({ "from": from, "addonsActor": "addons" })],
+        "getRoot" => vec![json!({
+            "from": from,
+            "addonsActor": "addons",
+            "preferenceActor": "prefs",
+        })],
+        "getCharPref" => vec![json!({ "from": from, "value": "1.0" })],
+        "getBoolPref" => vec![json!({ "from": from, "error": "unknownPref" })],
+        "setCharPref" | "setBoolPref" | "clearUserPref" => vec![json!({ "from": from })],
         "installTemporaryAddon" => vec![json!({ "from": from, "addon": { "id": "a@b.c" } })],
         "listTabs" => vec![json!({ "from": from, "tabs": [
             { "actor": "tab1", "url": "https://www.youtube.com/watch" },
@@ -110,4 +117,48 @@ async fn only_matching_tabs_are_evaluated_into() -> Result<()> {
         [&["root listTabs", "tab1 getTarget"][..], &evaluations].concat()
     );
     Ok(())
+}
+
+#[tokio::test]
+async fn a_session_pref_is_set_and_put_back() -> Result<()> {
+    let (client, calls) = start_fake().await?;
+    let muted = PrefValue::Char("0.0".to_owned());
+    let previous = client.replace_pref("media.volume_scale", &muted).await?;
+    assert_eq!(previous, Some(PrefValue::Char("1.0".to_owned())));
+    client
+        .restore_pref("media.volume_scale", previous.as_ref())
+        .await?;
+    let unset = client.replace_pref("a.b", &PrefValue::Bool(true)).await?;
+    assert_eq!(unset, None);
+    client.restore_pref("a.b", unset.as_ref()).await?;
+    assert_eq!(
+        logged(&calls),
+        [
+            "root getRoot",
+            "prefs getCharPref",
+            "prefs setCharPref",
+            "root getRoot",
+            "prefs setCharPref",
+            "root getRoot",
+            "prefs getBoolPref",
+            "prefs setBoolPref",
+            "root getRoot",
+            "prefs clearUserPref",
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn waiting_for_the_close_ends_when_the_debugger_goes_away() -> Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let port = Port::new(listener.local_addr()?.port())?;
+    let hello = encode_packet(&json!({ "from": "root" }))?;
+    tokio::spawn(async move {
+        // The stream drops after the greeting, as when the browser closes
+        if let Ok((mut stream, _peer)) = listener.accept().await {
+            stream.write_all(&hello).await.ok();
+        }
+    });
+    RdpClient::new(port, "build".into()).wait_closed().await
 }

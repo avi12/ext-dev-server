@@ -97,4 +97,11 @@ impl Connection {
         }
         Ok(reply)
     }
+
+    /// Reads and drops whatever arrives until the peer closes the socket. It only wakes when
+    /// something arrives, so holding it open costs nothing.
+    pub(super) async fn drain_until_closed(mut self) {
+        let mut chunk = [0_u8; READ_CHUNK_BYTES];
+        while matches!(self.stream.read(&mut chunk).await, Ok(read) if read > 0) {}
+    }
 }
