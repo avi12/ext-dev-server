@@ -18,11 +18,12 @@ use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
 
 use self::handover::Handover;
 use self::worker::REMOVE_LISTENERS_FUNCTION;
+use crate::content_scripts::FrameUrl;
 use crate::driver::cdp::protocol::{
     encode_command, CallArgument, CallFunctionParams, ContextCreated, EvaluateParams,
-    EventListeners, EventListenersParams, ExecutionContext, FrameTree, FrameTreeResult, Incoming,
-    Method, NoParams, ObjectGroupParams, QueriedObjects, QueryObjectsParams, RemoteObject,
-    CONTEXT_CREATED_EVENT,
+    EventListeners, EventListenersParams, ExecutionContext, Frame, FrameTree, FrameTreeResult,
+    Incoming, Method, NoParams, ObjectGroupParams, QueriedObjects, QueryObjectsParams,
+    RemoteObject, CONTEXT_CREATED_EVENT,
 };
 use crate::driver::net::within;
 use crate::error::{Error, Result};
@@ -76,21 +77,29 @@ pub(super) struct Session {
     contexts: Vec<ExecutionContext>,
 }
 
-/// The ids of the frames in `tree` whose document the content scripts run on.
-fn matching_frames(tree: FrameTree, refresh: &PageRefresh) -> Vec<String> {
-    let mut pending = vec![tree];
-    let mut ids = Vec::new();
-    while let Some(FrameTree {
-        frame,
-        child_frames,
-    }) = pending.pop()
+/// The frames in `tree` whose document the content scripts run on, and whether each is the tab's
+/// top frame (the tree's root, when `is_top_target`).
+fn matching_frames(
+    tree: FrameTree,
+    refresh: &PageRefresh,
+    is_top_target: bool,
+) -> Vec<(Frame, bool)> {
+    let mut pending = vec![(tree, is_top_target)];
+    let mut frames = Vec::new();
+    while let Some((
+        FrameTree {
+            frame,
+            child_frames,
+        },
+        is_top,
+    )) = pending.pop()
     {
+        pending.extend(child_frames.into_iter().map(|child| (child, false)));
         if refresh.is_matching(&frame.url) {
-            ids.push(frame.id);
+            frames.push((frame, is_top));
         }
-        pending.extend(child_frames);
     }
-    ids
+    frames
 }
 
 /// One frame's contexts: its own, and this extension's content scripts' when there is one.
@@ -297,15 +306,23 @@ impl Session {
         let refresh = handover.refresh;
         let result = self.call(Method::PageGetFrameTree, &NoParams {}).await?;
         let FrameTreeResult { frame_tree } = serde_json::from_value(result)?;
-        let frames = matching_frames(frame_tree, refresh);
+        let frames = matching_frames(frame_tree, refresh, handover.is_top_target);
         self.call(Method::RuntimeEnable, &NoParams {}).await?;
-        let targets: Vec<FrameContexts> = frames
-            .iter()
-            .filter_map(|frame| frame_contexts(&self.contexts, frame, extension_name))
+        let targets: Vec<(FrameContexts, Frame, bool)> = frames
+            .into_iter()
+            .filter_map(|(frame, is_top)| {
+                let contexts = frame_contexts(&self.contexts, &frame.id, extension_name)?;
+                Some((contexts, frame, is_top))
+            })
             .collect();
         let mut is_swapped = false;
-        for frame in &targets {
-            is_swapped |= self.swap_frame(frame, handover).await?;
+        for (contexts, frame, is_top) in &targets {
+            let url = FrameUrl {
+                url: &frame.url,
+                parent_url: None,
+                is_top: *is_top,
+            };
+            is_swapped |= self.swap_frame(contexts, url, handover).await?;
         }
         Ok(is_swapped)
     }

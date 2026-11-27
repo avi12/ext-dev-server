@@ -104,6 +104,28 @@ async fn swap<D: BrowserDriver>(
     driver.refresh_pages(&refresh).await
 }
 
+/// `refresh` with the content scripts the extension registered at runtime, so they are swapped like
+/// the manifest's; as built when they can't be read.
+async fn with_registered<D: BrowserDriver>(driver: &D, refresh: PageRefresh) -> PageRefresh {
+    let registered = match driver.registered_content_scripts().await {
+        Ok(registered) => registered,
+        Err(error) => {
+            tracing::warn!("the registered content scripts could not be read: {error}");
+            return refresh;
+        }
+    };
+    if registered.is_empty() {
+        return refresh;
+    }
+    match refresh.with_registered(registered) {
+        Ok(merged) => merged,
+        Err(error) => {
+            tracing::warn!("the registered content scripts were left out: {error}");
+            refresh
+        }
+    }
+}
+
 async fn apply<B: Builder, D: BrowserDriver>(
     builder: &mut B,
     driver: &D,
@@ -123,6 +145,7 @@ async fn apply<B: Builder, D: BrowserDriver>(
         running.manifest_stamp = refresh.manifest_stamp;
         return Ok(Applied::Repainted);
     }
+    let refresh = with_registered(driver, refresh).await;
     let is_extension_reachable = driver.is_extension_reachable();
     let mut present = changed_files
         .iter()

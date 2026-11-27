@@ -25,21 +25,25 @@ pub enum World {
     Main,
 }
 
-/// One `content_scripts` entry of a manifest.
+/// One `content_scripts` entry of a manifest, or one content script the extension registered at
+/// runtime, as `scripting.getRegisteredContentScripts()` reports it (in camel case).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Deserialize)]
 #[serde(default)]
 pub struct ContentScriptEntry {
     /// The pages it runs on.
     pub matches: Vec<String>,
     /// The pages it never runs on.
+    #[serde(alias = "excludeMatches")]
     pub exclude_matches: Vec<String>,
     /// Further pages it runs on, as `*` and `?` globs over the whole URL.
     pub include_globs: Vec<String>,
     /// Further pages it never runs on.
     pub exclude_globs: Vec<String>,
     /// Whether it runs in child frames too.
+    #[serde(alias = "allFrames")]
     pub all_frames: bool,
     /// Whether `about:blank` and `about:srcdoc` frames take their parent's URL.
+    #[serde(alias = "matchOriginAsFallback", alias = "match_origin_as_fallback")]
     pub match_about_blank: bool,
     /// The world it runs in.
     #[serde(deserialize_with = "world_or_isolated")]
@@ -72,16 +76,17 @@ pub struct FrameUrl<'frame> {
 }
 
 impl ContentScriptEntry {
-    /// Whether this entry runs in `frame`, given the host patterns the extension may access.
-    pub fn is_for(&self, frame: FrameUrl<'_>, access: &HostAccess) -> bool {
+    /// The URL this entry is matched against in `frame` when its patterns and globs take it: the
+    /// frame's own, or its parent's for an `about:` frame.
+    fn matched_url<'frame>(&self, frame: FrameUrl<'frame>) -> Option<&'frame str> {
         if !(frame.is_top || self.all_frames) {
-            return false;
+            return None;
         }
         let is_about = frame.url == ABOUT_BLANK || frame.url == ABOUT_SRCDOC;
         let url = match (is_about, self.match_about_blank, frame.parent_url) {
             (false, _, _) => frame.url,
             (true, true, Some(parent)) => parent,
-            (true, _, _) => return false,
+            (true, _, _) => return None,
         };
         // A manifest entry needs its matches and, when it has any, its include globs
         let is_matched = self
@@ -101,7 +106,18 @@ impl ContentScriptEntry {
                 .exclude_globs
                 .iter()
                 .any(|glob| is_full_glob_match(glob, url));
-        is_matched && !is_excluded && access.allows(url)
+        (is_matched && !is_excluded).then_some(url)
+    }
+
+    /// Whether this entry runs in `frame`, given the host patterns the extension may access.
+    pub fn is_for(&self, frame: FrameUrl<'_>, access: &HostAccess) -> bool {
+        self.matched_url(frame)
+            .is_some_and(|url| access.allows(url))
+    }
+
+    /// Whether this entry's own patterns take `frame`, whatever host access the extension holds.
+    pub fn is_on(&self, frame: FrameUrl<'_>) -> bool {
+        self.matched_url(frame).is_some()
     }
 }
 
@@ -282,6 +298,24 @@ mod tests {
     #[test]
     fn withheld_host_access_keeps_a_matching_entry_out() {
         assert!(!entry().is_for(TOP, &access(&["https://music.youtube.com/*"])));
+    }
+
+    #[test]
+    fn a_registered_script_reads_in_camel_case() -> serde_json::Result<()> {
+        let registered: ContentScriptEntry = serde_json::from_str(
+            r#"{"id": "twitch", "matches": ["https://www.twitch.tv/*"], "excludeMatches": ["https://www.twitch.tv/p/*"], "allFrames": true, "matchOriginAsFallback": true, "runAt": "document_start", "world": "MAIN", "js": ["content-scripts/twitch.js"], "css": ["content-scripts/twitch.css"], "persistAcrossSessions": false}"#,
+        )?;
+        assert_eq!(registered.exclude_matches, ["https://www.twitch.tv/p/*"]);
+        assert!(registered.all_frames && registered.match_about_blank);
+        assert_eq!(registered.world, World::Main);
+        assert_eq!(registered.scripts, ["content-scripts/twitch.js"]);
+        assert_eq!(registered.css, ["content-scripts/twitch.css"]);
+        let excluded = FrameUrl {
+            url: "https://www.twitch.tv/p/about",
+            ..TOP
+        };
+        assert!(!registered.is_on(excluded));
+        Ok(())
     }
 
     #[test]

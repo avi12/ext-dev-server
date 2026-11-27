@@ -3,9 +3,11 @@
 
 pub(crate) mod build;
 mod log;
+mod sidecar;
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use clap::Args;
@@ -25,7 +27,9 @@ use self::log::{install_log_layer, open_dev_log};
 use crate::browser::{android, chromium, firefox, Browser, Launch, ThemeSupport};
 use crate::error::{Error, Result};
 use crate::profile::{self, Environment};
-use crate::project::{package_root, shared_workspace_paths, Project, ThemeRepaint};
+use crate::project::{
+    package_root, shared_workspace_paths, Project, SidecarSettings, ThemeRepaint,
+};
 use crate::theme::{NativeRepaint, ThemeDriver};
 
 const WATCH_POLL_INTERVAL: Duration = Duration::from_millis(500);
@@ -108,6 +112,8 @@ struct Session {
     /// The build the browser loads the extension from, and how its pages take a rebuild.
     loaded: Loaded,
     shutdown: CancellationToken,
+    project_root: PathBuf,
+    sidecars: Vec<SidecarSettings>,
 }
 
 impl Session {
@@ -116,12 +122,18 @@ impl Session {
         self,
         browser: Browser,
         closed: impl Future<Output = ()>,
-        driver: impl BrowserDriver,
+        driver: impl BrowserDriver + Clone + 'static,
     ) {
         log_event(&format!(
             "{} launched with the extension sideloaded - watching for changes",
             browser.name()
         ));
+        // A sidecar that can't watch is reported; the extension is served all the same
+        let sidecars =
+            sidecar::spawn_all(&self.project_root, &self.sidecars, &driver, &self.shutdown);
+        if let Err(error) = sidecars {
+            log_event(&format!("The sidecars are not watched: {error}"));
+        }
         let rebuilds = orchestrator::run(
             self.batches,
             self.builder,
@@ -231,6 +243,8 @@ pub async fn run(args: DevArgs) -> Result<()> {
             pages: project.page_settings(&project_root, browser),
         },
         shutdown,
+        sidecars: project.sidecars.clone(),
+        project_root,
     };
     match browser {
         Browser::FirefoxAndroid => {
@@ -248,7 +262,9 @@ pub async fn run(args: DevArgs) -> Result<()> {
         Browser::Chrome | Browser::Edge | Browser::Opera => {
             let (process, inner) = chromium::launch(launch).await?;
             let is_native = is_theme && project.theme.repaint == ThemeRepaint::Native;
-            let native = native_repaint(is_native, process.id(), &profile_directory).await;
+            let native = native_repaint(is_native, process.id(), &profile_directory)
+                .await
+                .map(Arc::new);
             let driver = ThemeDriver { inner, native };
             Box::pin(session.serve(browser, exited(process), driver)).await;
         }

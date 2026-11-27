@@ -2,18 +2,21 @@
 
 use std::sync::Arc;
 
+use dev_hot::content_scripts::ContentScriptEntry;
 use dev_hot::driver::BrowserDriver;
 use dev_hot::pages::hot::ServedScripts;
 use dev_hot::pages::PagePlan;
 use dev_hot::refresh::{PageRefresh, Script};
 use dev_hot::swap::SwapSettings;
+use serde_json::Value;
 
 use crate::theme::NativeRepaint;
 
 /// A driver whose theme repaint also signals the repaint library, when one is loaded.
+#[derive(Clone)]
 pub(crate) struct ThemeDriver<D> {
     pub(crate) inner: D,
-    pub(crate) native: Option<NativeRepaint>,
+    pub(crate) native: Option<Arc<NativeRepaint>>,
 }
 
 impl<D: BrowserDriver> BrowserDriver for ThemeDriver<D> {
@@ -55,6 +58,14 @@ impl<D: BrowserDriver> BrowserDriver for ThemeDriver<D> {
 
     async fn refresh_extension_pages(&self, plan: &PagePlan) -> dev_hot::Result<usize> {
         self.inner.refresh_extension_pages(plan).await
+    }
+
+    async fn evaluate_in_background(&self, expression: &str) -> dev_hot::Result<Option<Value>> {
+        self.inner.evaluate_in_background(expression).await
+    }
+
+    async fn registered_content_scripts(&self) -> dev_hot::Result<Vec<ContentScriptEntry>> {
+        self.inner.registered_content_scripts().await
     }
 
     async fn repaint_theme(&self, theme: &PageRefresh) -> dev_hot::Result<()> {

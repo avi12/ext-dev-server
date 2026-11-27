@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::Deserialize;
@@ -116,6 +116,46 @@ pub struct PageRefresh {
     pub is_theme: bool,
     /// The extension's own HTML pages.
     pub pages: Vec<ExtensionPage>,
+    /// The build output the files are read from.
+    pub output_directory: PathBuf,
+    /// How many of `entries` the manifest has; the content scripts the extension registered at
+    /// runtime follow them.
+    pub manifest_entry_count: usize,
+    /// The build every copy is named after.
+    pub build_tag: u64,
+}
+
+/// What one frame runs, by file.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct FrameScripts<'refresh> {
+    /// The scripts of the extension's isolated world.
+    pub isolated: Vec<&'refresh str>,
+    /// The scripts of the page's own world.
+    pub page: Vec<&'refresh str>,
+    /// The stylesheets.
+    pub style_sheets: Vec<&'refresh str>,
+}
+
+/// What an earlier refresh already read, reused when its entries are collected again.
+#[derive(Default)]
+struct Known {
+    scripts: Vec<Script>,
+    style_sheets: Vec<(String, String)>,
+}
+
+impl Known {
+    fn take_script(&mut self, file: &str) -> Option<Script> {
+        let i_script = self.scripts.iter().position(|script| script.file == file)?;
+        Some(self.scripts.swap_remove(i_script))
+    }
+
+    fn take_style_sheet(&mut self, file: &str) -> Option<(String, String)> {
+        let i_sheet = self
+            .style_sheets
+            .iter()
+            .position(|(known, _)| known == file)?;
+        Some(self.style_sheets.swap_remove(i_sheet))
+    }
 }
 
 fn hash_of(value: &impl Hash) -> u64 {
@@ -179,23 +219,10 @@ impl PageRefresh {
         }
         refresh.swap = swap;
 
-        for content_script in &manifest.content_scripts {
-            refresh
-                .matches
-                .extend(content_script.matches.iter().cloned());
-            for file in &content_script.css {
-                let text = std::fs::read_to_string(output_directory.join(file))?;
-                refresh.style_sheets.push((file.clone(), text));
-                refresh.style_files.insert(file.clone());
-            }
-            let scripts = match content_script.world {
-                World::Main => &mut refresh.page_scripts,
-                World::Isolated => &mut refresh.isolated_scripts,
-            };
-            for file in &content_script.scripts {
-                scripts.push(Script::read(output_directory, file)?);
-            }
-        }
+        refresh.output_directory = output_directory.to_path_buf();
+        refresh.manifest_entry_count = manifest.content_scripts.len();
+        refresh.entries = manifest.content_scripts;
+        refresh.collect_entries(Known::default(), None)?;
         if let Some(file) = manifest.background.and_then(|entry| entry.service_worker) {
             refresh.background = Some(Script::read(output_directory, &file)?);
         }
@@ -203,15 +230,128 @@ impl PageRefresh {
         refresh.icon_files = icon_paths(&manifest.icons)
             .chain(icon_paths(action_icon))
             .collect();
-        refresh.matches.sort();
-        refresh.matches.dedup();
-        refresh.style_expression =
-            style_expression(&refresh.style_sheets.iter().collect::<Vec<_>>())?;
         refresh.manifest = serde_json::from_str(&manifest_text)?;
-        refresh.entries = manifest.content_scripts;
         refresh.tag_copies();
         refresh.pages = read_pages(output_directory)?;
         Ok(refresh)
+    }
+
+    /// Fills the patterns, scripts and stylesheets of every entry, each file once: what `known`
+    /// holds of a file is reused, the rest is read from the build (and named after `tag`, once
+    /// the copies are).
+    fn collect_entries(&mut self, mut known: Known, tag: Option<u64>) -> Result<()> {
+        self.matches.clear();
+        self.page_scripts.clear();
+        self.isolated_scripts.clear();
+        self.style_sheets.clear();
+        self.style_files.clear();
+        let entries = std::mem::take(&mut self.entries);
+        for entry in &entries {
+            self.matches.extend(entry.matches.iter().cloned());
+            for file in &entry.css {
+                if !self.style_files.insert(file.clone()) {
+                    continue;
+                }
+                let sheet = if let Some(sheet) = known.take_style_sheet(file) {
+                    sheet
+                } else {
+                    let text = std::fs::read_to_string(self.output_directory.join(file))?;
+                    (file.clone(), text)
+                };
+                self.style_sheets.push(sheet);
+            }
+            let scripts = match entry.world {
+                World::Main => &mut self.page_scripts,
+                World::Isolated => &mut self.isolated_scripts,
+            };
+            for file in &entry.scripts {
+                if scripts.iter().any(|script| script.file == *file) {
+                    continue;
+                }
+                let script = if let Some(script) = known.take_script(file) {
+                    script
+                } else {
+                    let mut script = Script::read(&self.output_directory, file)?;
+                    if let Some(tag) = tag {
+                        script.tag(tag);
+                    }
+                    script
+                };
+                scripts.push(script);
+            }
+        }
+        self.entries = entries;
+        self.matches.sort();
+        self.matches.dedup();
+        self.style_expression = style_expression(&self.style_sheets.iter().collect::<Vec<_>>())?;
+        Ok(())
+    }
+
+    /// The content scripts the extension registered at runtime, as last merged in.
+    pub fn registered(&self) -> &[ContentScriptEntry] {
+        self.entries
+            .get(self.manifest_entry_count..)
+            .unwrap_or_default()
+    }
+
+    /// The same refresh with the content scripts the extension registered at runtime in place of
+    /// those merged in before, so every frame they run in is matched, swapped and started like a
+    /// manifest script's. An entry naming files the build no longer has is left out.
+    pub fn with_registered(&self, registered: Vec<ContentScriptEntry>) -> Result<Self> {
+        let present: Vec<ContentScriptEntry> = registered
+            .into_iter()
+            .filter(|entry| {
+                let is_built = entry
+                    .scripts
+                    .iter()
+                    .chain(&entry.css)
+                    .all(|file| self.output_directory.join(file).is_file());
+                if !is_built {
+                    tracing::debug!("a registered content script names files the build lacks");
+                }
+                is_built
+            })
+            .collect();
+        if self.registered() == present.as_slice() {
+            return Ok(self.clone());
+        }
+        let mut merged = self.clone();
+        merged.entries.truncate(self.manifest_entry_count);
+        merged.entries.extend(present);
+        let known = Known {
+            scripts: std::mem::take(&mut merged.page_scripts)
+                .into_iter()
+                .chain(std::mem::take(&mut merged.isolated_scripts))
+                .collect(),
+            style_sheets: std::mem::take(&mut merged.style_sheets),
+        };
+        merged.collect_entries(known, Some(self.build_tag))?;
+        Ok(merged)
+    }
+
+    /// The scripts and stylesheets of the entries that take `frame`: within the host `access` the
+    /// extension holds or, with none given, wherever each entry's own patterns reach.
+    pub fn frame_scripts(
+        &self,
+        frame: FrameUrl<'_>,
+        access: Option<&HostAccess>,
+    ) -> FrameScripts<'_> {
+        let mut scripts = FrameScripts::default();
+        let entries = self.entries.iter().filter(|entry| match access {
+            Some(access) => entry.is_for(frame, access),
+            None => entry.is_on(frame),
+        });
+        for entry in entries {
+            let files = entry.scripts.iter().map(String::as_str);
+            match entry.world {
+                World::Isolated => scripts.isolated.extend(files),
+                World::Main => scripts.page.extend(files),
+            }
+            scripts
+                .style_sheets
+                .extend(entry.css.iter().map(String::as_str));
+        }
+        scripts
     }
 
     fn scripts_mut(&mut self) -> impl Iterator<Item = &mut Script> {
@@ -233,6 +373,7 @@ impl PageRefresh {
             .map(|script| script.source.as_str())
             .collect();
         let tag = hash_of(&(&self.style_sheets, texts));
+        self.build_tag = tag;
         for script in self.scripts_mut() {
             script.tag(tag);
         }
@@ -352,10 +493,7 @@ impl PageRefresh {
                 .scripts
                 .iter()
                 .any(|file| self.swap.is_reloaded_for(file));
-            let access = HostAccess {
-                origins: entry.matches.clone(),
-            };
-            is_reloading && entry.is_for(frame, &access)
+            is_reloading && entry.is_on(frame)
         })
     }
 
