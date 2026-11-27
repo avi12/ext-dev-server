@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use thiserror::Error;
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
 /// A spawned program failed to start or exited unsuccessfully.
@@ -129,6 +130,41 @@ impl Invocation {
         ))
     }
 
+    /// Runs to completion, handing `on_line` every line it prints to stdout and stderr as it prints
+    /// it; returns whether it succeeded. Dropping the run stops the program.
+    pub async fn run_streamed(&self, mut on_line: impl FnMut(&str)) -> Result<bool, ProcessError> {
+        let mut child = self
+            .command()
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|source| self.spawn_error(source))?;
+        let mut stdout = child.stdout.take().map(|out| BufReader::new(out).lines());
+        let mut stderr = child.stderr.take().map(|err| BufReader::new(err).lines());
+        while stdout.is_some() || stderr.is_some() {
+            let line = tokio::select! {
+                line = next_line(stdout.as_mut()), if stdout.is_some() => line.or_else(|| {
+                    stdout = None;
+                    None
+                }),
+                line = next_line(stderr.as_mut()), if stderr.is_some() => line.or_else(|| {
+                    stderr = None;
+                    None
+                }),
+            };
+            if let Some(line) = line {
+                on_line(&line);
+            }
+        }
+        let status = child
+            .wait()
+            .await
+            .map_err(|source| self.spawn_error(source))?;
+        Ok(status.success())
+    }
+
     /// Runs to completion capturing stdout and stderr; a non-zero exit carries the stderr.
     pub async fn capture_checked(&self) -> Result<String, ProcessError> {
         let output = self
@@ -148,6 +184,13 @@ impl Invocation {
     }
 }
 
+/// The next line of a stream, or `None` once it ends or fails.
+async fn next_line<R: tokio::io::AsyncBufRead + Unpin>(
+    lines: Option<&mut tokio::io::Lines<R>>,
+) -> Option<String> {
+    lines?.next_line().await.ok().flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use crate::process::*;
@@ -156,6 +199,23 @@ mod tests {
     fn command_line_joins_program_and_arguments() {
         let invocation = Invocation::new("git").args(["status", "-uno", "--short"]);
         assert_eq!(invocation.command_line(), "git status -uno --short");
+    }
+
+    #[tokio::test]
+    async fn a_streamed_run_hands_over_every_line_and_its_outcome() -> Result<(), ProcessError> {
+        let mut lines = Vec::new();
+        let is_success = Invocation::new("cargo")
+            .args(["--version"])
+            .run_streamed(|line| lines.push(line.to_owned()))
+            .await?;
+        assert!(is_success);
+        assert!(lines.iter().any(|line| line.starts_with("cargo ")));
+        let is_failure = !Invocation::new("cargo")
+            .args(["--no-such-flag"])
+            .run_streamed(|_line| {})
+            .await?;
+        assert!(is_failure);
+        Ok(())
     }
 
     #[tokio::test]
