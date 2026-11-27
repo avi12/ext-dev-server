@@ -81,6 +81,10 @@ impl BrowserDriver for AndroidDriver {
         self.client.swap_background(background, swap)
     }
 
+    fn is_busy(&self, probe: &str) -> impl Future<Output = dev_hot::Result<bool>> + Send {
+        self.client.is_busy(probe)
+    }
+
     fn redraw_icon(&self) -> impl Future<Output = dev_hot::Result<bool>> + Send {
         self.client.redraw_icon()
     }

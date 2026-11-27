@@ -108,6 +108,20 @@ impl Session {
         Ok(true)
     }
 
+    /// What the awaited `probe` answers in the context at `url`, if it is the named extension's.
+    pub(in crate::driver::cdp) async fn probe(
+        url: &str,
+        extension_name: &str,
+        probe: &str,
+    ) -> Result<Option<bool>> {
+        let Some(mut session) = Self::open_extension_worker(url, extension_name).await? else {
+            return Ok(None);
+        };
+        let reply = session.evaluated(&EvaluateParams::awaited(probe)).await;
+        session.close().await;
+        Ok(Some(reply?.value == Some(true.into())))
+    }
+
     /// Draws the rebuilt icons on the toolbar from the worker at `url`, if it is the named
     /// extension's; tells whether it was.
     pub(in crate::driver::cdp) async fn redraw_icon(

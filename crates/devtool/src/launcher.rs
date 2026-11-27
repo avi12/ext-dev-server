@@ -179,6 +179,7 @@ pub async fn run(args: DevArgs) -> Result<()> {
         loaded: Loaded {
             refresh: PageRefresh::read(&extension_directory, project.swap.settings())?,
             pages: project.page_settings(&project_root, browser),
+            jobs: project.jobs.settings(&project.pages.keep_alive),
         },
         shutdown,
     };

@@ -1,6 +1,10 @@
 //! What a project tells the dev server about itself, read from `devserver.toml` at its root.
 //! Every setting has a default, so a project without the file runs as a plain WXT extension.
 
+mod jobs;
+
+pub use self::jobs::JobsConfig;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -62,6 +66,8 @@ pub struct Project {
     pub android: AndroidSettings,
     /// How the scripts are swapped, for extensions with no cleanup code of their own.
     pub swap: SwapConfig,
+    /// The extension's long-running jobs, which no swap or reload cuts off while they run.
+    pub jobs: JobsConfig,
 }
 
 /// How the extension's own pages (popup, options, side panel, offscreen documents...) take a
@@ -154,6 +160,7 @@ impl Default for Project {
             pages: Pages::default(),
             android: AndroidSettings::default(),
             swap: SwapConfig::default(),
+            jobs: JobsConfig::default(),
         }
     }
 }

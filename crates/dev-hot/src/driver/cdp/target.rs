@@ -72,6 +72,11 @@ pub fn is_background_worker(target: &CdpTarget) -> bool {
         && target.url.ends_with(BACKGROUND_SCRIPT_PATH)
 }
 
+/// Whether a target is an extension's: its background, a page or a worker.
+pub fn is_extension_target(target: &CdpTarget) -> bool {
+    target.url.starts_with(EXTENSION_URL_PREFIX)
+}
+
 #[cfg(test)]
 mod tests {
     use crate::driver::cdp::target::*;

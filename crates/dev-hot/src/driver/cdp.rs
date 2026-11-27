@@ -22,7 +22,9 @@ pub use self::loader::{ExtensionLoader, LoadRequest};
 use self::session::handover::Handover;
 use self::session::Session;
 use self::supervisor::Command;
-pub use self::target::{is_background_worker, CdpTarget, TargetId, TargetKind};
+pub use self::target::{
+    is_background_worker, is_extension_target, CdpTarget, TargetId, TargetKind,
+};
 use crate::driver::{BrowserDriver, PAGE_REFRESH_TIMEOUT};
 use crate::error::Result;
 use crate::pages::hot::ServedScripts;
@@ -199,6 +201,27 @@ impl BrowserDriver for CdpClient {
             Session::swap_background(&url, background, name, is_installed_fired).await
         })
         .await
+    }
+
+    /// The background holds the jobs' state, so it is asked first.
+    async fn is_busy(&self, probe: &str) -> Result<bool> {
+        let mut targets: Vec<CdpTarget> = self
+            .list_targets()
+            .await?
+            .into_iter()
+            .filter(is_extension_target)
+            .collect();
+        targets.sort_by_key(|target| !is_background_worker(target));
+        for url in targets.iter().filter_map(CdpTarget::debugger_url) {
+            let asking = Session::probe(url, &self.extension_name, probe);
+            match timeout(PAGE_REFRESH_TIMEOUT, asking).await {
+                Ok(Ok(Some(is_busy))) => return Ok(is_busy),
+                Ok(Ok(None)) => {}
+                Ok(Err(error)) => tracing::debug!("a busy probe was skipped: {error}"),
+                Err(_elapsed) => tracing::debug!("a busy probe stopped answering"),
+            }
+        }
+        Ok(false)
     }
 
     async fn redraw_icon(&self) -> Result<bool> {

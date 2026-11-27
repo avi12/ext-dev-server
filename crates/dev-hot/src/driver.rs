@@ -42,6 +42,11 @@ pub trait BrowserDriver: Send + Sync {
         swap: &SwapSettings,
     ) -> impl Future<Output = Result<bool>> + Send;
 
+    /// Whether the extension runs a long job right now, as `probe` (from
+    /// [`crate::jobs::JobSettings::probe`]) answers in its background, or in one of its pages
+    /// while the background sleeps; `false` when no context of the extension answers.
+    fn is_busy(&self, probe: &str) -> impl Future<Output = Result<bool>> + Send;
+
     /// Draws the rebuilt icons on the toolbar; tells whether the background was running to do it.
     fn redraw_icon(&self) -> impl Future<Output = Result<bool>> + Send;
 

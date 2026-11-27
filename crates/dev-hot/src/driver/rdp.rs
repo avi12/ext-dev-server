@@ -55,6 +55,26 @@ fn field<'packet>(packet: &'packet Value, key: &str) -> Option<&'packet str> {
 /// later with its result as an event.
 async fn evaluate(connection: &mut Connection, console: &str, expression: &str) -> Result<Value> {
     let evaluation = json!({ "to": console, "type": "evaluateJSAsync", "text": expression });
+    evaluation_result(connection, evaluation).await
+}
+
+/// The packet carrying what the promise `expression` resolves to: the console awaits it as it
+/// does a top-level `await`.
+async fn evaluate_awaited(
+    connection: &mut Connection,
+    console: &str,
+    expression: &str,
+) -> Result<Value> {
+    let evaluation = json!({
+        "to": console,
+        "type": "evaluateJSAsync",
+        "text": expression,
+        "mapped": { "await": true },
+    });
+    evaluation_result(connection, evaluation).await
+}
+
+async fn evaluation_result(connection: &mut Connection, evaluation: Value) -> Result<Value> {
     let reply = connection.request(evaluation).await?;
     let result_id = text_at(&reply, "/resultID")?;
     connection
@@ -65,20 +85,40 @@ async fn evaluate(connection: &mut Connection, console: &str, expression: &str) 
         .await
 }
 
-/// `moz-extension://<uuid>/` of the temporarily installed add-on, the one the dev server installed.
-async fn extension_origin(connection: &mut Connection) -> Result<Option<String>> {
-    let reply = connection
+/// The temporarily installed add-on, the one the dev server installed, as `listAddons` lists it.
+async fn temporary_addon(connection: &mut Connection) -> Result<Option<Value>> {
+    let mut reply = connection
         .request(json!({ "to": ROOT_ACTOR, "type": "listAddons" }))
         .await?;
-    let addons = reply.get("addons").and_then(Value::as_array);
-    let manifest = addons
+    let addons = reply.get_mut("addons").map(Value::take);
+    let Some(Value::Array(addons)) = addons else {
+        return Ok(None);
+    };
+    Ok(addons
         .into_iter()
-        .flatten()
-        .filter(|addon| addon.get("temporarilyInstalled") == Some(&Value::Bool(true)))
-        .find_map(|addon| field(addon, "manifestURL"));
-    Ok(manifest
+        .find(|addon| addon.get("temporarilyInstalled") == Some(&Value::Bool(true))))
+}
+
+/// `moz-extension://<uuid>/` of the temporarily installed add-on.
+async fn extension_origin(connection: &mut Connection) -> Result<Option<String>> {
+    let addon = temporary_addon(connection).await?;
+    Ok(addon
+        .as_ref()
+        .and_then(|addon| field(addon, "manifestURL"))
         .and_then(|url| url.strip_suffix(MANIFEST_FILE_NAME))
         .map(str::to_owned))
+}
+
+/// The console of the temporarily installed add-on's background page.
+async fn background_console(connection: &mut Connection) -> Result<Option<String>> {
+    let addon = temporary_addon(connection).await?;
+    let Some(actor) = addon.as_ref().and_then(|addon| field(addon, "actor")) else {
+        return Ok(None);
+    };
+    let target = connection
+        .request(json!({ "to": actor, "type": "getTarget" }))
+        .await?;
+    Ok(text_at(&target, "/form/consoleActor").ok())
 }
 
 /// Hands one extension tab its update. The web console reaches the page alone, with no hold on
@@ -258,6 +298,16 @@ impl BrowserDriver for RdpClient {
         _swap: &SwapSettings,
     ) -> impl Future<Output = Result<bool>> + Send {
         ready(Ok(false))
+    }
+
+    /// Asks the add-on's background page, which a reinstall would end.
+    async fn is_busy(&self, probe: &str) -> Result<bool> {
+        let mut connection = Connection::open(self.port).await?;
+        let Some(console) = background_console(&mut connection).await? else {
+            return Ok(false);
+        };
+        let reply = evaluate_awaited(&mut connection, &console, probe).await?;
+        Ok(reply.get("result") == Some(&Value::Bool(true)))
     }
 
     fn redraw_icon(&self) -> impl Future<Output = Result<bool>> + Send {

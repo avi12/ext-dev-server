@@ -6,6 +6,7 @@ pub mod changes;
 pub mod content_scripts;
 pub mod driver;
 pub mod error;
+pub mod jobs;
 pub mod orchestrator;
 pub mod pages;
 pub mod refresh;
