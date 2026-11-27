@@ -51,7 +51,12 @@ env = { MY_FLAG = "1" }
 chrome = 9333
 edge = 9336
 opera = 9340
+
+[theme]  # only read for a theme (a manifest `theme` key)
+repaint = "native"  # or "reload": skip the repaint library on Chromium
 ```
+
+Without `output-directory`, a build that writes elsewhere (a WXT `outDir` of its own) is found by the manifest it just wrote. In a monorepo, `--package <folder>` develops one workspace package (`devtool dev --package dark` for `packages/dark`): its own `devserver.toml` wins over the workspace's, and the workspace's other top-level folders are watched too.
 
 `<BROWSER>_PATH` (e.g. `EDGE_PATH`) points at a browser installed somewhere unusual, `LANG` sets the browser's language, and each session logs to `.dev-logs/<browser>.log`. Add `user-profiles/` and `.dev-logs/` to the project's `.gitignore`.
 
@@ -64,6 +69,18 @@ opera = 9340
 | Icons | Redrawn | Reinstalls the add-on |
 | Manifest keys the browser never reads (version, description...) | Nothing to do | Nothing to do |
 | Any other manifest change | Reloads the extension; open tabs are relinked | Reinstalls the add-on |
+
+## Themes
+
+A theme (a manifest `theme` key and its images, no code) repaints live on every rebuild, with no restart and no tab closing:
+
+| Browser | How |
+| --- | --- |
+| Chrome, Edge | The theme is loaded again over the debugging pipe, which rebuilds its theme pack and repaints every window. On Windows (`repaint = "native"`, the default) a repaint library is then signalled inside the browser: it hands every window of that browser the notifications Windows sends on a system theme change, so the browser's own theme-change handling repaints. It calls no browser function by address, so it works on any build |
+| Firefox | The add-on is installed again, which replaces the running theme in place |
+| Opera | Refused up front: Opera can't apply extension themes |
+
+The repaint library (`crates/theme-native`) is built on first use into the server's own target folder and loaded only into the browser process the server launched, confirmed by its process id and its dev profile in the system's process listing. Each load is a fresh copy under `user-profiles/theme-native/` named after a session token, and its events carry that token and the browser's process id, so nothing reaches another browser. A rebuilt library is swapped in by unloading the old copy (bounded wait) and loading a new one.
 
 ## Develop it
 
