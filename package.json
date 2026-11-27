@@ -1,0 +1,17 @@
+{
+  "name": "ext-dev-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A Rust dev server for browser extensions that hot swaps every rebuild into a running browser, never reloading the page you work on",
+  "license": "GPL-3.0-or-later",
+  "repository": "github:avi12/ext-dev-server",
+  "scripts": {
+    "test": "cargo test --workspace",
+    "lint": "avi12-lint --only=rust",
+    "lint:config": "avi12-lint rust-config"
+  },
+  "devDependencies": {
+    "lint-config": "github:avi12/lint-config#v0.13.2"
+  },
+  "packageManager": "bun@1.4.5"
+}

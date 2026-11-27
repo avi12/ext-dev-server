@@ -1,0 +1,5 @@
+# Exemptions of this workspace from the house lint levels (rust-config-avi12), each with its reason
+
+# interprocess (the browser's debugging pipe) pulls two crates under 0BSD, which asks even less than MIT
+[deny.licenses]
+exceptions = [{ crate = "doctest-file", allow = ["0BSD"] }, { crate = "recvmsg", allow = ["0BSD"] }]
