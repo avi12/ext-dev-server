@@ -152,7 +152,7 @@ A theme (a manifest `theme` key and its images, no code) repaints live on every 
 
 | Browser | How |
 | --- | --- |
-| Chrome, Edge | The theme is loaded again over the debugging pipe, which rebuilds its theme pack and repaints every window. On Windows (`repaint = "native"`, the default) a repaint library is then signalled inside the browser: it hands every window of that browser the notifications Windows sends on a system theme change, so the browser's own theme-change handling repaints. It calls no browser function by address, so it works on any build |
+| Chrome, Edge | The theme is loaded again over the debugging pipe, which rebuilds its theme pack and repaints every window. The browser starts with every other extension off (`--disable-extensions-except`), since a theme installed in the real profile the dev profile is seeded from would otherwise be put back over the developed one moments after each repaint. On Windows (`repaint = "native"`, the default) a repaint library is then signalled inside the browser: it hands every window of that browser the notifications Windows sends on a system theme change, so the browser's own theme-change handling repaints. It calls no browser function by address, so it works on any build |
 | Firefox | The add-on is installed again, which replaces the running theme in place |
 | Opera, Firefox for Android | Refused up front: neither can apply extension themes |
 
