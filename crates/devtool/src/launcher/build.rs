@@ -24,7 +24,7 @@ const MAX_BUILD_ATTEMPTS: u32 = 3;
 const BUILD_RETRY_DELAY: Duration = Duration::from_millis(300);
 
 /// Each output file's bytes by its path in the build, written as the manifest names it.
-type Snapshot = BTreeMap<String, Vec<u8>>;
+pub(crate) type Snapshot = BTreeMap<String, Vec<u8>>;
 
 pub(super) struct ExtensionBuilder {
     pub(super) project_root: PathBuf,
@@ -48,7 +48,7 @@ fn manifest_path(path: &Path, directory: &Path) -> String {
 
 /// Every file under `directory` with its bytes: WXT rewrites each output on every build, often
 /// identically, so modified times can't tell a real change from a rewrite.
-fn snapshot(directory: &Path) -> Result<Snapshot> {
+pub(crate) fn snapshot(directory: &Path) -> Result<Snapshot> {
     let mut files = Snapshot::new();
     let mut pending = vec![directory.to_path_buf()];
     while let Some(next) = pending.pop() {
@@ -87,7 +87,7 @@ impl ExtensionBuilder {
         };
         let invocation = Invocation::new(program)
             .args(arguments)
-            .args(["--browser", self.browser.slug()])
+            .args(["--browser", self.browser.build_target()])
             .args(["--mode", DEVELOPMENT_MODE])
             .current_directory(&self.project_root)
             .env(INLINE_SOURCEMAPS_VARIABLE, "1");

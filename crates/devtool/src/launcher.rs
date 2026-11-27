@@ -1,9 +1,10 @@
 //! `devtool dev`: set up the isolated profile, build, launch the browser with the extension and
 //! rebuild on every save until the browser closes or Ctrl+C.
 
-mod build;
+pub(crate) mod build;
 mod log;
 
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -21,7 +22,7 @@ use tokio_util::sync::CancellationToken;
 use self::build::ExtensionBuilder;
 pub use self::log::log_event;
 use self::log::{install_log_layer, open_dev_log};
-use crate::browser::{chromium, firefox, Browser, Launch};
+use crate::browser::{android, chromium, firefox, Browser, Launch};
 use crate::error::Result;
 use crate::profile::{self, Environment};
 use crate::project::Project;
@@ -38,17 +39,23 @@ const REBUILD_DEBOUNCE: Duration = Duration::from_millis(800);
 )]
 pub struct DevArgs {
     /// Develop in Edge instead of Chrome.
-    #[arg(long = "edge", conflicts_with_all = ["is_opera", "is_firefox"])]
+    #[arg(long = "edge", conflicts_with_all = ["is_opera", "is_firefox", "is_android"])]
     is_edge: bool,
     /// Develop in Opera instead of Chrome.
-    #[arg(long = "opera", conflicts_with = "is_firefox")]
+    #[arg(long = "opera", conflicts_with_all = ["is_firefox", "is_android"])]
     is_opera: bool,
     /// Develop in Firefox instead of Chrome.
-    #[arg(long = "firefox")]
+    #[arg(long = "firefox", conflicts_with = "is_android")]
     is_firefox: bool,
     /// Launch Firefox without automation flags, to sign in to Google.
     #[arg(long = "no-marionette", requires = "is_firefox")]
     is_marionette_disabled: bool,
+    /// Develop in Firefox for Android on a device or emulator, over adb.
+    #[arg(long = "android")]
+    is_android: bool,
+    /// The device to use when several are connected, as `adb devices` lists it.
+    #[arg(long, requires = "is_android")]
+    android_serial: Option<String>,
     /// The extension project.
     #[arg(long, default_value = ".")]
     project_root: PathBuf,
@@ -56,6 +63,9 @@ pub struct DevArgs {
 
 impl DevArgs {
     const fn browser(&self) -> Browser {
+        if self.is_android {
+            return Browser::FirefoxAndroid;
+        }
         if self.is_firefox {
             return Browser::Firefox;
         }
@@ -96,7 +106,12 @@ struct Session {
 
 impl Session {
     /// Rebuilds on every save until the dev browser closes or Ctrl+C.
-    async fn serve(self, browser: Browser, mut process: Child, driver: impl BrowserDriver) {
+    async fn serve(
+        self,
+        browser: Browser,
+        closed: impl Future<Output = ()>,
+        driver: impl BrowserDriver,
+    ) {
         log_event(&format!(
             "{} launched with the extension sideloaded - watching for changes",
             browser.name()
@@ -110,11 +125,16 @@ impl Session {
         );
         tokio::select! {
             () = rebuilds => {}
-            _ = process.wait() => log_event("The browser closed"),
+            () = closed => log_event("The browser closed"),
             _ = tokio::signal::ctrl_c() => log_event("Interrupted"),
         }
         self.shutdown.cancel();
     }
+}
+
+/// Resolves once the browser the server started exits; the process lives as long as the wait.
+async fn exited(mut process: Child) {
+    process.wait().await.ok();
 }
 
 /// Runs the dev server until the browser closes or Ctrl+C.
@@ -158,12 +178,23 @@ pub async fn run(args: DevArgs) -> Result<()> {
         manifest_stamp: PageRefresh::read(&extension_directory)?.manifest_stamp,
         shutdown,
     };
-    if browser == Browser::Firefox {
-        let (process, driver) = firefox::launch(launch, !args.is_marionette_disabled).await?;
-        session.serve(browser, process, driver).await;
-    } else {
-        let (process, driver) = chromium::launch(launch).await?;
-        session.serve(browser, process, driver).await;
+    match browser {
+        Browser::FirefoxAndroid => {
+            let serial = args.android_serial.as_deref();
+            let (device, driver) = android::launch(launch, serial).await?;
+            Box::pin(session.serve(browser, device.wait_closed(), driver)).await;
+            device.release().await;
+            log_event("Dev server stopped - Firefox keeps running on the device");
+            return Ok(());
+        }
+        Browser::Firefox => {
+            let (process, driver) = firefox::launch(launch, !args.is_marionette_disabled).await?;
+            Box::pin(session.serve(browser, exited(process), driver)).await;
+        }
+        Browser::Chrome | Browser::Edge | Browser::Opera => {
+            let (process, driver) = chromium::launch(launch).await?;
+            Box::pin(session.serve(browser, exited(process), driver)).await;
+        }
     }
     profile::stop_leftover_instances(&profile_directory).await?;
     log_event("Dev server stopped");

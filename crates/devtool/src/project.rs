@@ -21,6 +21,7 @@ const DEFAULT_BUILD_COMMAND: [&str; 5] = ["bun", "run", "wxt", "build", "--mv3"]
 const DEFAULT_CHROME_PORT: u16 = 9333;
 const DEFAULT_EDGE_PORT: u16 = 9336;
 const DEFAULT_OPERA_PORT: u16 = 9340;
+const DEFAULT_ANDROID_PACKAGE: &str = "org.mozilla.fenix";
 
 /// The project's settings.
 #[derive(Debug, Deserialize)]
@@ -40,6 +41,18 @@ pub struct Project {
     pub ports: Ports,
     /// Extra command-line switches for every Chromium browser.
     pub chromium_args: Vec<String>,
+    /// Firefox for Android.
+    pub android: AndroidSettings,
+}
+
+/// Firefox for Android: which app on the device, and where it opens.
+#[derive(Debug, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub struct AndroidSettings {
+    /// The app's package: Nightly is `org.mozilla.fenix`, the release `org.mozilla.firefox`.
+    pub package: String,
+    /// The page the app opens on, in place of the project's `start-url`.
+    pub start_url: Option<String>,
 }
 
 /// How the extension is built.
@@ -74,6 +87,16 @@ impl Default for Project {
             build: BuildSettings::default(),
             ports: Ports::default(),
             chromium_args: Vec::new(),
+            android: AndroidSettings::default(),
+        }
+    }
+}
+
+impl Default for AndroidSettings {
+    fn default() -> Self {
+        Self {
+            package: DEFAULT_ANDROID_PACKAGE.to_owned(),
+            start_url: None,
         }
     }
 }
@@ -115,8 +138,13 @@ impl Project {
     pub fn output_directory(&self, root: &Path, browser: Browser) -> PathBuf {
         let folder = self
             .output_template
-            .replace(BROWSER_PLACEHOLDER, browser.slug());
+            .replace(BROWSER_PLACEHOLDER, browser.build_target());
         root.join(&self.output_directory).join(folder)
+    }
+
+    /// The page Firefox for Android opens on.
+    pub fn android_start_url(&self) -> &str {
+        self.android.start_url.as_deref().unwrap_or(&self.start_url)
     }
 
     /// The preferred debugging port of a Chromium `browser`.
@@ -124,7 +152,7 @@ impl Project {
         match browser {
             Browser::Edge => self.ports.edge,
             Browser::Opera => self.ports.opera,
-            Browser::Chrome | Browser::Firefox => self.ports.chrome,
+            Browser::Chrome | Browser::Firefox | Browser::FirefoxAndroid => self.ports.chrome,
         }
     }
 }
@@ -145,6 +173,25 @@ mod tests {
         assert_eq!(
             project.output_directory(Path::new("/p"), Browser::Edge),
             Path::new("/p/build/edge-mv3-development")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn android_falls_back_to_the_project_start_url_and_builds_for_firefox() -> Result<()> {
+        let parse = |text: &str| {
+            toml::from_str::<Project>(text).map_err(|error| Error::Config(error.to_string()))
+        };
+        let inherited = parse("start-url = \"https://a.test\"")?;
+        assert_eq!(inherited.android_start_url(), "https://a.test");
+        assert_eq!(inherited.android.package, DEFAULT_ANDROID_PACKAGE);
+        let own =
+            parse("[android]\npackage = \"org.mozilla.firefox\"\nstart-url = \"https://m.test\"")?;
+        assert_eq!(own.android_start_url(), "https://m.test");
+        assert_eq!(own.android.package, "org.mozilla.firefox");
+        assert_eq!(
+            own.output_directory(Path::new("/p"), Browser::FirefoxAndroid),
+            Path::new("/p/build/firefox-mv3-development")
         );
         Ok(())
     }

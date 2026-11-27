@@ -1,0 +1,200 @@
+//! Firefox for Android on a device or emulator, over adb: opened on the start URL, its debugger
+//! socket forwarded to a local port, and the extension installed as a temporary add-on from a
+//! device folder kept in line with the build. From there it is the same RDP target as desktop
+//! Firefox. The app and its profile are the user's: nothing is cloned, the session's prefs are put
+//! back when it ends, and Firefox keeps running.
+
+mod adb;
+mod mirror;
+mod tar;
+
+use std::future::Future;
+use std::path::Path;
+use std::sync::Arc;
+
+use dev_hot::driver::rdp::{PrefValue, RdpClient};
+use dev_hot::driver::BrowserDriver;
+use dev_hot::refresh::{PageRefresh, Script};
+use dev_hot::types::Port;
+use tokio::time::{sleep, Instant};
+
+use self::adb::Adb;
+use self::mirror::DeviceMirror;
+use crate::browser::firefox::gecko_id;
+use crate::browser::startup::{CONNECT_RETRY_DELAY, STARTUP_TIMEOUT};
+use crate::browser::Launch;
+use crate::error::{Error, Result};
+use crate::launcher::log_event;
+use crate::profile::firefox::{GRANT_HOST_ACCESS_PREF, MUTED_VOLUME_SCALE, VOLUME_SCALE_PREF};
+
+const DEBUGGING_OFF_HINT: &str =
+    "Firefox on the device does not answer: turn on Settings > Remote debugging via USB";
+
+/// The prefs a session sets in the app's own profile, and puts back when it ends.
+fn session_prefs() -> [(&'static str, PrefValue); 2] {
+    [
+        (
+            VOLUME_SCALE_PREF,
+            PrefValue::Char(MUTED_VOLUME_SCALE.to_owned()),
+        ),
+        (GRANT_HOST_ACCESS_PREF, PrefValue::Bool(true)),
+    ]
+}
+
+/// Firefox for Android as the rebuild loop drives it: desktop Firefox's RDP client, except that
+/// each install goes through the device folder.
+#[derive(Debug, Clone)]
+pub(crate) struct AndroidDriver {
+    client: RdpClient,
+    mirror: Arc<DeviceMirror>,
+}
+
+impl AndroidDriver {
+    async fn install(&self) -> Result<()> {
+        let folder = self.mirror.stage_install().await?;
+        self.client.install_temporary_addon(&folder).await?;
+        self.mirror.installed(folder).await
+    }
+}
+
+impl BrowserDriver for AndroidDriver {
+    fn is_extension_reachable(&self) -> bool {
+        self.client.is_extension_reachable()
+    }
+
+    fn is_load_intercepted(&self) -> bool {
+        self.client.is_load_intercepted()
+    }
+
+    fn intercept_loads(&self, swapped: Option<Arc<PageRefresh>>) {
+        self.client.intercept_loads(swapped);
+    }
+
+    fn swap_background(
+        &self,
+        background: &Script,
+    ) -> impl Future<Output = dev_hot::Result<bool>> + Send {
+        self.client.swap_background(background)
+    }
+
+    fn redraw_icon(&self) -> impl Future<Output = dev_hot::Result<bool>> + Send {
+        self.client.redraw_icon()
+    }
+
+    async fn reload_extension(&self, _loaded: &PageRefresh) -> dev_hot::Result<()> {
+        self.install().await.map_err(|error| dev_hot::Error::Host {
+            message: error.to_string(),
+        })
+    }
+
+    fn refresh_pages(
+        &self,
+        refresh: &PageRefresh,
+    ) -> impl Future<Output = dev_hot::Result<usize>> + Send {
+        self.client.refresh_pages(refresh)
+    }
+}
+
+/// The device side of a running session.
+#[derive(Debug)]
+pub(crate) struct DeviceSession {
+    adb: Adb,
+    client: RdpClient,
+    port: u16,
+    /// Each session pref with the value it held before.
+    replaced: Vec<(&'static str, Option<PrefValue>)>,
+}
+
+impl DeviceSession {
+    /// Resolves once Firefox closes, stops debugging or the device goes away.
+    pub(crate) async fn wait_closed(&self) {
+        self.client.wait_closed().await.ok();
+    }
+
+    /// Puts the session prefs back and drops the port forward; Firefox keeps running.
+    pub(crate) async fn release(self) {
+        for (name, previous) in &self.replaced {
+            if let Err(error) = self.client.restore_pref(name, previous.as_ref()).await {
+                log_event(&format!("Could not put {name} back on the device: {error}"));
+            }
+        }
+        self.adb.remove_forward(self.port).await;
+    }
+}
+
+/// Sets the session prefs, once the debugger answers: Firefox opens it some time after it starts.
+async fn replace_prefs_when_ready(
+    client: &RdpClient,
+) -> Result<Vec<(&'static str, Option<PrefValue>)>> {
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    let mut replaced = Vec::new();
+    for (name, value) in session_prefs() {
+        loop {
+            match client.replace_pref(name, &value).await {
+                Ok(previous) => {
+                    replaced.push((name, previous));
+                    break;
+                }
+                Err(_) if Instant::now() < deadline => sleep(CONNECT_RETRY_DELAY).await,
+                Err(error) => return Err(Error::Device(format!("{DEBUGGING_OFF_HINT} ({error})"))),
+            }
+        }
+    }
+    Ok(replaced)
+}
+
+/// Opens Firefox on the device `serial` names, or the only one connected, mutes it and installs
+/// the extension from a device folder.
+pub(crate) async fn launch(
+    launch: Launch<'_>,
+    serial: Option<&str>,
+) -> Result<(DeviceSession, AndroidDriver)> {
+    let Launch {
+        project,
+        extension_directory,
+        environment,
+        ..
+    } = launch;
+    let package = project.android.package.as_str();
+    let adb = Adb::connect(environment, serial).await?;
+    log_event(&format!("Opening {package} on {}", adb.serial()));
+    adb.open_url(package, project.android_start_url()).await?;
+    let port = adb.forward_debugger(package).await?;
+    let client = RdpClient::new(Port::new(port)?, extension_directory.to_path_buf());
+    let replaced = match replace_prefs_when_ready(&client).await {
+        Ok(replaced) => replaced,
+        Err(error) => {
+            adb.remove_forward(port).await;
+            return Err(error);
+        }
+    };
+    let session = DeviceSession {
+        adb: adb.clone(),
+        client: client.clone(),
+        port,
+        replaced,
+    };
+    match install_first(adb, client, extension_directory).await {
+        Ok(driver) => Ok((session, driver)),
+        Err(error) => {
+            session.release().await;
+            Err(error)
+        }
+    }
+}
+
+/// Installs the extension from a fresh device folder.
+async fn install_first(
+    adb: Adb,
+    client: RdpClient,
+    extension_directory: &Path,
+) -> Result<AndroidDriver> {
+    let gecko_id = gecko_id(extension_directory)?;
+    let mirror = DeviceMirror::create(adb, extension_directory.to_path_buf(), &gecko_id).await?;
+    let driver = AndroidDriver {
+        client,
+        mirror: Arc::new(mirror),
+    };
+    driver.install().await?;
+    Ok(driver)
+}

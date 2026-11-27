@@ -29,6 +29,9 @@ pub enum Error {
     /// The browser could not be found, started or reached.
     #[error("browser: {0}")]
     Browser(String),
+    /// The Android device is missing, ambiguous or answered something unexpected.
+    #[error("android: {0}")]
+    Device(String),
     /// A project's own tool step failed.
     #[error("{0}")]
     Tool(String),
