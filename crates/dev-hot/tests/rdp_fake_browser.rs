@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use dev_hot::driver::rdp::{encode_packet, PacketDecoder, PrefValue, RdpClient};
 use dev_hot::driver::BrowserDriver;
 use dev_hot::refresh::{PageRefresh, Script};
+use dev_hot::swap::SwapSettings;
 use dev_hot::types::Port;
 use dev_hot::Result;
 use serde_json::{json, Value};
@@ -36,7 +37,12 @@ fn replies(request: &Value) -> Vec<Value> {
             { "actor": "tab1", "url": "https://www.youtube.com/watch" },
             { "actor": "tab2", "url": "https://example.com/" },
         ] })],
-        "getTarget" => vec![json!({ "from": from, "frame": { "consoleActor": "console" } })],
+        "getProcess" => vec![json!({ "from": from, "processDescriptor": { "actor": "process" } })],
+        "getTarget" => vec![json!({
+            "from": from,
+            "frame": { "consoleActor": "console" },
+            "process": { "consoleActor": "parent" },
+        })],
         _ => vec![
             json!({ "from": from, "resultID": "r" }),
             json!({ "from": from, "type": "evaluationResult", "resultID": "r", "result": true }),
@@ -167,4 +173,44 @@ async fn waiting_for_the_close_ends_when_the_debugger_goes_away() -> Result<()> 
         }
     });
     RdpClient::new(port, "build".into()).wait_closed().await
+}
+
+#[tokio::test]
+async fn a_reinstall_releases_the_page_world_copies_first_and_marks_the_tabs_after() -> Result<()> {
+    let (client, calls) = start_fake().await?;
+    let refresh = PageRefresh {
+        matches: vec!["https://www.youtube.com/*".to_owned()],
+        injected_scripts: vec![Script {
+            file: "youtube-page.js".to_owned(),
+            source: "page".to_owned(),
+            copy: "youtube-page.js".to_owned(),
+        }],
+        swap: Arc::new(SwapSettings {
+            injected_scripts: vec!["youtube-page.js".to_owned()],
+            ..SwapSettings::default()
+        }),
+        ..PageRefresh::default()
+    };
+    client.reload_extension(&refresh).await?;
+    assert_eq!(
+        logged(&calls),
+        [
+            // The hook that gives new documents the ledger
+            "root getProcess",
+            "process getTarget",
+            "parent evaluateJSAsync",
+            // The open tab: its ledger, then the release of the file's copies
+            "root listTabs",
+            "tab1 getTarget",
+            "console evaluateJSAsync",
+            "console evaluateJSAsync",
+            "root getRoot",
+            "addons installTemporaryAddon",
+            // The mark that keeps the refresh after the reload from adding a second copy
+            "root listTabs",
+            "tab1 getTarget",
+            "console evaluateJSAsync",
+        ]
+    );
+    Ok(())
 }

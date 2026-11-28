@@ -3,7 +3,8 @@
 /// Installs the ledger in a world unless it has one; true when it was installed now. Its config
 /// replaces `__CONFIG__`.
 pub(super) const INSTALL: &str = r#"(() => {
-  const { key, origin, isIsolated, globals, self, build } = __CONFIG__;
+  const { key, origin, isIsolated, globals, self, build, unnamed } = __CONFIG__;
+  const UNNAMED = unnamed?.frame;
   const KEY = Symbol.for(key);
   if (globalThis[KEY]) return false;
   const { apply, construct } = Reflect;
@@ -23,6 +24,7 @@ pub(super) const INSTALL: &str = r#"(() => {
     for (const line of stack.split("\n")) {
       const frame = line.trim();
       if (!frame || frame === "Error" || frame.includes(self)) continue;
+      if (UNNAMED && frame.includes(UNNAMED)) return UNNAMED;
       const url = COPY_URL.exec(frame)?.[0];
       const isOurs = url !== undefined && (url.includes(build) || origin === null || url.startsWith(origin));
       if (isOurs) return url;
@@ -34,7 +36,8 @@ pub(super) const INSTALL: &str = r#"(() => {
   const entryOf = url => {
     let entry = copies.get(url);
     if (!entry) {
-      entry = { file: url.replace(ORIGIN, "").replace(/\?.*$/, ""), steps: new Set(), listeners: new Set() };
+      const file = url === UNNAMED ? unnamed.file ?? UNNAMED : url.replace(ORIGIN, "").replace(/\?.*$/, "");
+      entry = { file, steps: new Set(), listeners: new Set() };
       copies.set(url, entry);
     }
     return entry;
@@ -214,14 +217,14 @@ pub(super) const INSTALL: &str = r#"(() => {
       },
       has(file) {
         for (const entry of copies.values()) {
-          if (entry.file === file) return true;
+          if (entry.file === file || entry.file === UNNAMED) return true;
         }
         return false;
       },
       release(file, keep) {
         let released = 0;
         for (const [url, entry] of [...copies]) {
-          if (url === keep || (file !== null && entry.file !== file)) continue;
+          if (url === keep || (file !== null && entry.file !== file && entry.file !== UNNAMED)) continue;
           for (const step of [...entry.steps].reverse()) {
             safely(step);
             released++;

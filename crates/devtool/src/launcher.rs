@@ -234,12 +234,13 @@ pub async fn run(args: DevArgs) -> Result<()> {
         profile_directory: &profile_directory,
         extension_directory: &extension_directory,
         environment: &environment,
+        loaded: &loaded,
     };
     let session = Session {
         batches,
         builder,
         loaded: Loaded {
-            refresh: loaded,
+            refresh: loaded.clone(),
             pages: project.page_settings(&project_root, browser),
             jobs: project.jobs.settings(&project.pages.keep_alive),
         },

@@ -4,6 +4,7 @@
 
 mod connection;
 mod packet;
+mod page_world;
 mod prefs;
 
 use std::future::{ready, Future};
@@ -15,15 +16,18 @@ use tokio::time::timeout;
 
 use self::connection::Connection;
 pub use self::packet::{encode_packet, PacketDecoder};
+use self::page_world::{
+    hand_over, mark_installed, matching_tabs, prepare_install, tab_console, top_frame,
+};
 pub use self::prefs::PrefValue;
-use crate::content_scripts::{ContentScriptEntry, FrameUrl, World};
-use crate::driver::{ledger, BrowserDriver, PAGE_REFRESH_TIMEOUT};
+use crate::content_scripts::ContentScriptEntry;
+use crate::driver::{BrowserDriver, PAGE_REFRESH_TIMEOUT};
 use crate::error::{Error, Result};
 use crate::pages::expressions::{CLOSE, RELOAD};
 use crate::pages::hot::ServedScripts;
 use crate::pages::{PageAction, PagePlan, PageUpdate};
 use crate::refresh::{PageRefresh, Script};
-use crate::swap::{SwapOrder, SwapSettings};
+use crate::swap::SwapSettings;
 use crate::types::Port;
 
 const ROOT_ACTOR: &str = "root";
@@ -50,15 +54,6 @@ fn text_at(packet: &Value, pointer: &'static str) -> Result<String> {
         .and_then(Value::as_str)
         .map(str::to_owned)
         .ok_or_else(|| Error::Protocol(format!("no {pointer} in {packet}")))
-}
-
-/// A tab's top frame at `url`, the one frame the web console reaches.
-const fn top_frame(url: &str) -> FrameUrl<'_> {
-    FrameUrl {
-        url,
-        parent_url: None,
-        is_top: true,
-    }
 }
 
 /// The string a packet holds under `key`.
@@ -166,97 +161,13 @@ async fn evaluate_in_addon(connection: &mut Connection, expression: &str) -> Res
 /// Hands one extension tab its update. The web console reaches the page alone, with no hold on
 /// what it loads, so a hot page reloads.
 async fn update_tab(connection: &mut Connection, tab: &str, update: &PageUpdate) -> Result<()> {
-    let target = connection
-        .request(json!({ "to": tab, "type": "getTarget" }))
-        .await?;
-    let console = text_at(&target, "/frame/consoleActor")?;
+    let console = tab_console(connection, tab).await?;
     let expression = match update.action {
         PageAction::Styles => update.style_expression.as_str(),
         PageAction::Close => CLOSE,
         PageAction::Reload | PageAction::Hot { .. } => RELOAD,
     };
     evaluate(connection, &console, expression).await?;
-    Ok(())
-}
-
-/// The scripts the page's own world is handed: the manifest's, and those the extension injected
-/// itself, which its ledger tells.
-async fn page_copies<'refresh>(
-    connection: &mut Connection,
-    console: &str,
-    refresh: &'refresh PageRefresh,
-    url: &str,
-) -> Result<Vec<&'refresh Script>> {
-    let swap = &refresh.swap;
-    let in_tab = refresh.frame_scripts(top_frame(url), None).page;
-    let mut scripts: Vec<&Script> = refresh
-        .page_scripts
-        .iter()
-        .filter(|script| in_tab.contains(&script.file.as_str()))
-        .filter(|script| !swap.is_reloaded_for(&script.file))
-        .collect();
-    if !swap.is_ledger_kept() {
-        return Ok(scripts);
-    }
-    // The add-on's origin is never seen from the page, so any add-on's calls are recorded
-    let install = ledger::install(None, World::Main, &swap.restored_globals)?;
-    evaluate(connection, console, &install).await?;
-    for script in &refresh.injected_scripts {
-        let is_running = evaluate(connection, console, &ledger::has(&script.file)?).await?;
-        if is_running.get("result") == Some(&Value::Bool(true)) {
-            scripts.push(script);
-        }
-    }
-    Ok(scripts)
-}
-
-/// Releases the copies the page's ledger knows of each script, all of them or all but the new one.
-async fn release_old_copies(
-    connection: &mut Connection,
-    console: &str,
-    scripts: &[&Script],
-    is_new_kept: bool,
-) -> Result<()> {
-    for script in scripts {
-        let keep = is_new_kept.then_some(script.copy.as_str());
-        evaluate(
-            connection,
-            console,
-            &ledger::release(Some(&script.file), keep)?,
-        )
-        .await?;
-    }
-    Ok(())
-}
-
-/// Hands the page's own world of the tab at `url` its scripts as the project's swap settings say.
-async fn hand_over(
-    connection: &mut Connection,
-    console: &str,
-    refresh: &PageRefresh,
-    url: &str,
-) -> Result<()> {
-    let swap = &refresh.swap;
-    let scripts = page_copies(connection, console, refresh, url).await?;
-    let is_new_first = swap.order == SwapOrder::NewFirst;
-    let is_ledger_kept = swap.is_ledger_kept();
-    if is_ledger_kept && !is_new_first {
-        release_old_copies(connection, console, &scripts, false).await?;
-    }
-    if let Some(cleanup) = ledger::cleanup(&swap.cleanup_selectors)? {
-        evaluate(connection, console, &cleanup).await?;
-    }
-    for script in &scripts {
-        evaluate(connection, console, &script.source).await?;
-    }
-    if is_ledger_kept && is_new_first {
-        release_old_copies(connection, console, &scripts, true).await?;
-    }
-    for script in &scripts {
-        for event in swap.replays_of(&script.file) {
-            evaluate(connection, console, &ledger::replay(&script.copy, event)?).await?;
-        }
-    }
     Ok(())
 }
 
@@ -269,10 +180,7 @@ async fn refresh_tab(
     refresh: &PageRefresh,
     url: &str,
 ) -> Result<bool> {
-    let target = connection
-        .request(json!({ "to": tab, "type": "getTarget" }))
-        .await?;
-    let console = text_at(&target, "/frame/consoleActor")?;
+    let console = tab_console(connection, tab).await?;
     let stale = evaluate(connection, &console, &refresh.is_stale_expression()).await?;
     if stale.get("result") != Some(&Value::Bool(true)) {
         return Ok(false);
@@ -366,10 +274,15 @@ impl BrowserDriver for RdpClient {
         ready(Ok(false))
     }
 
-    /// Installing an installed temporary add-on again is how Firefox reloads it.
-    async fn reload_extension(&self, _loaded: &PageRefresh) -> Result<()> {
+    /// Installing an installed temporary add-on again is how Firefox reloads it. Firefox then
+    /// starts the content scripts in every open tab itself, the page's own world included, so the
+    /// copies already there are released first and the tabs are marked as handed the build.
+    async fn reload_extension(&self, loaded: &PageRefresh) -> Result<()> {
+        let mut connection = Connection::open(self.port).await?;
+        prepare_install(&mut connection, loaded).await?;
         let directory = self.extension_directory.to_string_lossy();
-        self.install_temporary_addon(&directory).await
+        self.install_temporary_addon(&directory).await?;
+        mark_installed(&mut connection, loaded).await
     }
 
     /// Firefox applies a static theme as it installs it, and installing it again replaces the
@@ -380,19 +293,9 @@ impl BrowserDriver for RdpClient {
 
     async fn refresh_pages(&self, refresh: &PageRefresh) -> Result<usize> {
         let mut connection = Connection::open(self.port).await?;
-        let reply = connection
-            .request(json!({ "to": ROOT_ACTOR, "type": "listTabs" }))
-            .await?;
-        let tabs = reply.get("tabs").and_then(Value::as_array);
-        let matching = tabs.into_iter().flatten().filter_map(|tab| {
-            let url = field(tab, "url").unwrap_or_default();
-            refresh
-                .is_matching(url)
-                .then_some((field(tab, "actor")?, url))
-        });
         let mut reached = 0;
-        for (tab, url) in matching {
-            let refreshing = refresh_tab(&mut connection, tab, refresh, url);
+        for (tab, url) in matching_tabs(&mut connection, refresh).await? {
+            let refreshing = refresh_tab(&mut connection, &tab, refresh, &url);
             match timeout(PAGE_REFRESH_TIMEOUT, refreshing).await {
                 Ok(Ok(is_swapped)) => reached += usize::from(is_swapped),
                 Ok(Err(error)) => tracing::warn!("RDP refresh of a tab skipped: {error}"),

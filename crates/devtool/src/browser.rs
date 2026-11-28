@@ -9,6 +9,7 @@ use std::path::Path;
 
 use crate::profile::Environment;
 use crate::project::Project;
+use dev_hot::refresh::PageRefresh;
 
 const LANGUAGE_VARIABLE: &str = "LANG";
 const DEFAULT_LANGUAGE: &str = "en";
@@ -89,6 +90,8 @@ pub(crate) struct Launch<'a> {
     pub(crate) profile_directory: &'a Path,
     pub(crate) extension_directory: &'a Path,
     pub(crate) environment: &'a Environment,
+    /// The build the browser starts with.
+    pub(crate) loaded: &'a PageRefresh,
 }
 
 /// The flag that makes the browser speak `LANG`, when it asks for another than English.

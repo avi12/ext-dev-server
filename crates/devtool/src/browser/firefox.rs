@@ -75,10 +75,14 @@ fn find_firefox(environment: &Environment) -> Result<PathBuf> {
 }
 
 /// The debugger server opens some time after the process starts.
-async fn install_when_ready(driver: &RdpClient, process: &mut Child) -> Result<()> {
+async fn install_when_ready(
+    driver: &RdpClient,
+    process: &mut Child,
+    loaded: &PageRefresh,
+) -> Result<()> {
     let deadline = Instant::now() + STARTUP_TIMEOUT;
     loop {
-        let Err(error) = driver.reload_extension(&PageRefresh::default()).await else {
+        let Err(error) = driver.reload_extension(loaded).await else {
             return Ok(());
         };
         let is_out_of_time = Instant::now() >= deadline;
@@ -99,6 +103,7 @@ pub(crate) async fn launch(
         profile_directory,
         extension_directory,
         environment,
+        loaded,
         ..
     } = launch;
     let gecko_id = gecko_id(extension_directory)?;
@@ -132,6 +137,6 @@ pub(crate) async fn launch(
         .kill_on_drop(true)
         .spawn()?;
     let driver = RdpClient::new(port, extension_directory.to_path_buf());
-    install_when_ready(&driver, &mut process).await?;
+    install_when_ready(&driver, &mut process, loaded).await?;
     Ok((process, driver))
 }

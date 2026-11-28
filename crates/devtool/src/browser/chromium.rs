@@ -110,6 +110,7 @@ pub(crate) async fn launch(launch: Launch<'_>) -> Result<(Child, CdpClient)> {
         profile_directory,
         extension_directory,
         environment,
+        ..
     } = launch;
     profile::chromium::setup(profile_directory, browser, environment)?;
     let manifest = std::fs::read_to_string(extension_directory.join(MANIFEST_FILE))?;

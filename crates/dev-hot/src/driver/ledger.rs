@@ -33,7 +33,9 @@ pub(crate) const PRESENCE: &str = concat!("Boolean(", ledger!(), ")");
 /// How long a replayed event still reaches a listener its copy adds late (after an `await`).
 const REPLAY_WINDOW_MS: u32 = 5000;
 /// What the ledger's code calls itself, so its own stack frames are skipped.
-const LEDGER_URL: &str = "ext-dev-server-ledger.js";
+pub(crate) const LEDGER_URL: &str = "ext-dev-server-ledger.js";
+/// What Firefox names the add-on's own page-world code in a stack, which has no script URL.
+const UNNAMED_COPY: &str = "<anonymous code>";
 
 mod script;
 
@@ -47,21 +49,52 @@ struct LedgerConfig<'config> {
     #[serde(rename = "self")]
     self_url: &'static str,
     build: &'static str,
+    unnamed: Option<Unnamed<'config>>,
+}
+
+/// The add-on's copies a stack names with no script URL: `frame` is what it names them, `file` the
+/// file they count for, or every file when `None`.
+#[derive(Serialize)]
+struct Unnamed<'config> {
+    frame: &'static str,
+    file: Option<&'config str>,
 }
 
 /// Installs the ledger in a world of `world`'s kind unless it has one. `origin` is the extension's
 /// (`chrome-extension://<id>/`) when known, else any extension's scripts count; `globals` are the
 /// dotted paths restored when the copy that overwrote them is released.
 pub(crate) fn install(origin: Option<&str>, world: World, globals: &[String]) -> Result<String> {
-    let config = LedgerConfig {
+    install_with(&LedgerConfig {
         key: LEDGER_KEY,
         origin,
         is_isolated: world == World::Isolated,
         globals,
         self_url: LEDGER_URL,
         build: BUILD_QUERY,
-    };
-    let config = serde_json::to_string(&config)?;
+        unnamed: None,
+    })
+}
+
+/// Installs the ledger in a page's own world where the add-on's own copies run with no script URL
+/// (Firefox names them `<anonymous code>`): their calls count for `unnamed_file`, the add-on's one
+/// page-world file, or for every file when it has several.
+pub(crate) fn install_unnamed(globals: &[String], unnamed_file: Option<&str>) -> Result<String> {
+    install_with(&LedgerConfig {
+        key: LEDGER_KEY,
+        origin: None,
+        is_isolated: false,
+        globals,
+        self_url: LEDGER_URL,
+        build: BUILD_QUERY,
+        unnamed: Some(Unnamed {
+            frame: UNNAMED_COPY,
+            file: unnamed_file,
+        }),
+    })
+}
+
+fn install_with(config: &LedgerConfig<'_>) -> Result<String> {
+    let config = serde_json::to_string(config)?;
     Ok(format!(
         "{}\n//# sourceURL={LEDGER_URL}",
         INSTALL.replace("__CONFIG__", &config)

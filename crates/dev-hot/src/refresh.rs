@@ -457,12 +457,25 @@ impl PageRefresh {
 
     /// Identifies what a document was handed.
     fn stamp(&self) -> u64 {
+        self.stamp_with(&self.isolated_scripts)
+    }
+
+    /// The stamp of this refresh handed with `isolated_scripts` as its isolated scripts.
+    fn stamp_with(&self, isolated_scripts: &[Script]) -> u64 {
         hash_of(&(
             &self.style_expression,
             &self.page_scripts,
-            &self.isolated_scripts,
+            isolated_scripts,
             &self.injected_scripts,
         ))
+    }
+
+    /// Marks a document as handed `without_isolated()` of this refresh, which is what a browser
+    /// that starts every content script in the open tabs as it installs the extension (Firefox)
+    /// did for it.
+    pub fn installed_mark_expression(&self) -> String {
+        let stamp = self.stamp_with(&[]);
+        format!(r#"document.documentElement.setAttribute("{DEV_BUILD_ATTRIBUTE}", "{stamp}")"#)
     }
 
     /// True in a document that has run its own content scripts and was not handed this refresh: one
