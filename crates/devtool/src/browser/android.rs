@@ -108,13 +108,11 @@ impl BrowserDriver for AndroidDriver {
         published.map_err(|error| host_error(&error))
     }
 
-    async fn reload_extension(&self, _loaded: &PageRefresh) -> dev_hot::Result<usize> {
+    async fn reload_extension(&self, loaded: &PageRefresh) -> dev_hot::Result<usize> {
         // The install copies the build, so the hot bundles go into it first
         self.client.publish_build().await?;
-        let installed = self.install().await;
-        installed.map_err(|error| host_error(&error))?;
-        // A reinstall's tabs are counted as they are refreshed
-        Ok(0)
+        let install = async { self.install().await.map_err(|error| host_error(&error)) };
+        self.client.reinstall(loaded, install).await
     }
 
     /// Never reached: Firefox for Android applies no extension theme, so a theme is refused
@@ -220,6 +218,7 @@ pub(crate) async fn launch(
         project,
         extension_directory,
         environment,
+        loaded,
         ..
     } = launch;
     let package = project.android.package.as_str();
@@ -227,7 +226,8 @@ pub(crate) async fn launch(
     log_event(&format!("Opening {package} on {}", adb.serial()));
     adb.open_url(package, project.android_start_url()).await?;
     let port = adb.forward_debugger(package).await?;
-    let client = RdpClient::new(Port::new(port)?, extension_directory.to_path_buf());
+    let client = RdpClient::new(Port::new(port)?, extension_directory.to_path_buf())
+        .resuming(project.resume.settings());
     let replaced = match replace_prefs_when_ready(&client).await {
         Ok(replaced) => replaced,
         Err(error) => {
@@ -241,7 +241,7 @@ pub(crate) async fn launch(
         port,
         replaced,
     };
-    match install_first(adb, client, extension_directory).await {
+    match install_first(adb, client, extension_directory, loaded).await {
         Ok(driver) => Ok((session, driver)),
         Err(error) => {
             session.release().await;
@@ -255,6 +255,7 @@ async fn install_first(
     adb: Adb,
     client: RdpClient,
     extension_directory: &Path,
+    loaded: &PageRefresh,
 ) -> Result<AndroidDriver> {
     let gecko_id = gecko_id(extension_directory)?;
     let mirror = DeviceMirror::create(adb, extension_directory.to_path_buf(), &gecko_id).await?;
@@ -262,7 +263,7 @@ async fn install_first(
         client,
         mirror: Arc::new(mirror),
     };
-    driver.install().await?;
+    driver.reload_extension(loaded).await?;
     Ok(driver)
 }
 

@@ -84,13 +84,13 @@ The popup, options, new tab, side panel, offscreen documents and every other HTM
 ### Downloads that outlive a reload
 
 ```toml
-[resume]  # off unless urls names some; not on Firefox for Android
+[resume]  # off unless urls names some
 urls = ["https://*.googlevideo.com/videoplayback*"]
 identity = ["itag", "lmt", "clen", "dur", "xtags"]  # query parameters naming the content; none: the whole URL does
 sabr = ["https://*.googlevideo.com/videoplayback*"]  # SABR POSTs whose media segments are kept
 ```
 
-The extension's own ranged `GET`s matching `urls` are held (`Fetch` on Chromium; on Firefox the parent process suspends the request and answers it with a replaced response, which needs a recent Firefox, seen working on 161) and answered by the dev server, which fetches each content over its own connection, from the first byte to the last, whether or not the extension is there. A reloaded extension that asks again, even with a freshly signed URL, gets its `206` from the bytes held, and a cut or refused upstream goes on from the byte it reached with the newest URL.
+The extension's own ranged `GET`s matching `urls` are held (`Fetch` on Chromium; on Firefox the parent process suspends the request and answers it with a replaced response, which needs a recent Firefox, seen working on 161, desktop and Android) and answered by the dev server, which fetches each content over its own connection, from the first byte to the last, whether or not the extension is there. A reloaded extension that asks again, even with a freshly signed URL, gets its `206` from the bytes held, and a cut or refused upstream goes on from the byte it reached with the newest URL.
 
 The browser fetches the request itself when the server can't answer it: no single readable `Range`, an answer over 64 MiB, content over 512 MiB, a source that doesn't answer `206`, or a wait over a minute. The server makes no request with a body (`POST`) itself and adds no cookies to its requests, so `[jobs]` still holds reloads while one runs. Everything is held in memory, up to 1 GiB, until the dev server stops.
 
@@ -196,7 +196,7 @@ key = "keys/chrome.pem"
 
 `devtool dev --android` runs the extension in Firefox for Android on a phone or emulator. Turn on USB debugging on the device and **Settings > Remote debugging via USB** in Firefox. adb is found on `PATH`, else under `ANDROID_HOME`/`ANDROID_SDK_ROOT`, else in Android Studio's default SDK. With one device connected it is used; with several, pick one with `--android-serial <serial>` as `adb devices` lists it.
 
-The app's own profile is used, nothing is cloned. For the session the server sets `media.volume_scale` to 0 (muted) and grants MV3 host access by default over RDP, and puts both back when it stops; a session that dies without stopping leaves the phone's Firefox muted until the next session stops, which clears the leftover value. Stopping the server leaves Firefox running, with the temporary add-on installed until Firefox restarts. The build is mirrored under `/data/local/tmp/devtool/<add-on id>/` (only changed files cross the cable) each install is a fresh copy at a new path, since Firefox keeps serving what it first read from a path, and each swap writes the new files into that copy so pages loaded later get them.
+The app's own profile is used, nothing is cloned. For the session the server sets `media.volume_scale` to 0 (muted) and grants MV3 host access by default over RDP, and puts both back when it stops; a session that dies without stopping leaves the phone's Firefox muted until the next session stops, which clears the leftover value. Stopping the server leaves Firefox running, with the temporary add-on installed until Firefox restarts. The build is mirrored under `/data/local/tmp/devtool/<add-on id>/` (only changed files cross the cable) each install is a fresh copy at a new path, since Firefox keeps serving what it first read from a path, and each swap writes the new files into that copy so pages loaded later get them. `[resume]` (all but `sabr`), the `[swap]` ledger and `hot` extension pages work as on desktop Firefox; the downloads the server carries are fetched by the computer, so their URLs must answer it too.
 
 ## What swaps, per browser
 
