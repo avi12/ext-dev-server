@@ -14,7 +14,7 @@ use crate::profile::Environment;
 use crate::project::Project;
 
 /// A profile of its own, so a running Chrome does not take the packing over and exit early.
-const PROFILE_DIRECTORY: &str = "user-profiles/crx-packer";
+const PACKER_PROFILE: &str = "crx-packer";
 
 #[derive(Deserialize)]
 struct Package {
@@ -24,7 +24,8 @@ struct Package {
 
 async fn pack(root: &Path) -> Result<()> {
     let environment = Environment::read(root);
-    let settings = Project::read(root)?.crx;
+    let project = Project::read(root)?;
+    let settings = project.crx;
     let source = root.join(&settings.source);
     if !source.is_dir() {
         return Err(Error::Build(format!(
@@ -38,7 +39,12 @@ async fn pack(root: &Path) -> Result<()> {
     let key = root.join(&settings.key);
     let mut args = vec![
         format!("--pack-extension={}", source.display()),
-        format!("--user-data-dir={}", root.join(PROFILE_DIRECTORY).display()),
+        format!(
+            "--user-data-dir={}",
+            root.join(&project.profiles_directory)
+                .join(PACKER_PROFILE)
+                .display()
+        ),
         "--no-message-box".to_owned(),
     ];
     let has_key = key.is_file();
