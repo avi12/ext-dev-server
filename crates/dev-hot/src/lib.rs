@@ -10,6 +10,7 @@ pub mod jobs;
 pub mod orchestrator;
 pub mod pages;
 pub mod refresh;
+pub mod resume;
 pub mod swap;
 pub mod types;
 
