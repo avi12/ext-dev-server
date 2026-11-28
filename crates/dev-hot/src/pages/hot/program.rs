@@ -20,6 +20,7 @@ const IMPORTS_DECLARATION = /export\s*\{([^}]*)\}\s*from\s*'([^']+)'/g;
 const IMPORTED_NAMES = /import\s*(type\s+)?\{([^}]*)\}\s*from\s*["']#imports["']/g;
 const TYPE_ONLY_NAME = /^type\s/;
 const BARREL_SUFFIX = ".imports";
+const RAW_QUERY = "?raw";
 const NEWLINE = String.fromCharCode(10);
 const RUNTIME = `${HOT} ??= (() => {
   const modules = new Map();
@@ -83,7 +84,7 @@ function forBundle(file, code) {
 
 const namedBindings = list => list.split(",").map(item => item.trim()).filter(Boolean).map(item => item.replace(/\s+as\s+/, ": ")).join(", ");
 
-function forUpdate(file, code) {
+function forUpdate(file, code, env) {
   const id = moduleId(file);
   const specifiers = specifiersOf(code);
   const bindings = [];
@@ -95,7 +96,9 @@ function forUpdate(file, code) {
     return "";
   }).replace(/^export default\s+([\w$]+);?$/m, "__extDevExports.default = $1;");
   if (/^export\s/m.test(body)) throw new Error(`${id} exports more than its component`);
-  const factory = [...bindings, hotHandle(body, id)].join(NEWLINE);
+  // An expression is no module, so what the bundle defines is written in here
+  const defined = hotHandle(body, id).replaceAll("import.meta.env", () => `(${JSON.stringify(env)})`);
+  const factory = [...bindings, defined].join(NEWLINE);
   return `${HOT}.apply(${JSON.stringify(id)}, ${JSON.stringify(specifiers)}, (__extDevImport, __extDevExports) => {${NEWLINE}${factory}${NEWLINE}})`;
 }
 
@@ -133,10 +136,24 @@ function hotPlugin(modules) {
     name: "ext-dev-hot",
     setup(build) {
       const table = aliases();
+      const aliasOf = specifier => table.find(({ prefix, isWildcard }) => (isWildcard ? specifier.startsWith(prefix) : specifier === prefix));
+      const resolveFrom = (specifier, importer) => {
+        const alias = aliasOf(specifier);
+        const target = alias ? path.join(alias.base, specifier.slice(alias.prefix.length)) : specifier;
+        return Bun.resolveSync(target, path.dirname(importer));
+      };
+      // Vite's "?raw" hands back a file's text; registered first, so an aliased one keeps its query
+      build.onResolve({ filter: /\?raw$/ }, ({ path: specifier, importer }) => ({
+        path: resolveFrom(specifier.slice(0, -RAW_QUERY.length), importer),
+        namespace: "ext-dev-raw",
+      }));
+      build.onLoad({ filter: /.*/, namespace: "ext-dev-raw" }, ({ path: file }) => ({
+        contents: `export default ${JSON.stringify(fs.readFileSync(file, "utf8"))};`,
+        loader: "js",
+      }));
       build.onResolve({ filter: /^[@~]/ }, ({ path: specifier, importer }) => {
-        const alias = table.find(({ prefix, isWildcard }) => (isWildcard ? specifier.startsWith(prefix) : specifier === prefix));
-        if (!alias) return undefined;
-        return { path: Bun.resolveSync(path.join(alias.base, specifier.slice(alias.prefix.length)), path.dirname(importer)) };
+        if (!aliasOf(specifier)) return undefined;
+        return { path: resolveFrom(specifier, importer) };
       });
       build.onResolve({ filter: /^#imports$/ }, ({ importer }) => ({ path: importer + BARREL_SUFFIX, namespace: "ext-dev-imports" }));
       build.onLoad({ filter: /.*/, namespace: "ext-dev-imports" }, ({ path: barrel }) => ({
@@ -172,8 +189,11 @@ function environment(browser) {
   };
 }
 
+let bundledEnvironment;
+
 async function bundle({ entry, browser }) {
   const modules = [];
+  bundledEnvironment = environment(browser);
   const built = await Bun.build({
     entrypoints: [entry],
     root,
@@ -182,7 +202,7 @@ async function bundle({ entry, browser }) {
     conditions: ["development", "browser"],
     sourcemap: "inline",
     banner: RUNTIME,
-    define: { "import.meta.env": JSON.stringify(environment(browser)) },
+    define: { "import.meta.env": JSON.stringify(bundledEnvironment) },
     plugins: [hotPlugin(modules)],
     throw: false,
   });
@@ -192,7 +212,7 @@ async function bundle({ entry, browser }) {
   return { body: Buffer.from(code).toString("base64"), modules };
 }
 
-const update = ({ files }) => ({ expressions: files.map(file => forUpdate(file, compileSvelte(file))) });
+const update = ({ files }) => ({ expressions: files.map(file => forUpdate(file, compileSvelte(file), bundledEnvironment)) });
 const handlers = { bundle, update };
 
 for await (const line of console) {
