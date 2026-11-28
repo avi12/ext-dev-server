@@ -231,5 +231,5 @@ pub(super) async fn on_paused(shared: Arc<Shared>, session: String, paused: Paus
         shared.resume(&session);
     }
     // Its script has set up `chrome` by now, or never will
-    super::worker_ready(&shared, &session);
+    super::worker::ready(&shared, &session);
 }

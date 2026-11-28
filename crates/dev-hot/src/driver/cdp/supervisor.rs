@@ -20,6 +20,7 @@ mod protocol;
 mod reconcile;
 mod relay;
 mod starts;
+mod worker;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -192,7 +193,7 @@ fn keep_page_ledger(shared: &Shared, session: &str, loaded: &PageRefresh) {
     shared.notify(session, "Page.addScriptToEvaluateOnNewDocument", &script);
 }
 
-fn on_attached(shared: &Shared, event: AttachedToTarget) {
+fn on_attached(shared: &Arc<Shared>, event: AttachedToTarget) {
     let AttachedToTarget {
         session_id: session,
         target_info,
@@ -228,36 +229,9 @@ fn on_attached(shared: &Shared, event: AttachedToTarget) {
         }
     }
     if is_own_worker {
-        // The worker always pauses as it starts, so the relayed events are followed in its first
-        // turn and it wakes for them
-        shared.notify(
-            &session,
-            "Runtime.addBinding",
-            &json!({ "name": relay::WORKER_BINDING }),
-        );
-        shared.instrument(&session, true);
-        shared.state().worker = Some(session.clone());
-        // A worker that is starting can't be called into until its script has set up `chrome`
-        if !waiting_for_debugger {
-            worker_ready(shared, &session);
-        }
+        worker::on_attached(shared, &session, waiting_for_debugger);
     }
     shared.notify(&session, "Runtime.runIfWaitingForDebugger", &json!({}));
-}
-
-/// The background's script is running: whoever waited for it may call into it.
-pub(super) fn worker_ready(shared: &Shared, session: &str) {
-    let waiters = {
-        let mut state = shared.state();
-        if state.worker.as_deref() != Some(session) {
-            return;
-        }
-        state.is_worker_ready = true;
-        std::mem::take(&mut state.worker_waiters)
-    };
-    for waiter in waiters {
-        waiter.send(session.to_owned()).ok();
-    }
 }
 
 fn on_detached(shared: &Shared, event: &DetachedFromTarget) {
