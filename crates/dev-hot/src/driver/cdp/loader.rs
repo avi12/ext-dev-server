@@ -32,6 +32,6 @@ impl ExtensionLoader {
         let waiting = async { answered.await.map_err(|_dropped| closed()) };
         within(LOAD_TIMEOUT, "the extension to load", waiting)
             .await?
-            .map_err(|refusal| Error::Protocol(format!("loading the extension: {refusal}")))
+            .map_err(Error::Refused)
     }
 }

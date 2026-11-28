@@ -261,6 +261,15 @@ pub(super) fn origin_of(id: &str) -> String {
     format!("chrome-extension://{id}/")
 }
 
+/// Where the browser listening on `port` takes a session for the whole browser.
+pub(super) async fn browser_address(port: Port) -> Result<String> {
+    let version = http::get(port, VERSION_PATH).await?;
+    let BrowserVersion {
+        web_socket_debugger_url,
+    } = serde_json::from_str(&version)?;
+    Ok(web_socket_debugger_url)
+}
+
 /// Starts supervising the browser on `port` for the extension `id` named `name`, which the browser
 /// loaded as `loaded`. It runs until the returned sender is dropped or the browser goes away.
 pub async fn spawn(
@@ -269,10 +278,7 @@ pub async fn spawn(
     name: &str,
     loaded: Arc<PageRefresh>,
 ) -> Result<mpsc::UnboundedSender<Command>> {
-    let version = http::get(port, VERSION_PATH).await?;
-    let BrowserVersion {
-        web_socket_debugger_url,
-    } = serde_json::from_str(&version)?;
+    let web_socket_debugger_url = browser_address(port).await?;
     let (connection, events) = Connection::open(&web_socket_debugger_url).await?;
     let shared = Arc::new(Shared {
         connection,

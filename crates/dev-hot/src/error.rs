@@ -30,6 +30,9 @@ pub enum Error {
     /// A browser debugging protocol peer sent something unexpected.
     #[error("protocol: {0}")]
     Protocol(String),
+    /// The extension is invalid, so the browser keeps what it already runs.
+    #[error("loading the extension: {0}")]
+    Refused(String),
     /// The hot compiler failed or answered with an error.
     #[error("hot compiler: {0}")]
     HotCompile(String),
