@@ -7,9 +7,10 @@ use base64::prelude::{Engine, BASE64_STANDARD};
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::driver::cdp::supervisor::fulfill::{cors_headers, fulfillment};
+use crate::driver::cdp::supervisor::fulfill::fulfillment;
 use crate::driver::cdp::supervisor::intercept::{pass, RequestPaused};
 use crate::driver::cdp::supervisor::Shared;
+use crate::resume::cors::cors_headers;
 use crate::resume::sabr::{Reply, Segments};
 
 const OK_STATUS: u16 = 200;

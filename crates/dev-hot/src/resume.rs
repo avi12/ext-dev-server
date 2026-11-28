@@ -4,6 +4,7 @@
 //! from the responses the browser fetched.
 
 mod cache;
+pub(crate) mod cors;
 mod range;
 mod restart;
 pub mod sabr;

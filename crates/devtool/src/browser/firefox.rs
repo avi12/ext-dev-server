@@ -139,7 +139,8 @@ pub(crate) async fn launch(
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .spawn()?;
-    let driver = RdpClient::new(port, extension_directory.to_path_buf());
+    let driver =
+        RdpClient::new(port, extension_directory.to_path_buf()).resuming(project.resume.settings());
     install_when_ready(&driver, &mut process, loaded).await?;
     // Only now, so the page finds the extension: its content scripts, and a new tab it overrides
     if let Err(error) = driver.open_in_first_tab(&project.start_url, loaded).await {

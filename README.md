@@ -77,20 +77,20 @@ The popup, options, new tab, side panel, offscreen documents and every other HTM
 
 - A change to a page's stylesheets alone swaps them in place: the new `<link>` loads beside the old one, which is removed once it has
 - Any other change reloads the page in place (`Page.reload` on its target, `location.reload()` in an iframe) and scrolls it back to where it was once it has loaded
-- `hot` (Chromium, Svelte 5): the browser holds the extension's own script requests (`Fetch`, one URL pattern), and a hot page's entry script is answered with a bundle of its source compiled with `hmr: true` by the project's own `svelte/compiler`. The bundle comes from the page's own origin, so `script-src 'self'` runs it, and nothing is written to the build. A changed component is recompiled and evaluated into the open page, linked to the very modules it already runs, and Svelte swaps it in place: every other component and module keeps its state. A change with no HMR boundary (a `.ts` module, a component's new import or a `<script module>` export) rebuilds the bundle and reloads the page. The compiler is one `bun -e` process whose program lives in Rust. It resolves `.wxt/tsconfig.json` path aliases, `#imports` and `import.meta.env`; WXT's auto-imports (globals with no import) are not resolved. A hot page already open when the first bundles are ready, such as a start page, is reloaded onto its bundle once
+- `hot` (Svelte 5): a hot page's entry script is replaced with a bundle of its source compiled with `hmr: true` by the project's own `svelte/compiler`. The bundle comes from the page's own origin, so `script-src 'self'` runs it. On Chromium the browser holds the extension's own script requests (`Fetch`, one URL pattern) and answers them with the bundle, so nothing is written to the build. Firefox can't hold a request over RDP, so there the bundle is written over the built entry script in the development build output after every build (on Android, before it is copied to the device). A changed component is recompiled and evaluated into the open page, linked to the very modules it already runs, and Svelte swaps it in place: every other component and module keeps its state. A change with no HMR boundary (a `.ts` module, a component's new import or a `<script module>` export) rebuilds the bundle and reloads the page. The compiler is one `bun -e` process whose program lives in Rust. It resolves `.wxt/tsconfig.json` path aliases, `#imports` and `import.meta.env`; WXT's auto-imports (globals with no import) are not resolved. A hot page already open when the first bundles are ready, such as a start page, is reloaded onto its bundle once
 - `hot` pages support Vite's `?raw` imports (`import icon from "./icon.svg?raw"`, relative or through an alias): the import is the file's text. The file is read when the page is bundled, so a change to it takes effect with the next bundle
 
 
 ### Downloads that outlive a reload
 
 ```toml
-[resume]  # off unless urls names some; Chromium only
+[resume]  # off unless urls names some; not on Firefox for Android
 urls = ["https://*.googlevideo.com/videoplayback*"]
 identity = ["itag", "lmt", "clen", "dur", "xtags"]  # query parameters naming the content; none: the whole URL does
 sabr = ["https://*.googlevideo.com/videoplayback*"]  # SABR POSTs whose media segments are kept
 ```
 
-The extension's own ranged `GET`s matching `urls` are held (`Fetch`) and answered by the dev server, which fetches each content over its own connection, from the first byte to the last, whether or not the extension is there. A reloaded extension that asks again, even with a freshly signed URL, gets its `206` from the bytes held, and a cut or refused upstream goes on from the byte it reached with the newest URL.
+The extension's own ranged `GET`s matching `urls` are held (`Fetch` on Chromium; on Firefox the parent process suspends the request and answers it with a replaced response, which needs a recent Firefox, seen working on 161) and answered by the dev server, which fetches each content over its own connection, from the first byte to the last, whether or not the extension is there. A reloaded extension that asks again, even with a freshly signed URL, gets its `206` from the bytes held, and a cut or refused upstream goes on from the byte it reached with the newest URL.
 
 The browser fetches the request itself when the server can't answer it: no single readable `Range`, an answer over 64 MiB, content over 512 MiB, a source that doesn't answer `206`, or a wait over a minute. The server makes no request with a body (`POST`) itself and adds no cookies to its requests, so `[jobs]` still holds reloads while one runs. Everything is held in memory, up to 1 GiB, until the dev server stops.
 
@@ -98,7 +98,7 @@ The browser fetches the request itself when the server can't answer it: no singl
 
 With a `[jobs]` hold, a download the extension started through `chrome.downloads` (not paused) counts as a running job too: its `onChanged` listeners live in the old background and cannot be restored, so the reload waits for the file. A reload forced by `max-hold-minutes` still keeps the download but loses those listeners.
 
-A reload that happens anyway (a job outran `max-hold-minutes`, or no `[jobs]` hold) can start the job again, in Chromium:
+A reload that happens anyway (a job outran `max-hold-minutes`, or no `[jobs]` hold) can start the job again (on Firefox the messages are recorded from each of the add-on's documents' first script on, and a background that is asleep when the reload comes has no jobs to read):
 
 ```toml
 [resume]
@@ -205,7 +205,7 @@ The app's own profile is used, nothing is cloned. For the session the server set
 | Content scripts (main and isolated world), CSS | Swapped into every open frame, and into pages that open later | Main world and CSS swapped (top frame); the isolated world reinstalls the add-on |
 | Background | Swapped inside the running service worker | Reinstalls the add-on |
 | Icons | Redrawn | Reinstalls the add-on |
-| Extension pages (popup, options, side panel...) | Stylesheets swapped in place, otherwise reloaded in place keeping the scroll position, or `hot` | Open tabs and popups: stylesheets swapped or reloaded; `hot` reloads (RDP can't hold a page's requests) |
+| Extension pages (popup, options, side panel...) | Stylesheets swapped in place, otherwise reloaded in place keeping the scroll position, or `hot` | Open tabs and popups: stylesheets swapped, reloaded, or `hot` |
 | Manifest keys the browser never reads (version, description...) | Nothing to do | Nothing to do |
 | Any other manifest change | Reloads the extension; open tabs are relinked | Reinstalls the add-on |
 

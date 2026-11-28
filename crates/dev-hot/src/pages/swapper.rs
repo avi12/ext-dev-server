@@ -76,6 +76,9 @@ impl PageSwapper {
             modules: BTreeMap::new(),
         });
         self.bundle(loaded).await;
+        if let Err(error) = driver.publish_build().await {
+            tracing::warn!("the hot bundles weren't published: {error}");
+        }
         self.join_open_pages(driver, loaded).await;
     }
 

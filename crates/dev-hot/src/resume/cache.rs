@@ -10,6 +10,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
+use crate::resume::cors::cors_headers;
 use crate::resume::range::{content_key, ByteRange};
 use crate::resume::sabr::Segments;
 use crate::resume::upstream::{self, Buffer, Download, Source, MAX_DOWNLOAD_BYTES};
@@ -54,6 +55,28 @@ pub struct Answer {
     pub content_type: String,
     /// How many of the content's bytes were held before this request.
     pub held_before: usize,
+}
+
+impl Answer {
+    /// The headers of the `206` carrying it, readable by the extension at `origin`.
+    pub(crate) fn response_headers(&self, origin: &str) -> Vec<(&'static str, String)> {
+        let last = self.first + self.bytes.len().saturating_sub(1);
+        let mut headers = cors_headers(origin);
+        headers.extend([
+            ("Content-Type", self.content_type.clone()),
+            ("Content-Length", self.bytes.len().to_string()),
+            (
+                "Content-Range",
+                format!("bytes {}-{last}/{}", self.first, self.total),
+            ),
+            ("Accept-Ranges", "bytes".to_owned()),
+            (
+                "Access-Control-Expose-Headers",
+                "Content-Length, Content-Range".to_owned(),
+            ),
+        ]);
+        headers
+    }
 }
 
 #[derive(Debug)]

@@ -144,7 +144,7 @@ impl Connection {
         method: &str,
         parameters: Value,
     ) -> Result<Value> {
-        self.call_within(REPLY_TIMEOUT, session, method, params)
+        self.call_within(REPLY_TIMEOUT, session, method, parameters)
             .await
     }
 
@@ -154,7 +154,7 @@ impl Connection {
         limit: Duration,
         session: Option<&str>,
         method: &str,
-        params: Value,
+        parameters: Value,
     ) -> Result<Value> {
         let (waiter, reply) = oneshot::channel();
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);

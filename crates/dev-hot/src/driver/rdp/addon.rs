@@ -9,7 +9,7 @@ use crate::driver::rdp::page_world::tab_console;
 use crate::driver::rdp::{evaluate, evaluate_awaited, field, text_at, ROOT_ACTOR};
 use crate::driver::PAGE_REFRESH_TIMEOUT;
 use crate::error::{Error, Result};
-use crate::pages::expressions::{CLOSE, RELOAD};
+use crate::pages::expressions::{CLOSE, HOT_APPLIED, RELOAD, RUNS_HOT_BUNDLE};
 use crate::pages::{PageAction, PagePlan, PageUpdate};
 
 const MANIFEST_FILE_NAME: &str = "manifest.json";
@@ -17,6 +17,8 @@ const MANIFEST_FILE_NAME: &str = "manifest.json";
 const FRAME_TARGETS: &str = "frame";
 const TARGET_AVAILABLE_TYPE: &str = "target-available-form";
 const EXTENSION_SCHEME: &str = "moz-extension://";
+/// The page Firefox makes for `background.scripts`.
+const GENERATED_BACKGROUND_PAGE: &str = "/_generated_background_page.html";
 
 /// One of the add-on's live documents.
 struct Document {
@@ -54,8 +56,8 @@ pub(super) async fn extension_origin(connection: &mut Connection) -> Result<Opti
     Ok(addon.as_ref().and_then(origin_of).map(str::to_owned))
 }
 
-/// The add-on's documents. Its watcher announces each of them before it answers `watchTargets`,
-/// the background page first, since the add-on starts with it.
+/// The add-on's documents, the background page first. Its watcher announces each of them before it
+/// answers `watchTargets`.
 async fn documents(connection: &mut Connection, addon: &Value) -> Result<Vec<Document>> {
     let Some(actor) = field(addon, "actor") else {
         return Ok(Vec::new());
@@ -82,6 +84,8 @@ async fn documents(connection: &mut Connection, addon: &Value) -> Result<Vec<Doc
             documents.push(Document { url, console });
         }
     }
+    // An open tab can be announced before the background
+    documents.sort_by_key(|document| !document.url.ends_with(GENERATED_BACKGROUND_PAGE));
     Ok(documents)
 }
 
@@ -115,17 +119,53 @@ pub(super) async fn evaluate_in_addon(
     Ok(Some(serde_json::from_str(&json)?))
 }
 
-/// Hands one extension page its update. The web console reaches the page alone, with no hold on
-/// what it loads, so a hot page reloads.
+/// Swaps the changed components into a page that runs its hot bundle; tells whether each one took.
+async fn swap_components(
+    connection: &mut Connection,
+    console: &str,
+    expressions: &[String],
+) -> Result<bool> {
+    for expression in expressions {
+        let outcome = evaluate(connection, console, expression).await?;
+        if field(&outcome, "result") != Some(HOT_APPLIED) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Hands one extension page its update.
 async fn update_page(connection: &mut Connection, page: Reach, update: &PageUpdate) -> Result<()> {
     let console = match page {
         Reach::Console(console) => console,
         Reach::Tab(tab) => tab_console(connection, &tab).await?,
     };
-    let expression = match update.action {
+    let expression = match &update.action {
         PageAction::Styles => update.style_expression.as_str(),
         PageAction::Close => CLOSE,
-        PageAction::Reload | PageAction::Hot { .. } | PageAction::Join => RELOAD,
+        PageAction::Reload => RELOAD,
+        PageAction::Hot { expressions } => {
+            evaluate(connection, &console, &update.style_expression).await?;
+            if swap_components(connection, &console, expressions).await? {
+                return Ok(());
+            }
+            tracing::info!(
+                "{} has no hot boundary for this change - reloading",
+                update.file
+            );
+            RELOAD
+        }
+        PageAction::Join => {
+            let running = evaluate(connection, &console, RUNS_HOT_BUNDLE).await?;
+            if running.get("result") == Some(&Value::Bool(true)) {
+                return Ok(());
+            }
+            tracing::info!(
+                "{} opened before its hot bundle - reloading it onto it",
+                update.file
+            );
+            RELOAD
+        }
     };
     evaluate(connection, &console, expression).await?;
     Ok(())

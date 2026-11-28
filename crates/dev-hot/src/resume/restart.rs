@@ -136,12 +136,12 @@ impl RestartSettings {
         Ok(format!("{CAPTURE}({requests});"))
     }
 
-    /// Resolves, in the background, to what [`Self::restore`] takes.
+    /// One expression that resolves, in the background, to what [`Self::restore`] takes.
     pub fn save(&self) -> Result<String> {
+        let requests = serde_json::to_string(&self.requests)?;
         let fields = serde_json::to_string(&self.progress)?;
         Ok(format!(
-            "{}{SAVE}(({}), {fields})",
-            self.capture()?,
+            "({CAPTURE}({requests}), {SAVE}(({}), {fields}))",
             self.running
         ))
     }
@@ -185,7 +185,7 @@ mod tests {
         assert!(settings.capture()?.ends_with(r#"(["start"]);"#));
         assert!(settings
             .save()?
-            .ends_with(&format!("((isRunning), {fields})")));
+            .ends_with(&format!("((isRunning), {fields}))")));
         let saved = json!({ "requests": [] });
         assert!(settings
             .restore(&saved)?

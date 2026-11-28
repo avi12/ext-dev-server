@@ -1,17 +1,7 @@
-//! The answers the server gives held requests itself, readable across origins as the source's
-//! would be.
+//! How a held request is answered over CDP.
 
 use base64::prelude::{Engine, BASE64_STANDARD};
 use serde_json::{json, Value};
-
-/// The headers letting `origin` read an answer, credentials included, and keeping it uncached.
-pub(super) fn cors_headers(origin: &str) -> Vec<(&'static str, String)> {
-    vec![
-        ("Access-Control-Allow-Origin", origin.to_owned()),
-        ("Access-Control-Allow-Credentials", "true".to_owned()),
-        ("Cache-Control", "no-store".to_owned()),
-    ]
-}
 
 /// `Fetch.fulfillRequest`'s parameters.
 pub(super) fn fulfillment(

@@ -103,11 +103,14 @@ impl BrowserDriver for AndroidDriver {
     }
 
     async fn publish_build(&self) -> dev_hot::Result<()> {
+        self.client.publish_build().await?;
         let published = self.mirror.update_installed().await;
         published.map_err(|error| host_error(&error))
     }
 
     async fn reload_extension(&self, _loaded: &PageRefresh) -> dev_hot::Result<usize> {
+        // The install copies the build, so the hot bundles go into it first
+        self.client.publish_build().await?;
         let installed = self.install().await;
         installed.map_err(|error| host_error(&error))?;
         // A reinstall's tabs are counted as they are refreshed

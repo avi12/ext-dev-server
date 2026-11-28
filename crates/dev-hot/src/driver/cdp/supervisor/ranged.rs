@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 
-use crate::driver::cdp::supervisor::fulfill::{cors_headers, fulfillment};
+use crate::driver::cdp::supervisor::fulfill::fulfillment;
 use crate::driver::cdp::supervisor::intercept::{pass, RequestPaused};
 use crate::driver::cdp::supervisor::Shared;
 use crate::resume::{Answer, Cache, Ranged};
@@ -12,21 +12,7 @@ const RANGE_HEADER: &str = "range";
 const PARTIAL_CONTENT_STATUS: u16 = 206;
 
 fn partial_content(request_id: &str, origin: &str, answer: &Answer) -> Value {
-    let last = answer.first + answer.bytes.len().saturating_sub(1);
-    let mut headers = cors_headers(origin);
-    headers.extend([
-        ("Content-Type", answer.content_type.clone()),
-        ("Content-Length", answer.bytes.len().to_string()),
-        (
-            "Content-Range",
-            format!("bytes {}-{last}/{}", answer.first, answer.total),
-        ),
-        ("Accept-Ranges", "bytes".to_owned()),
-        (
-            "Access-Control-Expose-Headers",
-            "Content-Length, Content-Range".to_owned(),
-        ),
-    ]);
+    let headers = answer.response_headers(origin);
     fulfillment(request_id, PARTIAL_CONTENT_STATUS, headers, &answer.bytes)
 }
 
