@@ -80,6 +80,18 @@ The popup, options, new tab, side panel, offscreen documents and every other HTM
 - `hot` (Chromium, Svelte 5): the browser holds the extension's own script requests (`Fetch`, one URL pattern), and a hot page's entry script is answered with a bundle of its source compiled with `hmr: true` by the project's own `svelte/compiler`. The bundle comes from the page's own origin, so `script-src 'self'` runs it, and nothing is written to the build. A changed component is recompiled and evaluated into the open page, linked to the very modules it already runs, and Svelte swaps it in place: every other component and module keeps its state. A change with no HMR boundary (a `.ts` module, a component's new import or a `<script module>` export) rebuilds the bundle and reloads the page. The compiler is one `bun -e` process whose program lives in Rust. It resolves `.wxt/tsconfig.json` path aliases, `#imports` and `import.meta.env`; WXT's auto-imports (globals with no import) are not resolved
 
 
+### Downloads that outlive a reload
+
+```toml
+[resume]  # off unless urls names some; Chromium only
+urls = ["https://*.googlevideo.com/videoplayback*"]
+identity = ["itag", "lmt", "clen", "dur", "xtags"]  # query parameters naming the content; none: the whole URL does
+```
+
+The extension's own ranged `GET`s matching `urls` are held (`Fetch`) and answered by the dev server, which fetches each content over its own connection, from the first byte to the last, whether or not the extension is there. A reloaded extension that asks again, even with a freshly signed URL, gets its `206` from the bytes held, and a cut or refused upstream goes on from the byte it reached with the newest URL.
+
+The browser fetches the request itself when the server can't answer it: no single readable `Range`, an answer over 64 MiB, content over 512 MiB, a source that doesn't answer `206`, or a wait over a minute. Requests with a body (`POST`) are never carried, cookies are not added to the server's requests, and the dev server doesn't restart the extension's job after a reload, so `[jobs]` still holds reloads while one runs. Everything is held in memory, up to 1 GiB, until the dev server stops.
+
 ### Swapping an extension with no cleanup code
 
 By default a new copy of a content script simply runs, and the extension retires its old copy itself (as WXT's content script context does). An extension that never cleans up after itself describes how to swap it under `[swap]`; every key is optional and the defaults are the plain swap:

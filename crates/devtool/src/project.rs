@@ -7,6 +7,7 @@ mod crx;
 mod jobs;
 mod pages;
 mod ports;
+mod resume;
 mod sidecar;
 mod swap;
 mod theme;
@@ -18,6 +19,7 @@ pub use self::crx::CrxSettings;
 pub use self::jobs::JobsConfig;
 pub use self::pages::Pages;
 pub use self::ports::Ports;
+pub use self::resume::ResumeConfig;
 pub use self::sidecar::SidecarSettings;
 pub use self::swap::SwapConfig;
 pub use self::theme::{ThemeRepaint, ThemeSettings};
@@ -77,6 +79,8 @@ pub struct Project {
     pub swap: SwapConfig,
     /// The extension's long-running jobs, which no swap or reload cuts off while they run.
     pub jobs: JobsConfig,
+    /// Ranged downloads whose bytes outlive an extension reload.
+    pub resume: ResumeConfig,
     /// How a theme (a manifest with a `theme` key and no code) is repainted after a rebuild.
     pub theme: ThemeSettings,
     /// Programs built beside the extension, such as a native messaging host, each rerun when its
@@ -106,6 +110,7 @@ impl Default for Project {
             android: AndroidSettings::default(),
             swap: SwapConfig::default(),
             jobs: JobsConfig::default(),
+            resume: ResumeConfig::default(),
             sidecars: Vec::new(),
             crx: CrxSettings::default(),
             profiles_directory: PathBuf::from(DEFAULT_PROFILES_DIRECTORY),

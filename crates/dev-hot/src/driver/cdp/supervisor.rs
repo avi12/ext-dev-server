@@ -17,7 +17,9 @@
 mod connection;
 mod events;
 mod hot;
+mod intercept;
 mod protocol;
+mod ranged;
 mod reconcile;
 mod relay;
 mod starts;
@@ -38,6 +40,7 @@ use crate::driver::cdp::http;
 use crate::error::{Error, Result};
 use crate::pages::hot::ServedScripts;
 use crate::refresh::PageRefresh;
+use crate::resume::{Cache, ResumeSettings};
 use crate::types::Port;
 
 /// The latest swapped build, or nothing while the loaded one is current.
@@ -124,6 +127,8 @@ pub(super) struct Shared {
     port: Port,
     extension: Extension,
     state: Mutex<State>,
+    /// The downloads carried across reloads, when the project names any.
+    resume: Option<Cache>,
     /// One reconciliation at a time.
     reconciling: tokio::sync::Mutex<()>,
 }
@@ -211,7 +216,7 @@ fn on_command(shared: &Arc<Shared>, command: Command) {
         }
         Command::ServeHot(scripts) => {
             shared.state().hot = Some(scripts);
-            hot::intercept(shared);
+            intercept::enable(shared);
         }
     }
 }
@@ -228,6 +233,9 @@ async fn run(
     if let Err(error) = attach {
         tracing::warn!("the load supervisor could not attach to the browser: {error}");
         return;
+    }
+    if shared.resume.is_some() {
+        intercept::enable(&shared);
     }
     // Brings frames the extension couldn't reach at launch in line, and learns its host access
     tokio::spawn(reconcile::run(
@@ -268,6 +276,7 @@ pub async fn spawn(
     id: &str,
     name: &str,
     loaded: Arc<PageRefresh>,
+    resume: ResumeSettings,
 ) -> Result<mpsc::UnboundedSender<Command>> {
     let version = http::get(port, VERSION_PATH).await?;
     let BrowserVersion {
@@ -286,6 +295,7 @@ pub async fn spawn(
             loaded,
             ..State::default()
         }),
+        resume: resume.is_enabled().then(|| Cache::new(resume)),
         reconciling: tokio::sync::Mutex::new(()),
     });
     let (sender, commands) = mpsc::unbounded_channel();

@@ -167,7 +167,10 @@ pub(crate) async fn launch(launch: Launch<'_>) -> Result<(Child, CdpClient)> {
         Ok(_extension_id) if loaded.is_theme => Ok((process, client)),
         Ok(extension_id) => Ok((
             process,
-            client.supervising_loads(&extension_id, loaded).await?,
+            client
+                .resuming(project.resume.settings())
+                .supervising_loads(&extension_id, loaded)
+                .await?,
         )),
         Err(error) if is_opera => {
             log_event(&format!(

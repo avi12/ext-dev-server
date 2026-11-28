@@ -32,6 +32,7 @@ use crate::error::{Error, Result};
 use crate::pages::hot::ServedScripts;
 use crate::pages::{PageAction, PagePlan};
 use crate::refresh::{PageRefresh, Script};
+use crate::resume::ResumeSettings;
 use crate::swap::SwapSettings;
 use crate::types::Port;
 
@@ -50,6 +51,8 @@ pub struct CdpClient {
     origin: Option<String>,
     /// The load supervisor, when one runs.
     supervisor: Option<mpsc::UnboundedSender<Command>>,
+    /// The downloads the supervisor carries once it runs.
+    resume: ResumeSettings,
 }
 
 impl CdpClient {
@@ -61,7 +64,18 @@ impl CdpClient {
             loader,
             origin: None,
             supervisor: None,
+            resume: ResumeSettings {
+                urls: Vec::new(),
+                identity: Vec::new(),
+            },
         }
+    }
+
+    /// The same client, whose supervisor carries the downloads `resume` names.
+    #[must_use]
+    pub fn resuming(mut self, resume: ResumeSettings) -> Self {
+        self.resume = resume;
+        self
     }
 
     /// The same client, with the latest build swapped into every page and background worker of the
@@ -76,6 +90,7 @@ impl CdpClient {
             extension_id,
             &self.extension_name,
             Arc::new(loaded),
+            std::mem::take(&mut self.resume),
         )
         .await?;
         self.supervisor = Some(sender);
