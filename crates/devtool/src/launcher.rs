@@ -7,7 +7,6 @@ mod sidecar;
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::Duration;
 
 use clap::Args;
@@ -27,10 +26,8 @@ use self::log::{install_log_layer, open_dev_log};
 use crate::browser::{android, chromium, firefox, Browser, Launch, ThemeSupport};
 use crate::error::{Error, Result};
 use crate::profile::{self, Environment};
-use crate::project::{
-    package_root, shared_workspace_paths, Project, SidecarSettings, ThemeRepaint,
-};
-use crate::theme::{NativeRepaint, ThemeDriver};
+use crate::project::{package_root, shared_workspace_paths, Project, SidecarSettings};
+use crate::theme::{self, ThemeLaunch};
 
 const WATCH_POLL_INTERVAL: Duration = Duration::from_millis(500);
 /// Doubles as the write-settle window, so a build never reads a half-written source.
@@ -151,32 +148,17 @@ impl Session {
         }
         self.shutdown.cancel();
     }
-}
 
-/// The repaint library loaded into the Chromium browser just launched, when the theme asks for it.
-async fn native_repaint(
-    is_native: bool,
-    launched_pid: Option<u32>,
-    profile: &Path,
-) -> Option<NativeRepaint> {
-    if !is_native || !cfg!(windows) {
-        return None;
+    /// Serves a Chromium theme, whose browser may be replaced while the session lasts.
+    async fn serve_theme(self, launch: ThemeLaunch) -> Result<()> {
+        let browser = launch.browser;
+        let (driver, mut closing) = theme::launch(launch).await?;
+        let closed = async move {
+            closing.recv().await;
+        };
+        Box::pin(self.serve(browser, closed, driver)).await;
+        Ok(())
     }
-    let Some(pid) = launched_pid else {
-        log_event("Native theme repaint is off: the launched browser has no process id");
-        return None;
-    };
-    start_native_repaint(pid, profile).await
-}
-
-#[cfg(windows)]
-async fn start_native_repaint(pid: u32, profile: &Path) -> Option<NativeRepaint> {
-    NativeRepaint::start(pid, profile).await
-}
-
-#[cfg(not(windows))]
-async fn start_native_repaint(_pid: u32, _profile: &Path) -> Option<NativeRepaint> {
-    None
 }
 
 /// Resolves once the browser the server started exits; the process lives as long as the wait.
@@ -269,13 +251,19 @@ pub async fn run(args: DevArgs) -> Result<()> {
             let (process, driver) = firefox::launch(launch, !args.is_marionette_disabled).await?;
             Box::pin(session.serve(browser, exited(process), driver)).await;
         }
+        Browser::Chrome | Browser::Edge if is_theme => {
+            let theme_launch = ThemeLaunch {
+                browser,
+                loaded,
+                project,
+                environment,
+                extension_directory,
+                profile_directory: profile_directory.clone(),
+            };
+            Box::pin(session.serve_theme(theme_launch)).await?;
+        }
         Browser::Chrome | Browser::Edge | Browser::Opera => {
-            let (process, inner) = chromium::launch(launch).await?;
-            let is_native = is_theme && project.theme.repaint == ThemeRepaint::Native;
-            let native = native_repaint(is_native, process.id(), &profile_directory)
-                .await
-                .map(Arc::new);
-            let driver = ThemeDriver { inner, native };
+            let (process, driver) = chromium::launch(launch, &[]).await?;
             Box::pin(session.serve(browser, exited(process), driver)).await;
         }
     }

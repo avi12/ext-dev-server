@@ -1,39 +1,128 @@
-//! The browser's driver with the repaint library's step added after a theme is put in place.
+//! A theme's driver: loads each rebuild into the running browser, checks that it repainted, and
+//! relaunches the browser on the new theme when it didn't. An invalid theme leaves the browser as
+//! it is.
 
-use std::sync::Arc;
+use std::sync::{Arc, MutexGuard, PoisonError};
+use std::time::SystemTime;
 
 use dev_hot::content_scripts::ContentScriptEntry;
+use dev_hot::driver::cdp::CdpClient;
 use dev_hot::driver::BrowserDriver;
 use dev_hot::pages::hot::ServedScripts;
 use dev_hot::pages::PagePlan;
 use dev_hot::refresh::{PageRefresh, Script};
 use dev_hot::swap::SwapSettings;
+use dev_hot::Error;
 use serde_json::Value;
+use tokio::sync::{mpsc, Mutex};
 
-use crate::theme::NativeRepaint;
+use crate::error::Result;
+use crate::launcher::log_event;
+use crate::theme::browser::{Running, ThemeLaunch};
+use crate::theme::{manifest, verify};
 
-/// A driver whose theme repaint also signals the repaint library, when one is loaded.
-#[derive(Clone)]
-pub(crate) struct ThemeDriver<D> {
-    pub(crate) inner: D,
-    pub(crate) native: Option<Arc<NativeRepaint>>,
+struct Shared {
+    launch: ThemeLaunch,
+    /// None only once a relaunch failed, which ends the session.
+    running: Mutex<Option<Running>>,
+    /// The current browser's client, for the calls that can't wait.
+    client: std::sync::Mutex<CdpClient>,
+    closed: mpsc::Sender<()>,
 }
 
-impl<D: BrowserDriver> BrowserDriver for ThemeDriver<D> {
+/// Drives the theme's browser, whichever process that currently is.
+#[derive(Clone)]
+pub(crate) struct ThemeDriver(Arc<Shared>);
+
+/// Launches the theme's browser; the receiver hears when it closes on its own or can't be
+/// relaunched.
+pub(crate) async fn launch(launch: ThemeLaunch) -> Result<(ThemeDriver, mpsc::Receiver<()>)> {
+    let (closed, closing) = mpsc::channel(1);
+    let running = launch.start(&[], closed.clone()).await?;
+    let shared = Shared {
+        launch,
+        client: std::sync::Mutex::new(running.client.clone()),
+        running: Mutex::new(Some(running)),
+        closed,
+    };
+    Ok((ThemeDriver(Arc::new(shared)), closing))
+}
+
+impl ThemeDriver {
+    fn current(&self) -> MutexGuard<'_, CdpClient> {
+        self.0.client.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn client(&self) -> CdpClient {
+        self.current().clone()
+    }
+
+    /// Replaces `running` with a new browser, which loads the theme as it starts.
+    async fn relaunch(&self, running: Running, declarations: &[String]) -> Result<Running> {
+        let Shared { launch, closed, .. } = &*self.0;
+        let tabs = launch.stop(running).await?;
+        let since = SystemTime::now();
+        let running = launch.start(&tabs, closed.clone()).await?;
+        running.client.clone_into(&mut self.current());
+        let directory = &launch.extension_directory;
+        if !verify::is_repainted(&running.client, directory, declarations, since).await {
+            log_event("The relaunched browser doesn't show the new theme's colors");
+        }
+        Ok(running)
+    }
+
+    /// Loads the theme into the running browser, relaunching it when that doesn't repaint it.
+    async fn apply(&self, theme: &PageRefresh) -> dev_hot::Result<()> {
+        let directory = &self.0.launch.extension_directory;
+        let declarations = manifest::read(directory).map_err(Error::Refused)?;
+        let mut slot = self.0.running.lock().await;
+        let Some(running) = slot.take() else {
+            return Ok(());
+        };
+        let since = SystemTime::now();
+        let loading = running.client.repaint_theme(theme).await;
+        if let Err(Error::Refused(reason)) = loading {
+            *slot = Some(running);
+            return Err(Error::Refused(reason));
+        }
+        if let Some(native) = &running.native {
+            native.repaint();
+        }
+        let is_repainted = loading.is_ok()
+            && verify::is_repainted(&running.client, directory, &declarations, since).await;
+        if is_repainted {
+            *slot = Some(running);
+            return Ok(());
+        }
+        log_event("Relaunching the browser to show the new theme");
+        match self.relaunch(running, &declarations).await {
+            Ok(running) => {
+                *slot = Some(running);
+                Ok(())
+            }
+            Err(error) => {
+                self.0.closed.try_send(()).ok();
+                Err(Error::Protocol(format!("relaunching the browser: {error}")))
+            }
+        }
+    }
+}
+
+impl BrowserDriver for ThemeDriver {
     fn is_extension_reachable(&self) -> bool {
-        self.inner.is_extension_reachable()
+        self.client().is_extension_reachable()
     }
 
     fn is_load_intercepted(&self) -> bool {
-        self.inner.is_load_intercepted()
+        self.client().is_load_intercepted()
     }
 
     fn is_reload_restarting_scripts(&self) -> bool {
-        self.inner.is_reload_restarting_scripts()
+        self.client().is_reload_restarting_scripts()
     }
 
     fn intercept_loads(&self, swapped: Option<Arc<PageRefresh>>) {
-        self.inner.intercept_loads(swapped);
+        self.client().intercept_loads(swapped);
     }
 
     async fn swap_background(
@@ -41,46 +130,42 @@ impl<D: BrowserDriver> BrowserDriver for ThemeDriver<D> {
         background: &Script,
         settings: &SwapSettings,
     ) -> dev_hot::Result<bool> {
-        self.inner.swap_background(background, settings).await
+        self.client().swap_background(background, settings).await
     }
 
     async fn is_busy(&self, probe: &str) -> dev_hot::Result<bool> {
-        self.inner.is_busy(probe).await
+        self.client().is_busy(probe).await
     }
 
     async fn redraw_icon(&self) -> dev_hot::Result<bool> {
-        self.inner.redraw_icon().await
+        self.client().redraw_icon().await
     }
 
     async fn reload_extension(&self, loaded: &PageRefresh) -> dev_hot::Result<usize> {
-        self.inner.reload_extension(loaded).await
+        self.client().reload_extension(loaded).await
     }
 
     async fn refresh_pages(&self, refresh: &PageRefresh) -> dev_hot::Result<usize> {
-        self.inner.refresh_pages(refresh).await
+        self.client().refresh_pages(refresh).await
     }
 
     fn serve_hot_scripts(&self, scripts: ServedScripts) -> bool {
-        self.inner.serve_hot_scripts(scripts)
+        self.client().serve_hot_scripts(scripts)
     }
 
     async fn refresh_extension_pages(&self, plan: &PagePlan) -> dev_hot::Result<usize> {
-        self.inner.refresh_extension_pages(plan).await
+        self.client().refresh_extension_pages(plan).await
     }
 
     async fn evaluate_in_background(&self, expression: &str) -> dev_hot::Result<Option<Value>> {
-        self.inner.evaluate_in_background(expression).await
+        self.client().evaluate_in_background(expression).await
     }
 
     async fn registered_content_scripts(&self) -> dev_hot::Result<Vec<ContentScriptEntry>> {
-        self.inner.registered_content_scripts().await
+        self.client().registered_content_scripts().await
     }
 
     async fn repaint_theme(&self, theme: &PageRefresh) -> dev_hot::Result<()> {
-        self.inner.repaint_theme(theme).await?;
-        if let Some(native) = &self.native {
-            native.repaint();
-        }
-        Ok(())
+        self.apply(theme).await
     }
 }

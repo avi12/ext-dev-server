@@ -191,15 +191,17 @@ impl Conversation {
         Ok(reply.result.unwrap_or_default())
     }
 
-    /// Turns developer mode on, loads the extension, then opens the start page, so the extension
-    /// is there when the page loads.
-    fn start(&mut self, extension_directory: &Path, start_url: &str) -> Result<LoadOutcome> {
+    /// Turns developer mode on, loads the extension, then opens `pages`, so the extension is
+    /// there when they load.
+    fn start(&mut self, extension_directory: &Path, pages: &[String]) -> Result<LoadOutcome> {
         let extensions_page = self.open_extensions_page()?;
         if let Err(error) = self.enable_developer_mode(&extensions_page) {
             log_event(&format!("Developer mode is as the profile has it: {error}"));
         }
         let outcome = self.load(extension_directory)?;
-        self.call(None, "Target.createTarget", json!({ "url": start_url }))?;
+        for url in pages {
+            self.call(None, "Target.createTarget", json!({ "url": url }))?;
+        }
         // Last, so the browser is never left without a window
         let params = json!({ "targetId": extensions_page });
         self.call(None, "Target.closeTarget", params)?;
@@ -208,11 +210,11 @@ impl Conversation {
 
     fn serve(&mut self, extension_directory: &Path, mut requests: mpsc::Receiver<LoadRequest>) {
         while let Some(answer) = requests.blocking_recv() {
-            let outcome = self
-                .load(extension_directory)
-                .map_err(|error| error.to_string())
-                .and_then(|outcome| outcome.map(|_id| ()));
-            answer.send(outcome).ok();
+            // A conversation that failed drops the answer, which reads as a closed pipe and
+            // never as the browser refusing the extension
+            if let Ok(outcome) = self.load(extension_directory) {
+                answer.send(outcome.map(|_id| ())).ok();
+            }
         }
     }
 }
@@ -230,13 +232,13 @@ pub(super) struct Launched {
 pub(super) async fn launch(
     command: Command,
     extension_directory: &Path,
-    start_url: &str,
+    pages: &[String],
 ) -> Result<Launched> {
     let mut command = command;
     command.args(PIPE_ARGUMENTS);
     let (child, pipe) = spawn(command)?;
     let directory = extension_directory.to_path_buf();
-    let start_url = start_url.to_owned();
+    let pages = pages.to_vec();
     let (loader, requests) = ExtensionLoader::channel();
     let (sender, receiver) = oneshot::channel();
     std::thread::spawn(move || {
@@ -245,7 +247,7 @@ pub(super) async fn launch(
             replies: BufReader::new(pipe.replies),
             last_id: 0,
         };
-        sender.send(conversation.start(&directory, &start_url)).ok();
+        sender.send(conversation.start(&directory, &pages)).ok();
         conversation.serve(&directory, requests);
         // An unread reply would fill the pipe and stall the browser
         std::io::copy(&mut conversation.replies, &mut std::io::sink()).ok();

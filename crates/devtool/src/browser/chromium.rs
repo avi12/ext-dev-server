@@ -103,7 +103,9 @@ pub(crate) fn find_binary(browser: Browser, environment: &Environment) -> Result
     found.ok_or_else(|| Error::Browser(format!("could not find {}", browser.name())))
 }
 
-pub(crate) async fn launch(launch: Launch<'_>) -> Result<(Child, CdpClient)> {
+/// Launches the browser on `reopened`, the tabs of the one it replaces, or on the start page when
+/// there are none.
+pub(crate) async fn launch(launch: Launch<'_>, reopened: &[String]) -> Result<(Child, CdpClient)> {
     let Launch {
         browser,
         project,
@@ -154,11 +156,17 @@ pub(crate) async fn launch(launch: Launch<'_>) -> Result<(Child, CdpClient)> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    let start_page = std::slice::from_ref(&project.start_url);
+    let pages = if reopened.is_empty() {
+        start_page
+    } else {
+        reopened
+    };
     let pipe::Launched {
         process,
         outcome,
         loader,
-    } = pipe::launch(command, extension_directory, &project.start_url).await?;
+    } = pipe::launch(command, extension_directory, pages).await?;
     log_event(&format!("{} debug port {}", browser.name(), port.get()));
     let client = CdpClient::new(port, name, loader);
     let loaded = PageRefresh::read(extension_directory, project.swap.settings())?;
