@@ -16,9 +16,10 @@ mod resume;
 use std::future::{ready, Future};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use serde_json::{json, Value};
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 
 use self::addon::{background_console, evaluate_in_addon, extension_origin};
 use self::connection::Connection;
@@ -43,6 +44,10 @@ const ROOT_ACTOR: &str = "root";
 const EVALUATION_RESULT_TYPE: &str = "evaluationResult";
 /// The content scripts the add-on registered at runtime, or none without `scripting`.
 const REGISTERED_EXPRESSION: &str = "browser.scripting?.getRegisteredContentScripts?.() ?? []";
+
+/// How often, and how many times, the first tab is asked to go to the start page.
+const FIRST_TAB_DELAY: Duration = Duration::from_millis(100);
+const FIRST_TAB_ATTEMPTS: u32 = 20;
 
 /// A client of one Firefox's debugger server, installing the extension from one build output.
 #[derive(Debug, Clone)]
@@ -134,6 +139,16 @@ async fn refresh_tab(
     Ok(true)
 }
 
+async fn navigate_first_tab(connection: &mut Connection, url: &str) -> Result<()> {
+    let reply = connection
+        .request(json!({ "to": ROOT_ACTOR, "type": "listTabs" }))
+        .await?;
+    let tab = text_at(&reply, "/tabs/0/actor")?;
+    let navigate = json!({ "to": tab, "type": "navigateTo", "url": url, "waitForLoad": false });
+    connection.request(navigate).await?;
+    Ok(())
+}
+
 impl RdpClient {
     /// A client for the debugger server on `port`.
     pub fn new(port: Port, extension_directory: PathBuf) -> Self {
@@ -176,13 +191,15 @@ impl RdpClient {
             Some((origin, page)) => format!("{origin}{}", page.trim_start_matches('/')),
             None => url.to_owned(),
         };
-        let reply = connection
-            .request(json!({ "to": ROOT_ACTOR, "type": "listTabs" }))
-            .await?;
-        let tab = text_at(&reply, "/tabs/0/actor")?;
-        let navigate = json!({ "to": tab, "type": "navigateTo", "url": url, "waitForLoad": false });
-        connection.request(navigate).await?;
-        Ok(())
+        // A just launched Firefox may still replace its first tab, which destroys the listed one
+        for _ in 1..FIRST_TAB_ATTEMPTS {
+            let Err(error) = navigate_first_tab(&mut connection, &url).await else {
+                return Ok(());
+            };
+            tracing::debug!("the first tab was not navigated yet: {error}");
+            sleep(FIRST_TAB_DELAY).await;
+        }
+        navigate_first_tab(&mut connection, &url).await
     }
 
     /// Resolves once the debugger server goes away: the browser closed or stopped debugging.

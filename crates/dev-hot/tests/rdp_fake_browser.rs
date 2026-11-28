@@ -21,9 +21,18 @@ fn field<'request>(request: &'request Value, name: &str) -> &'request str {
         .unwrap_or_default()
 }
 
-fn replies(request: &Value) -> Vec<Value> {
+fn replies(request: &Value, calls: &[String]) -> Vec<Value> {
     let from = field(request, "to");
     match field(request, "type") {
+        // The first navigation finds its tab replaced, as right after a launch
+        "navigateTo" => {
+            let navigations = calls.iter().filter(|call| call.ends_with("navigateTo"));
+            let is_first = navigations.count() == 1;
+            if is_first {
+                return vec![json!({ "from": from, "error": "Error" })];
+            }
+            vec![json!({ "from": from })]
+        }
         "getRoot" => vec![json!({
             "from": from,
             "addonsActor": "addons",
@@ -68,7 +77,7 @@ async fn serve(mut stream: TcpStream, calls: CallLog) -> Result<()> {
             if let Ok(mut log) = calls.lock() {
                 log.push(call);
             }
-            for reply in replies(&request) {
+            for reply in replies(&request, &logged(&calls)) {
                 stream.write_all(&encode_packet(&reply)?).await?;
             }
         }
@@ -129,6 +138,18 @@ async fn only_matching_tabs_are_evaluated_into() -> Result<()> {
         logged(&calls),
         [&["root listTabs", "tab1 getTarget"][..], &evaluations].concat()
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_first_tab_replaced_during_the_launch_is_listed_again() -> Result<()> {
+    let (client, calls) = start_fake().await?;
+    let loaded = PageRefresh::default();
+    client
+        .open_in_first_tab("https://example.com/", &loaded)
+        .await?;
+    let attempt = ["root listTabs", "tab1 navigateTo"];
+    assert_eq!(logged(&calls), [attempt, attempt].concat());
     Ok(())
 }
 
