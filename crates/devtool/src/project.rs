@@ -1,9 +1,11 @@
 //! What a project tells the dev server about itself, read from `devserver.toml` at its root.
 //! Every setting has a default, so a project without the file runs as a plain WXT extension.
 
+mod crx;
 mod jobs;
 mod workspace;
 
+pub use self::crx::CrxSettings;
 pub use self::jobs::JobsConfig;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -84,6 +86,8 @@ pub struct Project {
     /// Programs built beside the extension, such as a native messaging host, each rerun when its
     /// own files change.
     pub sidecars: Vec<SidecarSettings>,
+    /// Where `devtool crx` reads the production build and writes the packed `.crx`.
+    pub crx: CrxSettings,
 }
 
 /// How a theme is repainted after a rebuild.
@@ -229,6 +233,7 @@ impl Default for Project {
             swap: SwapConfig::default(),
             jobs: JobsConfig::default(),
             sidecars: Vec::new(),
+            crx: CrxSettings::default(),
         }
     }
 }

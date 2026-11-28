@@ -151,6 +151,17 @@ Scripts the extension registers itself (`scripting.registerContentScripts`, WXT'
 
 `<BROWSER>_PATH` (e.g. `EDGE_PATH`) points at a browser installed somewhere unusual, `LANG` sets the browser's language, and each session logs to `.dev-logs/<browser>.log`. Add `user-profiles/` and `.dev-logs/` to the project's `.gitignore`.
 
+### Packing a `.crx`
+
+`devtool crx` packs the Chrome production build into `<name>-<version>-chrome.crx`, signed with a key it creates on the first run (keep it: it fixes the extension ID, and gitignore it). The folders are settings:
+
+```toml
+[crx]
+source = "build/chrome-mv3-production"  # the production build to pack (e.g. ".output/chrome-mv3")
+output-directory = "build"              # where the .crx is written
+key = "keys/chrome.pem"
+```
+
 ### Firefox for Android
 
 `devtool dev --android` runs the extension in Firefox for Android on a phone or emulator. Turn on USB debugging on the device and **Settings > Remote debugging via USB** in Firefox. adb is found on `PATH`, else under `ANDROID_HOME`/`ANDROID_SDK_ROOT`, else in Android Studio's default SDK. With one device connected it is used; with several, pick one with `--android-serial <serial>` as `adb devices` lists it.
