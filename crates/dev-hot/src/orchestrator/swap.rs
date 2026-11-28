@@ -3,11 +3,11 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use super::apply::Pass;
-use super::report::Applied;
-use super::{Build, Running};
 use crate::driver::BrowserDriver;
 use crate::error::Result;
+use crate::orchestrator::apply::Pass;
+use crate::orchestrator::report::Applied;
+use crate::orchestrator::{Build, Running};
 use crate::pages::PagePlan;
 use crate::refresh::PageRefresh;
 
@@ -36,7 +36,8 @@ async fn swap<D: BrowserDriver>(
     let is_icon_changed = changed_files
         .iter()
         .any(|file| refresh.icon_files.contains(file));
-    if is_icon_changed && !driver.redraw_icon().await? {
+    let is_icon_stale = is_icon_changed && !driver.redraw_icon().await?;
+    if is_icon_stale {
         tracing::info!("The background is asleep - the toolbar icon updates on the next reload");
     }
     // Before the pages: a tab reloaded instead of swapped starts the latest build

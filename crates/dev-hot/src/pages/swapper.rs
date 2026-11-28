@@ -150,7 +150,7 @@ impl PageSwapper {
         let modules = hot.modules.get(page)?;
         let mut components = Vec::new();
         for source in sources.iter().map(RelPath::as_str) {
-            if super::is_stylesheet(source) {
+            if crate::pages::is_stylesheet(source) {
                 continue;
             }
             let is_component = source.ends_with(SVELTE_EXTENSION) && modules.contains(source);
@@ -180,10 +180,12 @@ impl PageSwapper {
         if self.settings.keep_alive.contains(&page.file) {
             return PageAction::Close;
         }
-        if touched == Touched::Styles {
+        let is_styles_only = touched == Touched::Styles;
+        if is_styles_only {
             return PageAction::Styles;
         }
-        if self.settings.policy(&page.file) != PagePolicy::Hot {
+        let is_hot = self.settings.policy(&page.file) == PagePolicy::Hot;
+        if !is_hot {
             return PageAction::Reload;
         }
         match self.hot_update(&page.file, sources).await {

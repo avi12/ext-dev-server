@@ -193,7 +193,8 @@ impl PageRefresh {
                 is_built
             })
             .collect();
-        if self.registered() == present.as_slice() {
+        let is_unchanged = self.registered() == present.as_slice();
+        if is_unchanged {
             return Ok(self.clone());
         }
         let mut merged = self.clone();

@@ -90,15 +90,18 @@ async fn fetch_next(client: &Client, download: &Download) -> Result<(), Failure>
         .header(RANGE, format!("bytes={held}-{last}"))
         .send()
         .await?;
-    if response.status() != StatusCode::PARTIAL_CONTENT {
+    let is_partial = response.status() == StatusCode::PARTIAL_CONTENT;
+    if !is_partial {
         return Err(Failure::Status(response.status()));
     }
     let (first, total) = content_range(&response).ok_or(Failure::Mismatch)?;
     let known = download.buffer.borrow().total;
-    if first != held || known.is_some_and(|known| known != total) {
+    let is_other_content = first != held || known.is_some_and(|known| known != total);
+    if is_other_content {
         return Err(Failure::Mismatch);
     }
-    if total > MAX_DOWNLOAD_BYTES {
+    let is_too_large = total > MAX_DOWNLOAD_BYTES;
+    if is_too_large {
         return Err(Failure::TooLarge);
     }
     let content_type = response
@@ -115,7 +118,8 @@ async fn fetch_next(client: &Client, download: &Download) -> Result<(), Failure>
             .reserve_exact(total.saturating_sub(buffer.bytes.len()));
     });
     while let Some(piece) = response.chunk().await? {
-        if piece.len() > total.saturating_sub(download.buffer.borrow().bytes.len()) {
+        let is_overrun = piece.len() > total.saturating_sub(download.buffer.borrow().bytes.len());
+        if is_overrun {
             return Err(Failure::Mismatch);
         }
         download
@@ -131,13 +135,15 @@ pub(super) async fn run(client: Client, download: Arc<Download>) {
     while !download.buffer.borrow().is_complete() {
         let before = download.buffer.borrow().bytes.len();
         let outcome = fetch_next(&client, &download).await;
-        if download.buffer.borrow().bytes.len() > before {
+        let is_advanced = download.buffer.borrow().bytes.len() > before;
+        if is_advanced {
             attempts = 0;
         } else {
             attempts += 1;
         }
         let Err(error) = outcome else {
-            if attempts < MAX_ATTEMPTS {
+            let has_attempts_left = attempts < MAX_ATTEMPTS;
+            if has_attempts_left {
                 continue;
             }
             break;
@@ -145,7 +151,8 @@ pub(super) async fn run(client: Client, download: Arc<Download>) {
         // A refusal doesn't change on a retry; only a newer request's URL can
         let is_final = !matches!(error, Failure::Request(_));
         tracing::warn!("resume: the upstream stopped at byte {before}: {error}");
-        if is_final || attempts >= MAX_ATTEMPTS {
+        let is_given_up = is_final || attempts >= MAX_ATTEMPTS;
+        if is_given_up {
             break;
         }
         sleep(RETRY_DELAY * attempts.max(1)).await;

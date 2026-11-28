@@ -58,7 +58,8 @@ async fn serve(mut stream: TcpStream, calls: CallLog) -> Result<()> {
     let mut chunk = vec![0_u8; 4096];
     loop {
         let read = stream.read(&mut chunk).await.unwrap_or(0);
-        if read == 0 {
+        let is_closed = read == 0;
+        if is_closed {
             return Ok(());
         }
         let received = chunk.get(..read).unwrap_or_default();

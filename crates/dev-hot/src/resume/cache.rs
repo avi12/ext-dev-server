@@ -10,9 +10,9 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
-use super::range::{content_key, ByteRange};
-use super::upstream::{self, Buffer, Download, Source, MAX_DOWNLOAD_BYTES};
-use super::ResumeSettings;
+use crate::resume::range::{content_key, ByteRange};
+use crate::resume::upstream::{self, Buffer, Download, Source, MAX_DOWNLOAD_BYTES};
+use crate::resume::ResumeSettings;
 
 /// The largest single answer; one `Fetch.fulfillRequest` carries a whole body.
 const MAX_ANSWER_BYTES: usize = 64 * 1024 * 1024;
@@ -94,7 +94,11 @@ fn evict(entries: &mut VecDeque<Entry>) {
         buffer.total.unwrap_or(buffer.bytes.len())
     };
     let mut held: usize = entries.iter().map(size).sum();
-    while held > MAX_HELD_BYTES && entries.len() > 1 {
+    loop {
+        let is_over_cap = held > MAX_HELD_BYTES && entries.len() > 1;
+        if !is_over_cap {
+            break;
+        }
         let Some(oldest) = entries.pop_front() else {
             return;
         };

@@ -109,7 +109,8 @@ async fn refresh_tab(
     }
     let console = tab_console(connection, tab).await?;
     let stale = evaluate(connection, &console, &refresh.is_stale_expression()).await?;
-    if stale.get("result") != Some(&Value::Bool(true)) {
+    let is_stale = stale.get("result") == Some(&Value::Bool(true));
+    if !is_stale {
         return Ok(false);
     }
     let style_sheets = refresh.frame_scripts(top_frame(url), None).style_sheets;

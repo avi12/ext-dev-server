@@ -65,8 +65,9 @@ mod tests {
 
     #[test]
     fn a_packet_split_across_reads_is_reassembled() -> Result<()> {
+        const INSIDE_THE_BODY: usize = 5;
         let bytes = encode_packet(&json!({"from":"root","applicationType":"browser"}))?;
-        let (head, tail) = bytes.split_at(5);
+        let (head, tail) = bytes.split_at(INSIDE_THE_BODY);
         let mut decoder = PacketDecoder::default();
         assert_eq!(decoder.push(head)?, Vec::<Value>::new());
         assert_eq!(

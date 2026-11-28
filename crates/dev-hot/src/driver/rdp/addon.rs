@@ -4,9 +4,9 @@
 use serde_json::{json, Value};
 use tokio::time::timeout;
 
-use super::connection::Connection;
-use super::page_world::tab_console;
-use super::{evaluate, evaluate_awaited, field, text_at, ROOT_ACTOR};
+use crate::driver::rdp::connection::Connection;
+use crate::driver::rdp::page_world::tab_console;
+use crate::driver::rdp::{evaluate, evaluate_awaited, field, text_at, ROOT_ACTOR};
 use crate::driver::PAGE_REFRESH_TIMEOUT;
 use crate::error::{Error, Result};
 use crate::pages::expressions::{CLOSE, RELOAD};
