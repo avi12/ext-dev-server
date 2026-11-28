@@ -19,8 +19,8 @@ pub struct SidecarSettings {
     pub command: Vec<String>,
     /// Whether a project without the watched files (a submodule public clones lack, say) skips it
     /// silently.
-    #[serde(default)]
-    pub optional: bool,
+    #[serde(default, rename = "optional")]
+    pub is_optional: bool,
     /// JavaScript evaluated in the extension's background once the command succeeded, such as
     /// reconnecting to the program it started.
     #[serde(default)]
@@ -61,9 +61,9 @@ mod tests {
             return Err(Error::Config("two sidecars".to_owned()));
         };
         assert_eq!(companion.command, ["bun", "run", "journeys"]);
-        assert!(companion.optional);
+        assert!(companion.is_optional);
         assert_eq!(companion.after.as_deref(), Some("globalThis.reconnect?.()"));
-        assert!(!plain.optional);
+        assert!(!plain.is_optional);
         assert_eq!(plain.after, None);
         assert_eq!(plain.debounce_ms, DEFAULT_SIDECAR_DEBOUNCE_MS);
         assert_eq!(Project::default().sidecars, []);

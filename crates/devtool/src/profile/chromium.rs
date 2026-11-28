@@ -117,7 +117,8 @@ pub(crate) fn setup(profile: &Path, browser: Browser, environment: &Environment)
     std::fs::create_dir_all(&default)?;
     // Opera opens its own first window, restoring the last session's tabs beside one more start
     // page each time. The others start with no window and so restore nothing
-    if browser == Browser::Opera {
+    let is_opera = browser == Browser::Opera;
+    if is_opera {
         forget_last_session(&default)?;
     }
     let preferences = default.join("Preferences");

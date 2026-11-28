@@ -37,7 +37,8 @@ struct Request<'a> {
     #[serde(rename = "sessionId", skip_serializing_if = "Option::is_none")]
     session_id: Option<&'a str>,
     method: &'a str,
-    params: Value,
+    #[serde(rename = "params")]
+    parameters: Value,
 }
 
 #[derive(Deserialize)]
@@ -133,14 +134,16 @@ fn reply_to(replies: &mut impl BufRead, id: u64) -> Result<Reply> {
     loop {
         message.clear();
         let read = replies.read_until(MESSAGE_END, &mut message)?;
-        if read == 0 {
+        let is_closed = read == 0;
+        if is_closed {
             return Err(Error::Browser(
                 "it exited before loading the extension".to_owned(),
             ));
         }
         message.pop_if(|byte| *byte == MESSAGE_END);
         let reply: Reply = serde_json::from_slice(&message)?;
-        if reply.id == Some(id) {
+        let is_answer = reply.id == Some(id);
+        if is_answer {
             return Ok(reply);
         }
     }
@@ -154,13 +157,18 @@ struct Conversation {
 }
 
 impl Conversation {
-    fn send_to(&mut self, session_id: Option<&str>, method: &str, params: Value) -> Result<u64> {
+    fn send_to(
+        &mut self,
+        session_id: Option<&str>,
+        method: &str,
+        parameters: Value,
+    ) -> Result<u64> {
         self.last_id += 1;
         let request = Request {
             id: self.last_id,
             session_id,
             method,
-            params,
+            parameters,
         };
         send(&mut self.commands, &request)?;
         Ok(self.last_id)
@@ -182,8 +190,8 @@ impl Conversation {
     }
 
     /// A command's result, once the browser answers it.
-    fn call(&mut self, session_id: Option<&str>, method: &str, params: Value) -> Result<Value> {
-        let id = self.send_to(session_id, method, params)?;
+    fn call(&mut self, session_id: Option<&str>, method: &str, parameters: Value) -> Result<Value> {
+        let id = self.send_to(session_id, method, parameters)?;
         let reply = reply_to(&mut self.replies, id)?;
         if let Some(error) = reply.error {
             return Err(Error::Browser(format!("{method}: {}", error.message)));
@@ -203,8 +211,8 @@ impl Conversation {
             self.call(None, "Target.createTarget", json!({ "url": url }))?;
         }
         // Last, so the browser is never left without a window
-        let params = json!({ "targetId": extensions_page });
-        self.call(None, "Target.closeTarget", params)?;
+        let parameters = json!({ "targetId": extensions_page });
+        self.call(None, "Target.closeTarget", parameters)?;
         Ok(outcome)
     }
 

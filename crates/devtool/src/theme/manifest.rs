@@ -37,7 +37,8 @@ fn object<'theme>(
 fn opaque_color(name: &str, value: &Value) -> Result<Option<[u8; CHANNELS]>, String> {
     let invalid = || format!("theme color {name} must be [red, green, blue] or with an opacity");
     let parts = value.as_array().ok_or_else(invalid)?;
-    if parts.len() != CHANNELS && parts.len() != CHANNELS_WITH_ALPHA {
+    let is_color_length = parts.len() == CHANNELS || parts.len() == CHANNELS_WITH_ALPHA;
+    if !is_color_length {
         return Err(invalid());
     }
     let channels: Option<Vec<u8>> = parts
