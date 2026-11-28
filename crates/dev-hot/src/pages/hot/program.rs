@@ -17,7 +17,8 @@ const { compile, compileModule } = await import(Bun.resolveSync("svelte/compiler
 const HOT = "globalThis.__extDevHot";
 const IMPORT_PATTERN = /^import\s+(?:([\w$]+)\s*(?:,\s*)?)?(?:\*\s*as\s+([\w$]+)|\{([^}]*)\})?\s*(?:from\s*)?(['"])([^'"]+)\4;?/gm;
 const IMPORTS_DECLARATION = /export\s*\{([^}]*)\}\s*from\s*'([^']+)'/g;
-const IMPORTED_NAMES = /import\s*(?:type\s+)?\{([^}]*)\}\s*from\s*["']#imports["']/g;
+const IMPORTED_NAMES = /import\s*(type\s+)?\{([^}]*)\}\s*from\s*["']#imports["']/g;
+const TYPE_ONLY_NAME = /^type\s/;
 const BARREL_SUFFIX = ".imports";
 const NEWLINE = String.fromCharCode(10);
 const RUNTIME = `${HOT} ??= (() => {
@@ -116,9 +117,13 @@ function importsBarrel(importer) {
   for (const [, names, source] of declarations.matchAll(IMPORTS_DECLARATION)) {
     for (const name of names.split(",")) sourceOf.set(name.trim(), source);
   }
+  // Types have no value to export, so `import type { ... }` and `type X` names are left out
   const wanted = [...fs.readFileSync(importer, "utf8").matchAll(IMPORTED_NAMES)]
-    .flatMap(match => match[1].split(","))
-    .map(item => item.trim().replace(/^type\s+/, "").split(/\s+as\s+/)[0])
+    .filter(([, typeOnly]) => !typeOnly)
+    .flatMap(([, , names]) => names.split(","))
+    .map(item => item.trim())
+    .filter(item => item && !TYPE_ONLY_NAME.test(item))
+    .map(item => item.split(/\s+as\s+/)[0])
     .filter(name => sourceOf.has(name));
   return wanted.map(name => `export { ${name} } from ${JSON.stringify(sourceOf.get(name))};`).join(NEWLINE);
 }

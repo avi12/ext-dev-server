@@ -64,6 +64,9 @@ pub struct DevArgs {
     /// The extension project, or the monorepo holding it.
     #[arg(long, default_value = ".")]
     project_root: PathBuf,
+    /// Opens this page instead of the configured `start-url`, for this run only.
+    #[arg(long)]
+    start_url: Option<String>,
     /// In a monorepo, the workspace package to develop, by its folder's name (`--package dark`
     /// for `packages/dark`).
     #[arg(long)]
@@ -192,14 +195,19 @@ pub async fn run(args: DevArgs) -> Result<()> {
     open_dev_log(&project_root, browser.slug())?;
     install_log_layer()?;
 
-    let project = Project::read_first(&[&project_root, &workspace_root])?;
+    let mut project = Project::read_first(&[&project_root, &workspace_root])?;
+    if let Some(start_url) = &args.start_url {
+        project.start_url.clone_from(start_url);
+        project.android.start_url = Some(start_url.clone());
+    }
     let workspace_paths = if args.package.is_some() {
         shared_workspace_paths(&workspace_root, &project_root)?
     } else {
         Vec::new()
     };
     let environment = Environment::read(&project_root);
-    let profile_directory = profile::directory(&project_root, browser);
+    let profile_directory =
+        profile::directory(&project_root.join(&project.profiles_directory), browser);
     profile::stop_leftover_instances(&profile_directory).await?;
 
     log_event(&format!(

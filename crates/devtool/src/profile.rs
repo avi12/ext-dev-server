@@ -19,7 +19,6 @@ use crate::browser::Browser;
 use crate::error::Result;
 use crate::launcher::log_event;
 
-const USER_PROFILES_DIRECTORY: &str = "user-profiles";
 /// Windows error codes of a file another process holds open.
 const WINDOWS_SHARING_ERRORS: [i32; 2] = [32, 33];
 
@@ -64,11 +63,9 @@ impl Environment {
     }
 }
 
-/// The profile directory of one browser.
-pub(crate) fn directory(project_root: &Path, browser: Browser) -> PathBuf {
-    project_root
-        .join(USER_PROFILES_DIRECTORY)
-        .join(browser.slug())
+/// The profile directory of one browser inside the project's `profiles` folder.
+pub(crate) fn directory(profiles: &Path, browser: Browser) -> PathBuf {
+    profiles.join(browser.slug())
 }
 
 /// Copies the files that exist. A running source browser holds some open, so a locked file is

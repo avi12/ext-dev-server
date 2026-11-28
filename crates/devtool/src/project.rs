@@ -1,9 +1,11 @@
 //! What a project tells the dev server about itself, read from `devserver.toml` at its root.
 //! Every setting has a default, so a project without the file runs as a plain WXT extension.
 
+mod crx;
 mod jobs;
 mod workspace;
 
+pub use self::crx::CrxSettings;
 pub use self::jobs::JobsConfig;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,6 +24,7 @@ use crate::error::{Error, Result};
 pub const CONFIG_FILE: &str = "devserver.toml";
 
 const DEFAULT_START_URL: &str = "about:blank";
+const DEFAULT_PROFILES_DIRECTORY: &str = "user-profiles";
 const DEFAULT_OUTPUT_DIRECTORY: &str = "build";
 const DEFAULT_OUTPUT_TEMPLATE: &str = "{browser}-mv3-development";
 const BROWSER_PLACEHOLDER: &str = "{browser}";
@@ -84,6 +87,12 @@ pub struct Project {
     /// Programs built beside the extension, such as a native messaging host, each rerun when its
     /// own files change.
     pub sidecars: Vec<SidecarSettings>,
+    /// Where `devtool crx` reads the production build and writes the packed `.crx`.
+    pub crx: CrxSettings,
+    /// Where the dev browsers' cloned profiles live, relative to the project root. A folder the
+    /// project's own build tooling never watches (e.g. under `node_modules/.cache`) keeps a
+    /// running browser's locked files out of its way.
+    pub profiles_directory: PathBuf,
 }
 
 /// How a theme is repainted after a rebuild.
@@ -229,6 +238,8 @@ impl Default for Project {
             swap: SwapConfig::default(),
             jobs: JobsConfig::default(),
             sidecars: Vec::new(),
+            crx: CrxSettings::default(),
+            profiles_directory: PathBuf::from(DEFAULT_PROFILES_DIRECTORY),
         }
     }
 }

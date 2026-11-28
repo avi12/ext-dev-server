@@ -11,11 +11,10 @@ use crate::browser::Browser;
 use crate::error::{Error, Result};
 use crate::process::Invocation;
 use crate::profile::Environment;
+use crate::project::Project;
 
-const BUILD_DIRECTORY: &str = "build/chrome-mv3-production";
-const KEY_PATH: &str = "keys/chrome.pem";
 /// A profile of its own, so a running Chrome does not take the packing over and exit early.
-const PROFILE_DIRECTORY: &str = "user-profiles/crx-packer";
+const PACKER_PROFILE: &str = "crx-packer";
 
 #[derive(Deserialize)]
 struct Package {
@@ -25,19 +24,27 @@ struct Package {
 
 async fn pack(root: &Path) -> Result<()> {
     let environment = Environment::read(root);
-    let source = root.join(BUILD_DIRECTORY);
+    let project = Project::read(root)?;
+    let settings = project.crx;
+    let source = root.join(&settings.source);
     if !source.is_dir() {
         return Err(Error::Build(format!(
-            "{BUILD_DIRECTORY} is missing - run `bun run zip` first"
+            "{} is missing - build the Chrome production zip first",
+            settings.source.display()
         )));
     }
     // Chrome writes both next to the folder it packs
     let packed = source.with_extension("crx");
     let generated_key = source.with_extension("pem");
-    let key = root.join(KEY_PATH);
+    let key = root.join(&settings.key);
     let mut args = vec![
         format!("--pack-extension={}", source.display()),
-        format!("--user-data-dir={}", root.join(PROFILE_DIRECTORY).display()),
+        format!(
+            "--user-data-dir={}",
+            root.join(&project.profiles_directory)
+                .join(PACKER_PROFILE)
+                .display()
+        ),
         "--no-message-box".to_owned(),
     ];
     let has_key = key.is_file();
@@ -57,13 +64,14 @@ async fn pack(root: &Path) -> Result<()> {
     }
     let package = tokio::fs::read_to_string(root.join("package.json")).await?;
     let Package { name, version } = serde_json::from_str(&package)?;
-    let release = root.join(format!("build/{name}-{version}-chrome.crx"));
+    let release = root
+        .join(&settings.output_directory)
+        .join(format!("{name}-{version}-chrome.crx"));
     tokio::fs::rename(&packed, &release).await?;
     crate::launcher::log_event(&format!("Packed {}", release.display()));
     Ok(())
 }
 
-/// Packs the build of the project in the current directory.
 /// Packs the current project's Chrome production build.
 pub async fn run() -> Result<()> {
     pack(&std::env::current_dir()?).await

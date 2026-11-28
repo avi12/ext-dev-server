@@ -43,6 +43,7 @@ output-directory = "build"                                 # WXT's outDir
 output-template = "{browser}-mv3-development"              # WXT's outDirTemplate for one browser
 watch = ["src", "wxt.config.ts", "package.json", "bun.lock"] # the .env cascade is always watched
 chromium-args = ["--disable-features=Translate"]
+profiles-directory = "user-profiles"                       # the cloned dev profiles; e.g. "node_modules/.cache/ext-dev-server/profiles" keeps their locked files away from the build's watcher
 
 entrypoints-directory = "src/entrypoints"  # where page sources live, as <name>/index.html or <name>.html
 
@@ -149,7 +150,18 @@ debounce-ms = 800                          # the default
 
 Scripts the extension registers itself (`scripting.registerContentScripts`, WXT's `registration: "runtime"`) are treated like the manifest's. On Chromium the background's `register`/`update`/`unregisterContentScripts` calls report to the dev server once they settle, and `getRegisteredContentScripts()` is read beside the host access on start, after every such call and every `permissions.onAdded`/`onRemoved`, so a background swap that registers again is followed too. Each rebuild swaps them into the open frames whose entry takes them (matches, exclusions, `allFrames`, `world`, `js`, `css`), new pages get the latest build at their own moment, and a frame the extension can now reach starts them, or stops them once it can't. On Firefox they are read through the add-on's console on each rebuild, so their page-world scripts are swapped into the top frame; their isolated-world scripts reinstall the add-on like the manifest's, which drops runtime registrations until the background registers again.
 
-`<BROWSER>_PATH` (e.g. `EDGE_PATH`) points at a browser installed somewhere unusual, `LANG` sets the browser's language, and each session logs to `.dev-logs/<browser>.log`. Add `user-profiles/` and `.dev-logs/` to the project's `.gitignore`.
+`devtool dev --start-url <url>` opens another page for one run (an embed test page, `about:blank`). `<BROWSER>_PATH` (e.g. `EDGE_PATH`) points at a browser installed somewhere unusual, `LANG` sets the browser's language, and each session logs to `.dev-logs/<browser>.log`. Add `user-profiles/` and `.dev-logs/` to the project's `.gitignore`.
+
+### Packing a `.crx`
+
+`devtool crx` packs the Chrome production build into `<name>-<version>-chrome.crx`, signed with a key it creates on the first run (keep it: it fixes the extension ID, and gitignore it). The folders are settings:
+
+```toml
+[crx]
+source = "build/chrome-mv3-production"  # the production build to pack (e.g. ".output/chrome-mv3")
+output-directory = "build"              # where the .crx is written
+key = "keys/chrome.pem"
+```
 
 ### Firefox for Android
 
