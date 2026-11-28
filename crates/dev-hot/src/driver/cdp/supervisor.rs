@@ -199,14 +199,8 @@ fn on_command(shared: &Arc<Shared>, command: Command) {
             });
         }
         Command::ServeHot(scripts) => {
-            let sessions: Vec<String> = {
-                let mut state = shared.state();
-                state.hot = Some(scripts);
-                state.documents.keys().cloned().collect()
-            };
-            for session in sessions {
-                hot::intercept(shared, &session);
-            }
+            shared.state().hot = Some(scripts);
+            hot::intercept(shared);
         }
     }
 }

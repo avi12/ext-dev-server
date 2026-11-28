@@ -1,8 +1,11 @@
-//! Serves the hot pages' bundles in place of their built entry scripts. Every document is asked to
-//! hold the extension's own script requests (`Fetch` with one URL pattern, so the page's other
+//! Serves the hot pages' bundles in place of their built entry scripts. The browser as a whole is
+//! asked to hold the extension's own script requests (`Fetch` with one URL pattern, so other
 //! traffic is never touched); a held request for a hot page's entry script is answered with the
 //! bundle, from the extension's own origin, so its `script-src 'self'` lets it run, and every other
 //! one continues untouched. Nothing is written to the build output.
+//!
+//! Asking each page instead would miss the toolbar popup, which the browser attaches to only after
+//! it has requested its script.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -35,13 +38,13 @@ struct HeldRequest {
     url: String,
 }
 
-/// Holds the extension's own script requests in the document of `session`.
-pub(super) fn intercept(shared: &Shared, session: &str) {
+/// Holds the extension's own script requests, whichever target makes them.
+pub(super) fn intercept(shared: &Shared) {
     let pattern = format!("{}*", shared.extension.origin);
     let patterns = json!({
         "patterns": [{ "urlPattern": pattern, "resourceType": SCRIPT_RESOURCE }],
     });
-    shared.notify(session, "Fetch.enable", &patterns);
+    shared.connection.notify(None, "Fetch.enable", &patterns);
 }
 
 /// The bundle served for `path`, once the first bundles are made.
@@ -54,7 +57,12 @@ async fn served(mut scripts: ServedScripts, path: &str) -> Option<Arc<str>> {
 }
 
 /// Answers a held request with its bundle, or lets it go on.
-pub(super) async fn on_request_paused(shared: Arc<Shared>, session: String, paused: RequestPaused) {
+pub(super) async fn on_request_paused(
+    shared: Arc<Shared>,
+    session: Option<String>,
+    paused: RequestPaused,
+) {
+    let session = session.as_deref();
     let RequestPaused {
         request_id,
         request,
@@ -70,11 +78,10 @@ pub(super) async fn on_request_paused(shared: Arc<Shared>, session: String, paus
         None => None,
     };
     let Some(body) = body else {
-        shared.notify(
-            &session,
-            "Fetch.continueRequest",
-            &json!({ "requestId": request_id }),
-        );
+        let held = json!({ "requestId": request_id });
+        shared
+            .connection
+            .notify(session, "Fetch.continueRequest", &held);
         return;
     };
     let answer = json!({
@@ -86,7 +93,10 @@ pub(super) async fn on_request_paused(shared: Arc<Shared>, session: String, paus
         ],
         "body": &*body,
     });
-    if let Err(error) = shared.call(&session, "Fetch.fulfillRequest", answer).await {
+    let fulfilled = shared
+        .connection
+        .call(session, "Fetch.fulfillRequest", answer);
+    if let Err(error) = fulfilled.await {
         tracing::warn!("serving the hot bundle of {path} failed: {error}");
     }
 }

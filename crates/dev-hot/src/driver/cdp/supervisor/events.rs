@@ -60,25 +60,18 @@ fn on_attached(shared: &Arc<Shared>, event: AttachedToTarget) {
         // Frames in another process are targets of their own
         shared.notify(&session, "Target.setAutoAttach", &auto_attach_params());
         let is_extension_page = target_info.url.starts_with(&shared.extension.origin);
-        let (is_instrumented, loaded, is_hot) = {
+        let (is_instrumented, loaded) = {
             let mut state = shared.state();
             state
                 .documents
                 .insert(session.clone(), target_info.target_id);
-            (
-                state.is_instrumented,
-                Arc::clone(&state.loaded),
-                state.hot.is_some(),
-            )
+            (state.is_instrumented, Arc::clone(&state.loaded))
         };
         if is_instrumented {
             shared.instrument(&session, true);
         }
         if loaded.swap.is_ledger_kept() && !is_extension_page {
             keep_page_ledger(shared, &session, &loaded);
-        }
-        if is_hot {
-            hot::intercept(shared, &session);
         }
     }
     if is_own_worker {
@@ -132,7 +125,6 @@ pub(super) fn on_event(shared: &Arc<Shared>, event: Event) -> Result<()> {
         ),
         REQUEST_PAUSED_EVENT => {
             let paused = serde_json::from_value(params)?;
-            let session = session.unwrap_or_default();
             tokio::spawn(hot::on_request_paused(Arc::clone(shared), session, paused));
         }
         BINDING_EVENT => {
