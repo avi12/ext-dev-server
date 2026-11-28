@@ -70,7 +70,8 @@ struct Owned(HANDLE);
 
 impl Owned {
     fn new(handle: HANDLE, call: &'static str) -> Result<Self, InjectError> {
-        if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+        let is_invalid = handle.is_null() || handle == INVALID_HANDLE_VALUE;
+        if is_invalid {
             return Err(last_error(call));
         }
         Ok(Self(handle))
@@ -145,7 +146,8 @@ fn load_remote(process: &Owned, library: &[u16]) -> Result<(), InjectError> {
             std::ptr::null_mut(),
         )
     };
-    if is_written == 0 {
+    let is_refused = is_written == 0;
+    if is_refused {
         return Err(last_error("WriteProcessMemory"));
     }
     let routine = load_library_routine()?;
@@ -165,18 +167,21 @@ fn load_remote(process: &Owned, library: &[u16]) -> Result<(), InjectError> {
     let thread = Owned::new(thread, "CreateRemoteThread")?;
     let timeout = u32::try_from(LOAD_TIMEOUT.as_millis()).unwrap_or(u32::MAX);
     // SAFETY: waits on a thread handle owned above
-    if unsafe { WaitForSingleObject(thread.0, timeout) } != WAIT_OBJECT_0 {
+    let is_finished = unsafe { WaitForSingleObject(thread.0, timeout) } == WAIT_OBJECT_0;
+    if !is_finished {
         // The thread may still read the path, so its memory is left to the process
         std::mem::forget(buffer);
         return Err(InjectError::TimedOut);
     }
     let mut module = 0_u32;
     // SAFETY: reads the exit code of a finished thread into a local
-    if unsafe { GetExitCodeThread(thread.0, &raw mut module) } == 0 {
+    let is_exit_code_unread = unsafe { GetExitCodeThread(thread.0, &raw mut module) } == 0;
+    if is_exit_code_unread {
         return Err(last_error("GetExitCodeThread"));
     }
     // LoadLibraryW's result, truncated to 32 bits: zero only when it failed
-    if module == 0 {
+    let is_load_failed = module == 0;
+    if is_load_failed {
         return Err(InjectError::Refused);
     }
     Ok(())
@@ -219,7 +224,8 @@ pub fn wait_until_unloaded(session: &str, pid: u32, timeout: Duration) -> bool {
         if Owned::new(event, "OpenEventW").is_err() {
             return true;
         }
-        if Instant::now() >= deadline {
+        let is_out_of_time = Instant::now() >= deadline;
+        if is_out_of_time {
             return false;
         }
         std::thread::sleep(UNLOAD_POLL_INTERVAL);
