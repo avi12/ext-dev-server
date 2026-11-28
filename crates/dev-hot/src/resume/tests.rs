@@ -60,6 +60,7 @@ async fn a_cut_download_goes_on_from_the_byte_held_and_serves_a_resigned_url() -
     let cache = Cache::new(ResumeSettings {
         urls: vec!["*".to_owned()],
         identity: vec!["id".to_owned()],
+        sabr: Vec::new(),
         restart: RestartSettings::OFF,
     });
     let first_url = format!("{url}?id=a&signature=1");

@@ -17,6 +17,7 @@ const CAPTURE: &str = r"(types => {
     }
   };
   jobs.record = record;
+  record.isDevServerOwn = true;
   const events = new Set([globalThis.chrome?.runtime?.onMessage, globalThis.browser?.runtime?.onMessage]);
   for (const event of events) {
     if (!event) continue;

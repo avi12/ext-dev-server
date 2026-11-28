@@ -38,6 +38,7 @@ pub(super) async fn answer(shared: &Shared, session: Option<&str>, paused: Reque
     let RequestPaused {
         request_id,
         request,
+        ..
     } = paused;
     let path = request
         .url

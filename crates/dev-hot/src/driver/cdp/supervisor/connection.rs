@@ -10,7 +10,8 @@ use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
-use tokio_tungstenite::connect_async;
+use tokio_tungstenite::connect_async_with_config;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::driver::cdp::supervisor::protocol::command;
@@ -20,6 +21,8 @@ use crate::error::{Error, Result};
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 /// Long enough for a relayed extension call that wakes the background first.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(15);
+/// The largest message read: a held response's whole body arrives as one.
+const MAX_MESSAGE_BYTES: usize = 256 * 1024 * 1024;
 
 /// One event, and the target session it came from (none for the browser itself).
 #[derive(Debug)]
@@ -86,10 +89,13 @@ impl Connection {
     /// Connects to the browser's own WebSocket; returns the connection and its events, which end
     /// when the browser goes away.
     pub(super) async fn open(url: &str) -> Result<(Arc<Self>, mpsc::UnboundedReceiver<Event>)> {
+        let config = WebSocketConfig::default()
+            .max_message_size(Some(MAX_MESSAGE_BYTES))
+            .max_frame_size(Some(MAX_MESSAGE_BYTES));
         let (socket, _response) = within(
             CONNECT_TIMEOUT,
             "the browser's CDP WebSocket",
-            connect_async(url),
+            connect_async_with_config(url, Some(config), false),
         )
         .await?;
         let (mut sink, mut stream) = socket.split();
@@ -138,6 +144,18 @@ impl Connection {
         method: &str,
         parameters: Value,
     ) -> Result<Value> {
+        self.call_within(REPLY_TIMEOUT, session, method, params)
+            .await
+    }
+
+    /// Sends a command and waits for its result for as long as `limit`.
+    pub(super) async fn call_within(
+        &self,
+        limit: Duration,
+        session: Option<&str>,
+        method: &str,
+        params: Value,
+    ) -> Result<Value> {
         let (waiter, reply) = oneshot::channel();
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         // Registered before sending, so a fast reply always finds its waiter
@@ -148,7 +166,7 @@ impl Connection {
         }
         let closed = || Error::Protocol("the browser connection is closed".to_owned());
         let waiting = async { reply.await.map_err(|_dropped| closed()) };
-        let outcome = within(REPLY_TIMEOUT, "a CDP reply", waiting).await;
+        let outcome = within(limit, "a CDP reply", waiting).await;
         lock(&self.waiters).remove(&id);
         outcome?
     }

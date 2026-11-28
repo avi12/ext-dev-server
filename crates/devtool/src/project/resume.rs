@@ -13,6 +13,9 @@ pub struct ResumeConfig {
     /// The query parameters naming a download's content, whatever else its URL carries; without
     /// any, the whole URL names it.
     pub identity: Vec<String>,
+    /// URL patterns of the SABR (`YouTube` `POST` streaming) requests whose media segments are kept
+    /// and reused, Chromium only.
+    pub sabr: Vec<String>,
     /// The `type` of each runtime message starting a job started again after an extension
     /// reload, Chromium only.
     pub requests: Vec<String>,
@@ -28,6 +31,7 @@ impl ResumeConfig {
         ResumeSettings {
             urls: self.urls.clone(),
             identity: self.identity.clone(),
+            sabr: self.sabr.clone(),
             restart: RestartSettings {
                 requests: self.requests.clone(),
                 running: self.running.clone(),
