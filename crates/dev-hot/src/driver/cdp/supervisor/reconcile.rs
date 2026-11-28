@@ -121,8 +121,7 @@ async fn reconcile(shared: &Shared, reloading: Option<&PageRefresh>) -> Result<u
         .into_iter()
         .filter_map(|(session, target_id)| {
             let target = targets.iter().find(|target| target.id.0 == target_id)?;
-            let is_reloading =
-                reloading.is_some_and(|refresh| refresh.is_reloaded_on(&target.url));
+            let is_reloading = reloading.is_some_and(|refresh| refresh.is_reloaded_on(&target.url));
             Some((session, target.debugger_url().filter(|_| !is_reloading)?))
         })
         .collect();
