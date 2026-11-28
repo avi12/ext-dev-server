@@ -149,7 +149,14 @@ impl Shared {
     fn instrument(&self, session: &str, is_on: bool) {
         if is_on {
             self.notify(session, "Debugger.enable", &json!({}));
-            let breakpoint = json!({ "instrumentation": "beforeScriptWithSourceMapExecution" });
+            // Pausing before mapped scripts alone spares a page's other scripts, but never
+            // pauses a build that ships no source maps
+            let instrumentation = if self.state().loaded.is_source_mapped() {
+                "beforeScriptWithSourceMapExecution"
+            } else {
+                "beforeScriptExecution"
+            };
+            let breakpoint = json!({ "instrumentation": instrumentation });
             self.notify(
                 session,
                 "Debugger.setInstrumentationBreakpoint",

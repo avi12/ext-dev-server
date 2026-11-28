@@ -63,6 +63,14 @@ fn fixture_manifest(version: &str, permissions: &[&str]) -> Value {
 }
 
 #[test]
+fn a_build_is_source_mapped_only_when_every_script_is() -> Result<()> {
+    let refresh = read_fixture(&fixture_manifest("1", &["storage"]))?;
+    assert!(!refresh.is_source_mapped());
+    assert!(PageRefresh::default().is_source_mapped());
+    Ok(())
+}
+
+#[test]
 fn each_context_gets_its_own_scripts() -> Result<()> {
     let refresh = read_fixture(&fixture_manifest("1", &["storage"]))?;
     assert_eq!(refresh.matches, ["https://a.b/*"]);

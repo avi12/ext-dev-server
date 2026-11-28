@@ -11,6 +11,9 @@ use crate::refresh::PageRefresh;
 /// copy's code is told apart by its script URL.
 pub const BUILD_QUERY: &str = "ext-dev-build";
 
+/// Ends a built script that has a source map.
+const SOURCE_MAP_COMMENT: &str = "//# sourceMappingURL=";
+
 /// One built script and the source it is evaluated as.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Script {
@@ -67,6 +70,15 @@ pub(super) fn hash_of(value: &impl Hash) -> u64 {
 }
 
 impl PageRefresh {
+    /// Whether every script the browser runs of its own accord has a source map.
+    pub fn is_source_mapped(&self) -> bool {
+        self.page_scripts
+            .iter()
+            .chain(&self.isolated_scripts)
+            .chain(&self.background)
+            .all(|script| script.source.contains(SOURCE_MAP_COMMENT))
+    }
+
     fn scripts_mut(&mut self) -> impl Iterator<Item = &mut Script> {
         self.page_scripts
             .iter_mut()
