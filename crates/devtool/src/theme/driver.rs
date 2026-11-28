@@ -58,11 +58,16 @@ impl ThemeDriver {
     }
 
     /// Replaces `running` with a new browser, which loads the theme as it starts; tells whether
-    /// that one shows the new theme.
-    async fn relaunch(&self, running: Running, declarations: &[String]) -> Result<(Running, bool)> {
+    /// that one shows the new theme, built `since` this rebuild: a pack the old browser already
+    /// built from it is not written again.
+    async fn relaunch(
+        &self,
+        running: Running,
+        declarations: &[String],
+        since: SystemTime,
+    ) -> Result<(Running, bool)> {
         let Shared { launch, closed, .. } = &*self.0;
         let tabs = launch.stop(running).await?;
-        let since = SystemTime::now();
         let running = launch.start(&tabs, closed.clone()).await?;
         running.client.clone_into(&mut self.current());
         let directory = &launch.extension_directory;
@@ -95,7 +100,7 @@ impl ThemeDriver {
             return Ok(());
         }
         log_event("Relaunching the browser to show the new theme");
-        match self.relaunch(running, &declarations).await {
+        match self.relaunch(running, &declarations, since).await {
             Ok((running, is_repainted)) => {
                 // The browser stays up either way, so the next edit can still repaint it
                 *slot = Some(running);
