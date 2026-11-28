@@ -1,0 +1,136 @@
+//! `[swap]`: how the scripts are swapped, for extensions with no cleanup code of their own.
+
+use std::sync::Arc;
+
+use dev_hot::swap::{ReplayEvent, SwapOrder, SwapSettings};
+use serde::Deserialize;
+
+/// The globals extensions commonly wrap, restored when the copy that wrapped them is released.
+const DEFAULT_RESTORED_GLOBALS: [&str; 5] = [
+    "fetch",
+    "XMLHttpRequest.prototype.open",
+    "XMLHttpRequest.prototype.send",
+    "history.pushState",
+    "history.replaceState",
+];
+
+/// How the scripts are swapped. Every default is the plain swap, for extensions that retire their
+/// own old copies (as WXT's content script context does).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub struct SwapConfig {
+    /// Whether the page's own world keeps a ledger of what each copy of the extension's scripts
+    /// leaves running there (listeners, observers, timers, channels, overwritten globals), so an
+    /// old copy is released with no cleanup code of its own.
+    pub track_main_world: bool,
+    /// `old-first` releases the old copy before the new one runs; `new-first` runs the new copy,
+    /// then releases the old one.
+    pub order: SwapOrder,
+    /// Events a script waits for that already fired, fired again at the new copy's listeners.
+    pub replay_events: Vec<ReplayEvent>,
+    /// Elements an old copy leaves on the page, removed before the new copy runs.
+    pub cleanup_selectors: Vec<String>,
+    /// Content scripts that can't run twice in one document: a tab running one is reloaded.
+    pub reload_tabs_for: Vec<String>,
+    /// Content scripts that run again in every open page after the background is swapped.
+    pub rerun_after_background_swap: Vec<String>,
+    /// Whether the swapped background gets the `onInstalled` (`reason: "update"`) a reload fires.
+    pub fire_installed_event: bool,
+    /// Scripts the extension injects into the page's own world itself (`scripting.executeScript`),
+    /// swapped into the pages that run them; they need the ledger, which they turn on.
+    pub injected_scripts: Vec<String>,
+    /// Globals of the page's own world restored when the copy that overwrote them is released.
+    pub restore_globals: Vec<String>,
+}
+
+impl Default for SwapConfig {
+    fn default() -> Self {
+        Self {
+            track_main_world: false,
+            order: SwapOrder::OldFirst,
+            replay_events: Vec::new(),
+            cleanup_selectors: Vec::new(),
+            reload_tabs_for: Vec::new(),
+            rerun_after_background_swap: Vec::new(),
+            fire_installed_event: true,
+            injected_scripts: Vec::new(),
+            restore_globals: DEFAULT_RESTORED_GLOBALS.map(str::to_owned).to_vec(),
+        }
+    }
+}
+
+impl SwapConfig {
+    /// The settings the hot loop swaps with.
+    pub fn settings(&self) -> Arc<SwapSettings> {
+        Arc::new(SwapSettings {
+            is_main_world_tracked: self.track_main_world,
+            order: self.order,
+            replay_events: self.replay_events.clone(),
+            cleanup_selectors: self.cleanup_selectors.clone(),
+            reload_tabs_for: self.reload_tabs_for.clone(),
+            rerun_after_background_swap: self.rerun_after_background_swap.clone(),
+            is_installed_event_skipped: !self.fire_installed_event,
+            injected_scripts: self.injected_scripts.clone(),
+            restored_globals: self.restore_globals.clone(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::error::{Error, Result};
+    use crate::project::swap::*;
+    use crate::project::Project;
+
+    #[test]
+    fn swap_settings_default_to_the_plain_swap() {
+        let settings = Project::default().swap.settings();
+        assert_eq!(settings.order, SwapOrder::OldFirst);
+        assert!(!settings.is_ledger_kept());
+        assert!(!settings.is_installed_event_skipped);
+        assert_eq!(settings.restored_globals, DEFAULT_RESTORED_GLOBALS);
+    }
+
+    #[test]
+    fn swap_settings_are_read_in_kebab_case() -> Result<()> {
+        let text = r#"
+            [swap]
+            track-main-world = true
+            order = "new-first"
+            cleanup-selectors = ["[data-cover]"]
+            reload-tabs-for = ["content-scripts/main-world.js"]
+            rerun-after-background-swap = ["content-scripts/music.js"]
+            fire-installed-event = false
+            injected-scripts = ["youtube-page.js"]
+            restore-globals = ["fetch"]
+
+            [[swap.replay-events]]
+            script = "content-scripts/document-worker.js"
+            target = "document"
+            type = "yt-navigate-finish"
+        "#;
+        let project: Project =
+            toml::from_str(text).map_err(|error| Error::Config(error.to_string()))?;
+        let settings = project.swap.settings();
+        assert!(settings.is_main_world_tracked);
+        assert_eq!(settings.order, SwapOrder::NewFirst);
+        assert!(settings.is_installed_event_skipped);
+        assert!(settings.is_reloaded_for("content-scripts/main-world.js"));
+        assert_eq!(settings.restored_globals, ["fetch"]);
+        let replay = settings
+            .replays_of("content-scripts/document-worker.js")
+            .next();
+        assert_eq!(
+            replay.map(|event| event.kind.as_str()),
+            Some("yt-navigate-finish")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_misspelled_swap_value_is_an_error() {
+        assert!(toml::from_str::<Project>("[swap]\norder = \"newest-first\"").is_err());
+        let replay = "[[swap.replay-events]]\nscript = \"a.js\"\ntarget = \"body\"\ntype = \"x\"";
+        assert!(toml::from_str::<Project>(replay).is_err());
+    }
+}

@@ -1,19 +1,30 @@
 //! What a project tells the dev server about itself, read from `devserver.toml` at its root.
 //! Every setting has a default, so a project without the file runs as a plain WXT extension.
 
+mod android;
+mod build;
 mod crx;
 mod jobs;
+mod pages;
+mod ports;
+mod sidecar;
+mod swap;
+mod theme;
 mod workspace;
 
+pub use self::android::AndroidSettings;
+pub use self::build::BuildSettings;
 pub use self::crx::CrxSettings;
 pub use self::jobs::JobsConfig;
+pub use self::pages::Pages;
+pub use self::ports::Ports;
+pub use self::sidecar::SidecarSettings;
+pub use self::swap::SwapConfig;
+pub use self::theme::{ThemeRepaint, ThemeSettings};
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
-use dev_hot::pages::{PagePolicy, PageSettings};
-use dev_hot::swap::{ReplayEvent, SwapOrder, SwapSettings};
+use dev_hot::pages::PageSettings;
 use serde::Deserialize;
 
 pub use self::workspace::{package_root, shared_workspace_paths};
@@ -36,23 +47,7 @@ const DEFAULT_WATCHED: [&str; 6] = [
     "package.json",
     "bun.lock",
 ];
-const DEFAULT_BUILD_COMMAND: [&str; 5] = ["bun", "run", "wxt", "build", "--mv3"];
-const DEFAULT_CHROME_PORT: u16 = 9333;
-const DEFAULT_EDGE_PORT: u16 = 9336;
-const DEFAULT_OPERA_PORT: u16 = 9340;
 const DEFAULT_ENTRYPOINTS_DIRECTORY: &str = "src/entrypoints";
-const DEFAULT_ANDROID_PACKAGE: &str = "org.mozilla.firefox";
-/// As long as a rebuild waits, so a command never reads a half-written file.
-const DEFAULT_SIDECAR_DEBOUNCE_MS: u64 = 800;
-/// The globals extensions commonly wrap, restored when the copy that wrapped them is released.
-const DEFAULT_RESTORED_GLOBALS: [&str; 5] = [
-    "fetch",
-    "XMLHttpRequest.prototype.open",
-    "XMLHttpRequest.prototype.send",
-    "history.pushState",
-    "history.replaceState",
-];
-
 /// The project's settings.
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
@@ -95,132 +90,6 @@ pub struct Project {
     pub profiles_directory: PathBuf,
 }
 
-/// How a theme is repainted after a rebuild.
-#[derive(Debug, Clone, Copy, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct ThemeSettings {
-    /// The Chromium route; Firefox always installs the theme again, which repaints it in place.
-    pub repaint: ThemeRepaint,
-}
-
-/// How a Chromium browser is made to repaint a rebuilt theme.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ThemeRepaint {
-    /// Load the theme again over the debugging pipe, then have a library injected into the
-    /// browser the dev server launched repaint it through the browser's own theme-change
-    /// handling (Windows; elsewhere the reload alone).
-    #[default]
-    Native,
-    /// Only load the theme again over the debugging pipe.
-    Reload,
-}
-
-/// A program built beside the extension (`[[sidecars]]`): its own files, its own command, and what
-/// the extension's background runs once the command succeeded.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct SidecarSettings {
-    /// Names it in the log.
-    pub name: String,
-    /// Files and folders, relative to the project root, whose edits rerun the command; `*` matches
-    /// within one path segment, `**` across them, `?` one character.
-    pub watch: Vec<String>,
-    /// The program and its arguments, run from the project root.
-    pub command: Vec<String>,
-    /// Whether a project without the watched files (a submodule public clones lack, say) skips it
-    /// silently.
-    #[serde(default)]
-    pub optional: bool,
-    /// JavaScript evaluated in the extension's background once the command succeeded, such as
-    /// reconnecting to the program it started.
-    #[serde(default)]
-    pub after: Option<String>,
-    /// How long the edits have to settle before the command runs, in milliseconds.
-    #[serde(default = "default_sidecar_debounce")]
-    pub debounce_ms: u64,
-}
-
-const fn default_sidecar_debounce() -> u64 {
-    DEFAULT_SIDECAR_DEBOUNCE_MS
-}
-
-/// How the extension's own pages (popup, options, side panel, offscreen documents...) take a
-/// rebuild. A page with no entry reloads in place; a change to its stylesheets alone always swaps
-/// them in place.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, rename_all = "kebab-case")]
-pub struct Pages {
-    /// Pages the extension keeps open in the background, such as an offscreen document: touched
-    /// only when their own output changed, and then closed for the extension to make again.
-    pub keep_alive: BTreeSet<String>,
-    /// Each page's policy by its path in the build (`"popup.html" = "hot"`): `reload` reloads it in
-    /// place keeping its scroll position, `hot` swaps changed Svelte components keeping state.
-    #[serde(flatten)]
-    pub policies: BTreeMap<String, PagePolicy>,
-}
-
-/// Firefox for Android: which app on the device, and where it opens.
-#[derive(Debug, Deserialize)]
-#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
-pub struct AndroidSettings {
-    /// The app's package: the release is `org.mozilla.firefox`, Nightly `org.mozilla.fenix`.
-    pub package: String,
-    /// The page the app opens on, in place of the project's `start-url`.
-    pub start_url: Option<String>,
-}
-
-/// How the scripts are swapped. Every default is the plain swap, for extensions that retire their
-/// own old copies (as WXT's content script context does).
-#[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
-pub struct SwapConfig {
-    /// Whether the page's own world keeps a ledger of what each copy of the extension's scripts
-    /// leaves running there (listeners, observers, timers, channels, overwritten globals), so an
-    /// old copy is released with no cleanup code of its own.
-    pub track_main_world: bool,
-    /// `old-first` releases the old copy before the new one runs; `new-first` runs the new copy,
-    /// then releases the old one.
-    pub order: SwapOrder,
-    /// Events a script waits for that already fired, fired again at the new copy's listeners.
-    pub replay_events: Vec<ReplayEvent>,
-    /// Elements an old copy leaves on the page, removed before the new copy runs.
-    pub cleanup_selectors: Vec<String>,
-    /// Content scripts that can't run twice in one document: a tab running one is reloaded.
-    pub reload_tabs_for: Vec<String>,
-    /// Content scripts that run again in every open page after the background is swapped.
-    pub rerun_after_background_swap: Vec<String>,
-    /// Whether the swapped background gets the `onInstalled` (`reason: "update"`) a reload fires.
-    pub fire_installed_event: bool,
-    /// Scripts the extension injects into the page's own world itself (`scripting.executeScript`),
-    /// swapped into the pages that run them; they need the ledger, which they turn on.
-    pub injected_scripts: Vec<String>,
-    /// Globals of the page's own world restored when the copy that overwrote them is released.
-    pub restore_globals: Vec<String>,
-}
-
-/// How the extension is built.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct BuildSettings {
-    /// The build command; `--browser <name> --mode development` is appended.
-    pub command: Vec<String>,
-    /// Extra environment variables for the build.
-    pub env: BTreeMap<String, String>,
-}
-
-/// The preferred debugging port per Chromium browser.
-#[derive(Debug, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Ports {
-    /// Chrome's port.
-    pub chrome: u16,
-    /// Edge's port.
-    pub edge: u16,
-    /// Opera's port.
-    pub opera: u16,
-}
-
 impl Default for Project {
     fn default() -> Self {
         Self {
@@ -240,67 +109,6 @@ impl Default for Project {
             sidecars: Vec::new(),
             crx: CrxSettings::default(),
             profiles_directory: PathBuf::from(DEFAULT_PROFILES_DIRECTORY),
-        }
-    }
-}
-
-impl Default for AndroidSettings {
-    fn default() -> Self {
-        Self {
-            package: DEFAULT_ANDROID_PACKAGE.to_owned(),
-            start_url: None,
-        }
-    }
-}
-
-impl Default for SwapConfig {
-    fn default() -> Self {
-        Self {
-            track_main_world: false,
-            order: SwapOrder::OldFirst,
-            replay_events: Vec::new(),
-            cleanup_selectors: Vec::new(),
-            reload_tabs_for: Vec::new(),
-            rerun_after_background_swap: Vec::new(),
-            fire_installed_event: true,
-            injected_scripts: Vec::new(),
-            restore_globals: DEFAULT_RESTORED_GLOBALS.map(str::to_owned).to_vec(),
-        }
-    }
-}
-
-impl SwapConfig {
-    /// The settings the hot loop swaps with.
-    pub fn settings(&self) -> Arc<SwapSettings> {
-        Arc::new(SwapSettings {
-            is_main_world_tracked: self.track_main_world,
-            order: self.order,
-            replay_events: self.replay_events.clone(),
-            cleanup_selectors: self.cleanup_selectors.clone(),
-            reload_tabs_for: self.reload_tabs_for.clone(),
-            rerun_after_background_swap: self.rerun_after_background_swap.clone(),
-            is_installed_event_skipped: !self.fire_installed_event,
-            injected_scripts: self.injected_scripts.clone(),
-            restored_globals: self.restore_globals.clone(),
-        })
-    }
-}
-
-impl Default for BuildSettings {
-    fn default() -> Self {
-        Self {
-            command: DEFAULT_BUILD_COMMAND.map(str::to_owned).to_vec(),
-            env: BTreeMap::new(),
-        }
-    }
-}
-
-impl Default for Ports {
-    fn default() -> Self {
-        Self {
-            chrome: DEFAULT_CHROME_PORT,
-            edge: DEFAULT_EDGE_PORT,
-            opera: DEFAULT_OPERA_PORT,
         }
     }
 }
@@ -362,6 +170,11 @@ impl Project {
 
 #[cfg(test)]
 mod tests {
+    use dev_hot::pages::PagePolicy;
+
+    use crate::project::android::DEFAULT_ANDROID_PACKAGE;
+    use crate::project::build::DEFAULT_BUILD_COMMAND;
+    use crate::project::ports::DEFAULT_OPERA_PORT;
     use crate::project::*;
 
     #[test]
@@ -414,98 +227,6 @@ mod tests {
             own.output_directory(Path::new("/p"), Browser::FirefoxAndroid),
             Path::new("/p/build/firefox-mv3-development")
         );
-        Ok(())
-    }
-
-    #[test]
-    fn swap_settings_default_to_the_plain_swap() {
-        let settings = Project::default().swap.settings();
-        assert_eq!(settings.order, SwapOrder::OldFirst);
-        assert!(!settings.is_ledger_kept());
-        assert!(!settings.is_installed_event_skipped);
-        assert_eq!(settings.restored_globals, DEFAULT_RESTORED_GLOBALS);
-    }
-
-    #[test]
-    fn swap_settings_are_read_in_kebab_case() -> Result<()> {
-        let text = r#"
-            [swap]
-            track-main-world = true
-            order = "new-first"
-            cleanup-selectors = ["[data-cover]"]
-            reload-tabs-for = ["content-scripts/main-world.js"]
-            rerun-after-background-swap = ["content-scripts/music.js"]
-            fire-installed-event = false
-            injected-scripts = ["youtube-page.js"]
-            restore-globals = ["fetch"]
-
-            [[swap.replay-events]]
-            script = "content-scripts/document-worker.js"
-            target = "document"
-            type = "yt-navigate-finish"
-        "#;
-        let project: Project =
-            toml::from_str(text).map_err(|error| Error::Config(error.to_string()))?;
-        let settings = project.swap.settings();
-        assert!(settings.is_main_world_tracked);
-        assert_eq!(settings.order, SwapOrder::NewFirst);
-        assert!(settings.is_installed_event_skipped);
-        assert!(settings.is_reloaded_for("content-scripts/main-world.js"));
-        assert_eq!(settings.restored_globals, ["fetch"]);
-        let replay = settings
-            .replays_of("content-scripts/document-worker.js")
-            .next();
-        assert_eq!(
-            replay.map(|event| event.kind.as_str()),
-            Some("yt-navigate-finish")
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn a_misspelled_swap_value_is_an_error() {
-        assert!(toml::from_str::<Project>("[swap]\norder = \"newest-first\"").is_err());
-        let replay = "[[swap.replay-events]]\nscript = \"a.js\"\ntarget = \"body\"\ntype = \"x\"";
-        assert!(toml::from_str::<Project>(replay).is_err());
-    }
-
-    #[test]
-    fn sidecars_are_read_with_their_defaults() -> Result<()> {
-        let text = r#"
-            [[sidecars]]
-            name = "companion"
-            watch = ["companion/src", "companion/**/*.rs"]
-            command = ["bun", "run", "journeys"]
-            optional = true
-            after = "globalThis.reconnect?.()"
-
-            [[sidecars]]
-            name = "plain"
-            watch = ["native"]
-            command = ["cargo", "build"]
-        "#;
-        let project: Project =
-            toml::from_str(text).map_err(|error| Error::Config(error.to_string()))?;
-        let [companion, plain] = project.sidecars.as_slice() else {
-            return Err(Error::Config("two sidecars".to_owned()));
-        };
-        assert_eq!(companion.command, ["bun", "run", "journeys"]);
-        assert!(companion.optional);
-        assert_eq!(companion.after.as_deref(), Some("globalThis.reconnect?.()"));
-        assert!(!plain.optional);
-        assert_eq!(plain.after, None);
-        assert_eq!(plain.debounce_ms, DEFAULT_SIDECAR_DEBOUNCE_MS);
-        assert_eq!(Project::default().sidecars, []);
-        let misspelled = "[[sidecars]]
-name = \"x\"
-watch = []
-command = []
-run-after = \"\"";
-        assert!(toml::from_str::<Project>(misspelled).is_err());
-        let nameless = "[[sidecars]]
-watch = []
-command = []";
-        assert!(toml::from_str::<Project>(nameless).is_err());
         Ok(())
     }
 
