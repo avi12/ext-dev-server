@@ -1,0 +1,177 @@
+//! The temporarily installed add-on over RDP: its origin, the documents it runs (background,
+//! tabs, popup) as its watcher announces them, and the updates its pages are handed.
+
+use serde_json::{json, Value};
+use tokio::time::timeout;
+
+use super::connection::Connection;
+use super::page_world::tab_console;
+use super::{evaluate, evaluate_awaited, field, text_at, ROOT_ACTOR};
+use crate::driver::PAGE_REFRESH_TIMEOUT;
+use crate::error::{Error, Result};
+use crate::pages::expressions::{CLOSE, RELOAD};
+use crate::pages::{PageAction, PagePlan, PageUpdate};
+
+const MANIFEST_FILE_NAME: &str = "manifest.json";
+/// The watcher's target type of documents, the add-on's background page among them.
+const FRAME_TARGETS: &str = "frame";
+const TARGET_AVAILABLE_TYPE: &str = "target-available-form";
+const EXTENSION_SCHEME: &str = "moz-extension://";
+
+/// One of the add-on's live documents.
+struct Document {
+    url: String,
+    console: String,
+}
+
+/// Where an extension page is reached: its own console, or a tab whose console is yet to be asked.
+enum Reach {
+    Console(String),
+    Tab(String),
+}
+
+/// The temporarily installed add-on, the one the dev server installed, as `listAddons` lists it.
+async fn temporary_addon(connection: &mut Connection) -> Result<Option<Value>> {
+    let mut reply = connection
+        .request(json!({ "to": ROOT_ACTOR, "type": "listAddons" }))
+        .await?;
+    let addons = reply.get_mut("addons").and_then(Value::as_array_mut);
+    Ok(addons
+        .into_iter()
+        .flatten()
+        .map(Value::take)
+        .find(|addon| addon.get("temporarilyInstalled") == Some(&Value::Bool(true))))
+}
+
+/// `moz-extension://<uuid>/` of an add-on.
+fn origin_of(addon: &Value) -> Option<&str> {
+    field(addon, "manifestURL")?.strip_suffix(MANIFEST_FILE_NAME)
+}
+
+/// `moz-extension://<uuid>/` of the temporarily installed add-on.
+pub(super) async fn extension_origin(connection: &mut Connection) -> Result<Option<String>> {
+    let addon = temporary_addon(connection).await?;
+    Ok(addon.as_ref().and_then(origin_of).map(str::to_owned))
+}
+
+/// The add-on's documents. Its watcher announces each of them before it answers `watchTargets`,
+/// the background page first, since the add-on starts with it.
+async fn documents(connection: &mut Connection, addon: &Value) -> Result<Vec<Document>> {
+    let Some(actor) = field(addon, "actor") else {
+        return Ok(Vec::new());
+    };
+    let watcher = connection
+        .request(
+            json!({ "to": actor, "type": "getWatcher", "isServerTargetSwitchingEnabled": true }),
+        )
+        .await?;
+    let watcher = text_at(&watcher, "/actor")?;
+    connection
+        .request(json!({ "to": watcher, "type": "watchTargets", "targetType": FRAME_TARGETS }))
+        .await?;
+    let mut documents = Vec::new();
+    while let Some(packet) =
+        connection.received(|packet| field(packet, "type") == Some(TARGET_AVAILABLE_TYPE))
+    {
+        let url = text_at(&packet, "/target/url");
+        let console = text_at(&packet, "/target/consoleActor");
+        let (Ok(url), Ok(console)) = (url, console) else {
+            continue;
+        };
+        if url.starts_with(EXTENSION_SCHEME) {
+            documents.push(Document { url, console });
+        }
+    }
+    Ok(documents)
+}
+
+/// The console of the temporarily installed add-on's background page, if it is awake.
+pub(super) async fn background_console(connection: &mut Connection) -> Result<Option<String>> {
+    let Some(addon) = temporary_addon(connection).await? else {
+        return Ok(None);
+    };
+    let documents = documents(connection, &addon).await?;
+    Ok(documents
+        .into_iter()
+        .next()
+        .map(|document| document.console))
+}
+
+/// The value of `expression` in the add-on's background, through its own web console, which
+/// hands a value back as a grip: the value crosses as JSON text instead.
+pub(super) async fn evaluate_in_addon(
+    connection: &mut Connection,
+    expression: &str,
+) -> Result<Option<Value>> {
+    let Some(console) = background_console(connection).await? else {
+        return Ok(None);
+    };
+    let text = format!("(async () => JSON.stringify(await ({expression})) ?? \"null\")()");
+    let evaluated = evaluate_awaited(connection, &console, &text).await?;
+    if let Some(thrown) = field(&evaluated, "exceptionMessage") {
+        return Err(Error::Protocol(thrown.to_owned()));
+    }
+    let json = text_at(&evaluated, "/result")?;
+    Ok(Some(serde_json::from_str(&json)?))
+}
+
+/// Hands one extension page its update. The web console reaches the page alone, with no hold on
+/// what it loads, so a hot page reloads.
+async fn update_page(connection: &mut Connection, page: Reach, update: &PageUpdate) -> Result<()> {
+    let console = match page {
+        Reach::Console(console) => console,
+        Reach::Tab(tab) => tab_console(connection, &tab).await?,
+    };
+    let expression = match update.action {
+        PageAction::Styles => update.style_expression.as_str(),
+        PageAction::Close => CLOSE,
+        PageAction::Reload | PageAction::Hot { .. } => RELOAD,
+    };
+    evaluate(connection, &console, expression).await?;
+    Ok(())
+}
+
+/// Hands every open extension page its part of `plan`; returns how many were handed one. The
+/// add-on's watcher reaches the popup, which no tab lists by its address.
+pub(super) async fn refresh_extension_pages(
+    connection: &mut Connection,
+    plan: &PagePlan,
+) -> Result<usize> {
+    let Some(addon) = temporary_addon(connection).await? else {
+        return Ok(0);
+    };
+    let Some(origin) = origin_of(&addon) else {
+        return Ok(0);
+    };
+    let documents = documents(connection, &addon).await?;
+    let reply = connection
+        .request(json!({ "to": ROOT_ACTOR, "type": "listTabs" }))
+        .await?;
+    let tabs = reply
+        .get("tabs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|tab| {
+            let url = field(tab, "url")?;
+            let is_watched = documents.iter().any(|document| document.url == url);
+            let actor = field(tab, "actor")?.to_owned();
+            (!is_watched).then(|| (url.to_owned(), Reach::Tab(actor)))
+        })
+        .collect::<Vec<_>>();
+    let pages: Vec<(Reach, &PageUpdate)> = documents
+        .into_iter()
+        .map(|document| (document.url, Reach::Console(document.console)))
+        .chain(tabs)
+        .filter_map(|(url, page)| Some((page, plan.update_for(url.strip_prefix(origin)?)?)))
+        .collect();
+    let mut updated = 0;
+    for (page, update) in pages {
+        match timeout(PAGE_REFRESH_TIMEOUT, update_page(connection, page, update)).await {
+            Ok(Ok(())) => updated += 1,
+            Ok(Err(error)) => tracing::warn!("RDP update of an extension page skipped: {error}"),
+            Err(_elapsed) => tracing::warn!("an extension page stopped answering"),
+        }
+    }
+    Ok(updated)
+}

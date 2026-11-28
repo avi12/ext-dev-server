@@ -62,6 +62,13 @@ impl AndroidDriver {
     }
 }
 
+/// A device failure as the rebuild loop reports it.
+fn host_error(error: &Error) -> dev_hot::Error {
+    dev_hot::Error::Host {
+        message: error.to_string(),
+    }
+}
+
 impl BrowserDriver for AndroidDriver {
     fn is_extension_reachable(&self) -> bool {
         self.client.is_extension_reachable()
@@ -95,10 +102,14 @@ impl BrowserDriver for AndroidDriver {
         self.client.redraw_icon()
     }
 
+    async fn publish_build(&self) -> dev_hot::Result<()> {
+        let published = self.mirror.update_installed().await;
+        published.map_err(|error| host_error(&error))
+    }
+
     async fn reload_extension(&self, _loaded: &PageRefresh) -> dev_hot::Result<usize> {
-        self.install().await.map_err(|error| dev_hot::Error::Host {
-            message: error.to_string(),
-        })?;
+        let installed = self.install().await;
+        installed.map_err(|error| host_error(&error))?;
         // A reinstall's tabs are counted as they are refreshed
         Ok(0)
     }
@@ -168,6 +179,13 @@ impl DeviceSession {
     }
 }
 
+/// What a stop puts back. A pref already holding the session's value is what a session that never
+/// got to stop left behind (the device was unplugged, Firefox was killed), so it is cleared:
+/// restoring it would keep the app muted for good.
+fn previous_to_restore(previous: Option<PrefValue>, session: &PrefValue) -> Option<PrefValue> {
+    previous.filter(|held| held != session)
+}
+
 /// Sets the session prefs, once the debugger answers: Firefox opens it some time after it starts.
 async fn replace_prefs_when_ready(
     client: &RdpClient,
@@ -178,7 +196,7 @@ async fn replace_prefs_when_ready(
         loop {
             match client.replace_pref(name, &value).await {
                 Ok(previous) => {
-                    replaced.push((name, previous));
+                    replaced.push((name, previous_to_restore(previous, &value)));
                     break;
                 }
                 Err(_) if Instant::now() < deadline => sleep(CONNECT_RETRY_DELAY).await,
@@ -243,4 +261,18 @@ async fn install_first(
     };
     driver.install().await?;
     Ok(driver)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::browser::android::*;
+
+    #[test]
+    fn a_left_over_session_value_is_cleared_instead_of_restored() {
+        let muted = PrefValue::Char(MUTED_VOLUME_SCALE.to_owned());
+        let loud = PrefValue::Char("1.0".to_owned());
+        assert_eq!(previous_to_restore(Some(muted.clone()), &muted), None);
+        assert_eq!(previous_to_restore(None, &muted), None);
+        assert_eq!(previous_to_restore(Some(loud.clone()), &muted), Some(loud));
+    }
 }

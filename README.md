@@ -167,7 +167,7 @@ key = "keys/chrome.pem"
 
 `devtool dev --android` runs the extension in Firefox for Android on a phone or emulator. Turn on USB debugging on the device and **Settings > Remote debugging via USB** in Firefox. adb is found on `PATH`, else under `ANDROID_HOME`/`ANDROID_SDK_ROOT`, else in Android Studio's default SDK. With one device connected it is used; with several, pick one with `--android-serial <serial>` as `adb devices` lists it.
 
-The app's own profile is used, nothing is cloned. For the session the server sets `media.volume_scale` to 0 (muted) and grants MV3 host access by default over RDP, and puts both back when it stops; a session that dies without stopping leaves the phone's Firefox muted until `media.volume_scale` is reset in `about:config`. Stopping the server leaves Firefox running, with the temporary add-on installed until Firefox restarts. The build is mirrored under `/data/local/tmp/devtool/<add-on id>/` (only changed files cross the cable) and each install is a fresh copy at a new path, since Firefox keeps serving what it first read from a path.
+The app's own profile is used, nothing is cloned. For the session the server sets `media.volume_scale` to 0 (muted) and grants MV3 host access by default over RDP, and puts both back when it stops; a session that dies without stopping leaves the phone's Firefox muted until the next session stops, which clears the leftover value. Stopping the server leaves Firefox running, with the temporary add-on installed until Firefox restarts. The build is mirrored under `/data/local/tmp/devtool/<add-on id>/` (only changed files cross the cable) each install is a fresh copy at a new path, since Firefox keeps serving what it first read from a path, and each swap writes the new files into that copy so pages loaded later get them.
 
 ## What swaps, per browser
 
@@ -176,7 +176,7 @@ The app's own profile is used, nothing is cloned. For the session the server set
 | Content scripts (main and isolated world), CSS | Swapped into every open frame, and into pages that open later | Main world and CSS swapped (top frame); the isolated world reinstalls the add-on |
 | Background | Swapped inside the running service worker | Reinstalls the add-on |
 | Icons | Redrawn | Reinstalls the add-on |
-| Extension pages (popup, options, side panel...) | Stylesheets swapped in place, otherwise reloaded in place keeping the scroll position, or `hot` | Pages open as tabs: stylesheets swapped or reloaded; `hot` reloads (RDP can't hold a page's requests), and the popup panel and sidebar are not reachable |
+| Extension pages (popup, options, side panel...) | Stylesheets swapped in place, otherwise reloaded in place keeping the scroll position, or `hot` | Open tabs and popups: stylesheets swapped or reloaded; `hot` reloads (RDP can't hold a page's requests) |
 | Manifest keys the browser never reads (version, description...) | Nothing to do | Nothing to do |
 | Any other manifest change | Reloads the extension; open tabs are relinked | Reinstalls the add-on |
 

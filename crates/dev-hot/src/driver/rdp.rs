@@ -2,6 +2,7 @@
 //! needs no automation flags) and each open page is evaluated into through its tab's web console.
 //! One connection serves one operation and is dropped afterwards.
 
+mod addon;
 mod connection;
 mod packet;
 mod page_world;
@@ -14,6 +15,7 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 use tokio::time::timeout;
 
+use self::addon::{background_console, evaluate_in_addon, extension_origin};
 use self::connection::Connection;
 pub use self::packet::{encode_packet, PacketDecoder};
 use self::page_world::{
@@ -23,9 +25,8 @@ pub use self::prefs::PrefValue;
 use crate::content_scripts::ContentScriptEntry;
 use crate::driver::{BrowserDriver, PAGE_REFRESH_TIMEOUT};
 use crate::error::{Error, Result};
-use crate::pages::expressions::{CLOSE, RELOAD};
 use crate::pages::hot::ServedScripts;
-use crate::pages::{PageAction, PagePlan, PageUpdate};
+use crate::pages::PagePlan;
 use crate::refresh::{PageRefresh, Script};
 use crate::swap::SwapSettings;
 use crate::types::Port;
@@ -34,11 +35,6 @@ use crate::types::Port;
 const NEW_TAB_URL: &str = "about:newtab";
 const ROOT_ACTOR: &str = "root";
 const EVALUATION_RESULT_TYPE: &str = "evaluationResult";
-const MANIFEST_FILE_NAME: &str = "manifest.json";
-/// The watcher's target type of documents, the add-on's background page among them.
-const FRAME_TARGETS: &str = "frame";
-const TARGET_AVAILABLE_TYPE: &str = "target-available-form";
-const EXTENSION_SCHEME: &str = "moz-extension://";
 /// The content scripts the add-on registered at runtime, or none without `scripting`.
 const REGISTERED_EXPRESSION: &str = "browser.scripting?.getRegisteredContentScripts?.() ?? []";
 
@@ -95,82 +91,6 @@ async fn evaluation_result(connection: &mut Connection, evaluation: Value) -> Re
                 && field(packet, "resultID") == Some(result_id.as_str())
         })
         .await
-}
-
-/// The temporarily installed add-on, the one the dev server installed, as `listAddons` lists it.
-async fn temporary_addon(connection: &mut Connection) -> Result<Option<Value>> {
-    let mut reply = connection
-        .request(json!({ "to": ROOT_ACTOR, "type": "listAddons" }))
-        .await?;
-    let addons = reply.get_mut("addons").and_then(Value::as_array_mut);
-    Ok(addons
-        .into_iter()
-        .flatten()
-        .map(Value::take)
-        .find(|addon| addon.get("temporarilyInstalled") == Some(&Value::Bool(true))))
-}
-
-/// `moz-extension://<uuid>/` of the temporarily installed add-on.
-async fn extension_origin(connection: &mut Connection) -> Result<Option<String>> {
-    let addon = temporary_addon(connection).await?;
-    Ok(addon
-        .as_ref()
-        .and_then(|addon| field(addon, "manifestURL"))
-        .and_then(|url| url.strip_suffix(MANIFEST_FILE_NAME))
-        .map(str::to_owned))
-}
-
-/// The console of the temporarily installed add-on's background page, if it is awake. The add-on's
-/// watcher announces each of its documents before it answers `watchTargets`, the background page
-/// first, since the add-on starts with it.
-async fn background_console(connection: &mut Connection) -> Result<Option<String>> {
-    let addon = temporary_addon(connection).await?;
-    let Some(actor) = addon.as_ref().and_then(|addon| field(addon, "actor")) else {
-        return Ok(None);
-    };
-    let watcher = connection
-        .request(
-            json!({ "to": actor, "type": "getWatcher", "isServerTargetSwitchingEnabled": true }),
-        )
-        .await?;
-    let watcher = text_at(&watcher, "/actor")?;
-    connection
-        .request(json!({ "to": watcher, "type": "watchTargets", "targetType": FRAME_TARGETS }))
-        .await?;
-    let target = connection.received(|packet| {
-        let url = packet.pointer("/target/url").and_then(Value::as_str);
-        field(packet, "type") == Some(TARGET_AVAILABLE_TYPE)
-            && url.is_some_and(|url| url.starts_with(EXTENSION_SCHEME))
-    });
-    Ok(target.and_then(|target| text_at(&target, "/target/consoleActor").ok()))
-}
-
-/// The value of `expression` in the add-on's background, through its own web console, which
-/// hands a value back as a grip: the value crosses as JSON text instead.
-async fn evaluate_in_addon(connection: &mut Connection, expression: &str) -> Result<Option<Value>> {
-    let Some(console) = background_console(connection).await? else {
-        return Ok(None);
-    };
-    let text = format!("(async () => JSON.stringify(await ({expression})) ?? \"null\")()");
-    let evaluated = evaluate_awaited(connection, &console, &text).await?;
-    if let Some(thrown) = field(&evaluated, "exceptionMessage") {
-        return Err(Error::Protocol(thrown.to_owned()));
-    }
-    let json = text_at(&evaluated, "/result")?;
-    Ok(Some(serde_json::from_str(&json)?))
-}
-
-/// Hands one extension tab its update. The web console reaches the page alone, with no hold on
-/// what it loads, so a hot page reloads.
-async fn update_tab(connection: &mut Connection, tab: &str, update: &PageUpdate) -> Result<()> {
-    let console = tab_console(connection, tab).await?;
-    let expression = match update.action {
-        PageAction::Styles => update.style_expression.as_str(),
-        PageAction::Close => CLOSE,
-        PageAction::Reload | PageAction::Hot { .. } => RELOAD,
-    };
-    evaluate(connection, &console, expression).await?;
-    Ok(())
 }
 
 /// A tab's web console evaluates in the page's own context regardless of the page's CSP. Tells
@@ -354,38 +274,8 @@ impl BrowserDriver for RdpClient {
         false
     }
 
-    /// Reaches extension pages open as tabs; the popup panel and sidebar are not tabs.
     async fn refresh_extension_pages(&self, plan: &PagePlan) -> Result<usize> {
         let mut connection = Connection::open(self.port).await?;
-        let Some(origin) = extension_origin(&mut connection).await? else {
-            return Ok(0);
-        };
-        let reply = connection
-            .request(json!({ "to": ROOT_ACTOR, "type": "listTabs" }))
-            .await?;
-        let tabs: Vec<(String, &PageUpdate)> = reply
-            .get("tabs")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|tab| {
-                let path = field(tab, "url")?.strip_prefix(origin.as_str())?;
-                Some((field(tab, "actor")?.to_owned(), plan.update_for(path)?))
-            })
-            .collect();
-        let mut updated = 0;
-        for (tab, update) in tabs {
-            match timeout(
-                PAGE_REFRESH_TIMEOUT,
-                update_tab(&mut connection, &tab, update),
-            )
-            .await
-            {
-                Ok(Ok(())) => updated += 1,
-                Ok(Err(error)) => tracing::warn!("RDP update of an extension tab skipped: {error}"),
-                Err(_elapsed) => tracing::warn!("an extension tab stopped answering"),
-            }
-        }
-        Ok(updated)
+        addon::refresh_extension_pages(&mut connection, plan).await
     }
 }

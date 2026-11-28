@@ -62,6 +62,12 @@ pub trait BrowserDriver: Send + Sync {
     /// open tabs to it again; returns how many open pages the load itself started the scripts in.
     fn reload_extension(&self, loaded: &PageRefresh) -> impl Future<Output = Result<usize>> + Send;
 
+    /// Puts a swapped build's files where the browser reads the extension from, before anything is
+    /// handed them; nothing to do where that is the build output itself.
+    fn publish_build(&self) -> impl Future<Output = Result<()>> + Send {
+        ready(Ok(()))
+    }
+
     /// Evaluates the rebuilt scripts into every open page the content scripts run on that has not
     /// had them yet, without reloading it; returns how many pages were handed them.
     fn refresh_pages(&self, refresh: &PageRefresh) -> impl Future<Output = Result<usize>> + Send;

@@ -107,6 +107,7 @@ pub(super) async fn swap_build<D: BrowserDriver>(
         .filter(|file| !pass.build.removed_files.contains(file))
         .any(|file| !pass.build.refresh.is_extension_page_file(file));
     let (build, plan) = hold_for_jobs(running, pass, plan);
+    driver.publish_build().await?;
     let mut pages = 0;
     if is_content_change {
         let refresh_for_polling = (!driver.is_load_intercepted()).then(|| build.refresh.clone());

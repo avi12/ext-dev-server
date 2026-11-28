@@ -145,6 +145,10 @@ impl BrowserDriver for ThemeDriver {
         self.client().reload_extension(loaded).await
     }
 
+    async fn publish_build(&self) -> dev_hot::Result<()> {
+        self.client().publish_build().await
+    }
+
     async fn refresh_pages(&self, refresh: &PageRefresh) -> dev_hot::Result<usize> {
         self.client().refresh_pages(refresh).await
     }
