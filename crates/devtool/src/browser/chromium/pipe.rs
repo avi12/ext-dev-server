@@ -1,6 +1,8 @@
 //! The browser's debugging pipe. Branded Chrome 137+ ignores `--load-extension` and takes an
 //! unpacked extension only over this pipe, and it closes when the pipe's other end goes away.
 
+mod developer_mode;
+
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
@@ -15,6 +17,7 @@ use tokio::time::timeout;
 
 use crate::browser::startup::STARTUP_TIMEOUT;
 use crate::error::{Error, Result};
+use crate::launcher::log_event;
 
 const PIPE_ARGUMENTS: [&str; 2] = [
     "--remote-debugging-pipe",
@@ -31,6 +34,8 @@ struct Pipe {
 #[derive(Serialize)]
 struct Request<'a> {
     id: u64,
+    #[serde(rename = "sessionId", skip_serializing_if = "Option::is_none")]
+    session_id: Option<&'a str>,
     method: &'a str,
     params: Value,
 }
@@ -149,10 +154,11 @@ struct Conversation {
 }
 
 impl Conversation {
-    fn send(&mut self, method: &str, params: Value) -> Result<u64> {
+    fn send_to(&mut self, session_id: Option<&str>, method: &str, params: Value) -> Result<u64> {
         self.last_id += 1;
         let request = Request {
             id: self.last_id,
+            session_id,
             method,
             params,
         };
@@ -162,7 +168,8 @@ impl Conversation {
 
     /// Loads the extension, or loads it again.
     fn load(&mut self, extension_directory: &Path) -> Result<LoadOutcome> {
-        let id = self.send(
+        let id = self.send_to(
+            None,
             "Extensions.loadUnpacked",
             json!({ "path": extension_directory }),
         )?;
@@ -174,11 +181,28 @@ impl Conversation {
         })
     }
 
-    /// Loads the extension, then opens the start page, so the content scripts are there when it
-    /// loads.
+    /// A command's result, once the browser answers it.
+    fn call(&mut self, session_id: Option<&str>, method: &str, params: Value) -> Result<Value> {
+        let id = self.send_to(session_id, method, params)?;
+        let reply = reply_to(&mut self.replies, id)?;
+        if let Some(error) = reply.error {
+            return Err(Error::Browser(format!("{method}: {}", error.message)));
+        }
+        Ok(reply.result.unwrap_or_default())
+    }
+
+    /// Turns developer mode on, loads the extension, then opens the start page, so the extension
+    /// is there when the page loads.
     fn start(&mut self, extension_directory: &Path, start_url: &str) -> Result<LoadOutcome> {
+        let extensions_page = self.open_extensions_page()?;
+        if let Err(error) = self.enable_developer_mode(&extensions_page) {
+            log_event(&format!("Developer mode is as the profile has it: {error}"));
+        }
         let outcome = self.load(extension_directory)?;
-        self.send("Target.createTarget", json!({ "url": start_url }))?;
+        self.call(None, "Target.createTarget", json!({ "url": start_url }))?;
+        // Last, so the browser is never left without a window
+        let params = json!({ "targetId": extensions_page });
+        self.call(None, "Target.closeTarget", params)?;
         Ok(outcome)
     }
 
