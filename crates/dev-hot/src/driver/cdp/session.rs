@@ -124,6 +124,7 @@ fn frame_contexts(
     contexts: &[ExecutionContext],
     frame: &str,
     extension_name: &str,
+    origin: Option<&str>,
 ) -> Option<FrameContexts> {
     let of_frame = || {
         contexts
@@ -133,7 +134,7 @@ fn frame_contexts(
     let page = of_frame().find(|context| context.aux_data.is_default)?.id;
     // A context created later is listed beside an orphaned one, and is the one to use
     let isolated = of_frame()
-        .filter(|context| context.is_content_script_of(extension_name))
+        .filter(|context| context.is_content_script_of(extension_name, origin))
         .map(|context| context.id)
         .max();
     Some(FrameContexts { page, isolated })
@@ -328,7 +329,8 @@ impl Session {
         let targets: Vec<(FrameContexts, Frame, bool)> = frames
             .into_iter()
             .filter_map(|(frame, is_top)| {
-                let contexts = frame_contexts(&self.contexts, &frame.id, extension_name)?;
+                let origin = handover.origin;
+                let contexts = frame_contexts(&self.contexts, &frame.id, extension_name, origin)?;
                 Some((contexts, frame, is_top))
             })
             .collect();

@@ -145,11 +145,16 @@ impl CdpClient {
         }
     }
 
+    /// The extension's own background worker; until its origin is known, every extension's.
+    fn is_own_background(&self, target: &CdpTarget) -> bool {
+        is_background_worker(target) && target.is_at(self.origin.as_deref())
+    }
+
     async fn background_worker_ids(&self) -> Vec<TargetId> {
         let targets = self.list_targets().await.unwrap_or_default();
         targets
             .into_iter()
-            .filter(is_background_worker)
+            .filter(|target| self.is_own_background(target))
             .map(|target| target.id)
             .collect()
     }
@@ -180,7 +185,7 @@ impl CdpClient {
         let mut is_reached = false;
         let workers = self.list_targets().await?.into_iter();
         let urls = workers
-            .filter(is_background_worker)
+            .filter(|worker| self.is_own_background(worker))
             .filter_map(|worker| worker.web_socket_debugger_url);
         for url in urls {
             // One worker that can't be reached never fails the others

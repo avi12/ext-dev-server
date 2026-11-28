@@ -95,7 +95,10 @@ async fn sync_target(
     let mut inspector = Session::open(url).await?;
     let mut changed = 0;
     let outcome = async {
-        let frames = inspector.frame_worlds(&shared.extension.name).await?;
+        let extension = &shared.extension;
+        let frames = inspector
+            .frame_worlds(&extension.name, &extension.origin)
+            .await?;
         for frame in &frames {
             changed += usize::from(sync_frame(shared, &tab, &mut inspector, frame).await?);
         }

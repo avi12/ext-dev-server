@@ -167,7 +167,7 @@ impl Session {
         self.call(Method::RuntimeEnable, &NoParams {}).await?;
         let mut updated = 0;
         for frame in &touched {
-            let Some(contexts) = frame_contexts(&self.contexts, &frame.frame, "") else {
+            let Some(contexts) = frame_contexts(&self.contexts, &frame.frame, "", None) else {
                 continue;
             };
             updated += 1;

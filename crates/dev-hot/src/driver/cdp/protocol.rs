@@ -318,16 +318,22 @@ pub struct ExecutionContext {
     /// The extension's name, on a content script's context.
     #[serde(default)]
     pub name: String,
+    /// The extension's origin, on a content script's context.
+    #[serde(default)]
+    pub origin: String,
     /// Which frame it belongs to.
     #[serde(default)]
     pub aux_data: AuxData,
 }
 
 impl ExecutionContext {
-    /// Whether this is the isolated world the named extension's content scripts run in.
-    pub fn is_content_script_of(&self, extension_name: &str) -> bool {
+    /// Whether this is the isolated world the named extension's content scripts run in. A copy
+    /// the profile installed itself shares the name, so `origin` tells them apart when known.
+    pub fn is_content_script_of(&self, extension_name: &str, origin: Option<&str>) -> bool {
         let is_isolated = self.aux_data.kind.as_deref() == Some(ISOLATED_CONTEXT_KIND);
-        is_isolated && self.name == extension_name
+        let is_at_origin = origin
+            .is_none_or(|origin| origin.trim_end_matches('/') == self.origin.trim_end_matches('/'));
+        is_isolated && self.name == extension_name && is_at_origin
     }
 }
 

@@ -57,7 +57,7 @@ async fn watch(mut process: Child, stop: oneshot::Receiver<()>, closed: mpsc::Se
 impl ThemeLaunch {
     pub(super) async fn start(
         &self,
-        reopened: &[String],
+        reopened: Option<&[String]>,
         closed: mpsc::Sender<()>,
     ) -> Result<Running> {
         let launch = Launch {

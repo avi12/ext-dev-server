@@ -181,6 +181,8 @@ Scripts the extension registers itself (`scripting.registerContentScripts`, WXT'
 
 `devtool dev --start-url <url>` opens another page for one run (an embed test page, `about:blank`). `<BROWSER>_PATH` (e.g. `EDGE_PATH`) points at a browser installed somewhere unusual, `LANG` sets the browser's language, and each session logs to `.dev-logs/<browser>.log`. Add `user-profiles/` and `.dev-logs/` to the project's `.gitignore`.
 
+On Windows, `devtool dev --hidden-desktop` runs the whole session on a private desktop that is never switched to: the browser is headed, yet none of its windows can show or take the foreground. For automated checks of what only a headed window does, such as a theme repaint; drive and end the browser over its debugging port. Ending the command ends everything it started.
+
 ### Packing a `.crx`
 
 `devtool crx` packs the Chrome production build into `<name>-<version>-chrome.crx`, signed with a key it creates on the first run (keep it: it fixes the extension ID, and gitignore it). The folders are settings:
@@ -224,7 +226,7 @@ On Chrome and Edge each rebuild goes through these steps:
 1. The built theme is checked: the manifest parses, colors and tints are well formed and every image is a PNG or JPEG file. An invalid theme (to this check or to the browser's own) is never a reason to relaunch
 2. It is loaded into the running browser
 3. The repaint counts once the browser has written a new theme pack beside the theme and its colors stylesheet (`chrome://theme/colors.css`, read in a background tab that closes again) names the theme's opaque `frame`, `toolbar` and `ntp_background` colors
-4. Otherwise the browser the server launched is closed and launched again on the new theme, with its tabs reopened
+4. Otherwise the browser the server launched is closed and launched again on the new theme, with its tabs reopened in a window that doesn't ask for the focus
 
 The repaint library (`crates/theme-native`) is built on first use into the server's own target folder and loaded only into the browser process the server launched, confirmed by its process id and its dev profile in the system's process listing. Each load is a fresh copy under `user-profiles/theme-native/` named after a session token, and its events carry that token and the browser's process id, so nothing reaches another browser. A rebuilt library is swapped in by unloading the old copy (bounded wait) and loading a new one.
 

@@ -154,9 +154,22 @@ struct Conversation {
     commands: File,
     replies: BufReader<File>,
     last_id: u64,
+    /// The browser replaces one: the user is working elsewhere, so its pages ask for no focus.
+    is_replacement: bool,
 }
 
 impl Conversation {
+    /// Opens a page; its target's id is in the result.
+    fn create_target(&mut self, mut parameters: Value) -> Result<Value> {
+        if let Some(fields) = parameters
+            .as_object_mut()
+            .filter(|_fields| self.is_replacement)
+        {
+            fields.insert("focus".to_owned(), Value::Bool(false));
+        }
+        self.call(None, "Target.createTarget", parameters)
+    }
+
     fn send_to(
         &mut self,
         session_id: Option<&str>,
@@ -218,7 +231,7 @@ impl Conversation {
     ) -> Result<LoadOutcome> {
         let outcome = self.load(extension_directory)?;
         for url in pages {
-            self.call(None, "Target.createTarget", json!({ "url": url }))?;
+            self.create_target(json!({ "url": url }))?;
         }
         // Last, so the browser is never left without a window
         let parameters = json!({ "targetId": extensions_page });
@@ -279,7 +292,11 @@ impl Starting {
 
 /// Starts the browser, returning once it answers over its pipe. The thread holding the pipe loads
 /// the extension when asked, serves every later load, and lasts as long as the browser does.
-pub(super) async fn launch(command: Command, extension_directory: &Path) -> Result<Starting> {
+pub(super) async fn launch(
+    command: Command,
+    extension_directory: &Path,
+    is_replacement: bool,
+) -> Result<Starting> {
     let mut command = command;
     command.args(PIPE_ARGUMENTS);
     let (child, pipe) = spawn(command)?;
@@ -293,6 +310,7 @@ pub(super) async fn launch(command: Command, extension_directory: &Path) -> Resu
             commands: pipe.commands,
             replies: BufReader::new(pipe.replies),
             last_id: 0,
+            is_replacement,
         };
         match conversation.prepare() {
             Ok(extensions_page) => {

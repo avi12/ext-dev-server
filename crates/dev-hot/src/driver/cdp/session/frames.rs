@@ -71,6 +71,7 @@ impl Session {
     pub(in crate::driver::cdp) async fn frame_worlds(
         &mut self,
         extension_name: &str,
+        origin: &str,
     ) -> Result<Vec<FrameWorlds>> {
         let result = self.call(Method::PageGetFrameTree, &NoParams {}).await?;
         let FrameTreeResult { frame_tree } = serde_json::from_value(result)?;
@@ -84,7 +85,7 @@ impl Session {
             for context in of_frame {
                 if context.aux_data.is_default {
                     frame.page = Some(context.id);
-                } else if context.is_content_script_of(extension_name) {
+                } else if context.is_content_script_of(extension_name, Some(origin)) {
                     // No answer: the context is gone, so there is no world to bring in line
                     let Some(is_linked) = self.value_in(LINKED_CHECK, context.id).await? else {
                         continue;

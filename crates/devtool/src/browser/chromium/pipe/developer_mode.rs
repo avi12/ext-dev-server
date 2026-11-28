@@ -36,7 +36,7 @@ impl Conversation {
     /// page's target, for the caller to close once another page keeps the window open.
     pub(super) fn open_extensions_page(&mut self) -> Result<String> {
         let parameters = json!({ "url": EXTENSIONS_URL, "background": true });
-        let created = self.call(None, "Target.createTarget", parameters)?;
+        let created = self.create_target(parameters)?;
         Ok(serde_json::from_value::<Created>(created)?.target_id)
     }
 
