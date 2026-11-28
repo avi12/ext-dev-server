@@ -4,6 +4,7 @@
 pub(in crate::driver::cdp) mod frames;
 pub(in crate::driver::cdp) mod handover;
 mod pages;
+mod theme;
 pub(in crate::driver::cdp) mod tracking;
 mod worker;
 

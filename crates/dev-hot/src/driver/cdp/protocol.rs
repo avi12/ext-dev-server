@@ -47,6 +47,12 @@ pub enum Method {
     /// Runs a script as each new document of the target starts.
     #[serde(rename = "Page.addScriptToEvaluateOnNewDocument")]
     PageAddScriptToEvaluateOnNewDocument,
+    /// Opens a page.
+    #[serde(rename = "Target.createTarget")]
+    TargetCreateTarget,
+    /// Closes the browser.
+    #[serde(rename = "Browser.close")]
+    BrowserClose,
 }
 
 /// The parameters of `DOMDebugger.getEventListeners`.
