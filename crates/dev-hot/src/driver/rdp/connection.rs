@@ -25,6 +25,9 @@ pub(super) struct Connection {
     stream: TcpStream,
     decoder: PacketDecoder,
     queue: VecDeque<Value>,
+    /// What each read fills. On the heap: as a local it sits in the future of every call waiting
+    /// on the socket, which overflows a debug build's main thread on Windows.
+    chunk: Box<[u8]>,
 }
 
 /// A reply comes from the actor the request went to and, unlike an event, carries no type.
@@ -40,6 +43,7 @@ impl Connection {
             stream: within(REPLY_TIMEOUT, "the RDP connection", connecting).await?,
             decoder: PacketDecoder::default(),
             queue: VecDeque::new(),
+            chunk: vec![0; READ_CHUNK_BYTES].into_boxed_slice(),
         };
         connection
             .wait_for(|packet| packet.get("from").and_then(Value::as_str) == Some(ROOT_ACTOR))
@@ -48,9 +52,9 @@ impl Connection {
     }
 
     async fn fill(&mut self, deadline: Instant) -> Result<()> {
-        let mut chunk = [0_u8; READ_CHUNK_BYTES];
-        let read = until(deadline, "an RDP packet", self.stream.read(&mut chunk)).await?;
-        let bytes = chunk.get(..read).unwrap_or_default();
+        let reading = self.stream.read(&mut self.chunk);
+        let read = until(deadline, "an RDP packet", reading).await?;
+        let bytes = self.chunk.get(..read).unwrap_or_default();
         if bytes.is_empty() {
             return Err(Error::Protocol("the RDP socket closed".to_owned()));
         }
@@ -116,7 +120,6 @@ impl Connection {
     /// Reads and drops whatever arrives until the peer closes the socket. It only wakes when
     /// something arrives, so holding it open costs nothing.
     pub(super) async fn drain_until_closed(mut self) {
-        let mut chunk = [0_u8; READ_CHUNK_BYTES];
-        while matches!(self.stream.read(&mut chunk).await, Ok(read) if read > 0) {}
+        while matches!(self.stream.read(&mut self.chunk).await, Ok(read) if read > 0) {}
     }
 }
