@@ -138,6 +138,11 @@ pub(crate) async fn launch(launch: Launch<'_>) -> Result<(Child, CdpClient)> {
             extension_directory.display()
         ));
     }
+    if !is_opera {
+        // The browser's own first window would show a new tab from before the extension was
+        // loaded; the start page opens the window instead
+        command.arg("--no-startup-window");
+    }
     if is_opera {
         // An Opera without the pipe's load command still sideloads from the command line
         command.arg(format!(
