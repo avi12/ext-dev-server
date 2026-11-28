@@ -35,8 +35,6 @@ pub(crate) const VOLUME_SCALE_PREF: &str = "media.volume_scale";
 pub(crate) const MUTED_VOLUME_SCALE: &str = "0.0";
 /// MV3 treats host permissions as optional; granting them lets the content scripts run.
 pub(crate) const GRANT_HOST_ACCESS_PREF: &str = "extensions.originControls.grantByDefault";
-/// Where automation tools attach.
-const MARIONETTE_PORT: u16 = 2829;
 /// Both halves of the Remote Agent: CDP and `BiDi`.
 const ACTIVE_REMOTE_PROTOCOLS: u8 = 3;
 
@@ -101,7 +99,7 @@ fn default_profile_path(ini: &str, data_directory: &Path) -> Option<PathBuf> {
 }
 
 /// `user.js` is merged into the prefs at every startup.
-fn user_prefs(gecko_id: &str, uuid: &str) -> Result<String> {
+fn user_prefs(gecko_id: &str, uuid: &str, marionette_port: u16) -> Result<String> {
     let uuids = serde_json::to_string(&BTreeMap::from([(gecko_id, uuid)]))?;
     let prefs: [(&str, Value); 14] = [
         ("extensions.webextensions.uuids", Value::String(uuids)),
@@ -110,7 +108,7 @@ fn user_prefs(gecko_id: &str, uuid: &str) -> Result<String> {
         ("devtools.debugger.remote-enabled", json!(true)),
         ("devtools.debugger.prompt-connection", json!(false)),
         ("devtools.chrome.enabled", json!(true)),
-        ("marionette.port", json!(MARIONETTE_PORT)),
+        ("marionette.port", json!(marionette_port)),
         ("marionette.log.level", json!("Fatal")),
         ("remote.active-protocols", json!(ACTIVE_REMOTE_PROTOCOLS)),
         ("app.update.auto", json!(false)),
@@ -124,7 +122,14 @@ fn user_prefs(gecko_id: &str, uuid: &str) -> Result<String> {
     }))
 }
 
-pub(crate) fn setup(profile: &Path, environment: &Environment, gecko_id: &str) -> Result<()> {
+/// Prepares the dev profile; `marionette_port` is the free port automation attaches to, so a
+/// second dev Firefox never collides with the first one's.
+pub(crate) fn setup(
+    profile: &Path,
+    environment: &Environment,
+    gecko_id: &str,
+    marionette_port: u16,
+) -> Result<()> {
     std::fs::create_dir_all(profile)?;
     for lock in PROFILE_LOCK_FILES {
         std::fs::remove_file(profile.join(lock)).ok();
@@ -141,7 +146,10 @@ pub(crate) fn setup(profile: &Path, environment: &Environment, gecko_id: &str) -
     let uuid = environment
         .get(EXTENSION_UUID_VARIABLE)
         .unwrap_or(DEFAULT_EXTENSION_UUID);
-    std::fs::write(profile.join("user.js"), user_prefs(gecko_id, uuid)?)?;
+    std::fs::write(
+        profile.join("user.js"),
+        user_prefs(gecko_id, uuid, marionette_port)?,
+    )?;
     Ok(())
 }
 
@@ -160,10 +168,11 @@ mod tests {
 
     #[test]
     fn the_uuid_pref_maps_the_gecko_id() -> Result<()> {
-        let prefs = user_prefs("a@b.c", "u")?;
+        let prefs = user_prefs("a@b.c", "u", 2830)?;
         assert!(prefs.starts_with(
             "user_pref(\"extensions.webextensions.uuids\", \"{\\\"a@b.c\\\":\\\"u\\\"}\");\n"
         ));
+        assert!(prefs.contains("user_pref(\"marionette.port\", 2830);\n"));
         Ok(())
     }
 }

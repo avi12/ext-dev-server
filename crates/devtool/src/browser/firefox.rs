@@ -21,6 +21,8 @@ use crate::profile::{self, Environment};
 
 const PREFERRED_DEBUGGER_PORT: u16 = 6000;
 const PREFERRED_REMOTE_AGENT_PORT: u16 = 9230;
+/// Where automation tools attach; the next free port when another dev Firefox holds it.
+const PREFERRED_MARIONETTE_PORT: u16 = 2829;
 /// Lets automation tools reach privileged pages, such as the extension's storage.
 const SYSTEM_ACCESS_VARIABLE: &str = "MOZ_REMOTE_ALLOW_SYSTEM_ACCESS";
 const MAC_BINARY: &str = "/Applications/Firefox.app/Contents/MacOS/firefox";
@@ -92,7 +94,8 @@ pub(crate) async fn launch(
         ..
     } = launch;
     let gecko_id = gecko_id(extension_directory)?;
-    profile::firefox::setup(profile_directory, environment, &gecko_id)?;
+    let marionette = claim_port(PREFERRED_MARIONETTE_PORT, "Firefox Marionette")?;
+    profile::firefox::setup(profile_directory, environment, &gecko_id, marionette.get())?;
     let port = claim_port(PREFERRED_DEBUGGER_PORT, "Firefox debugger")?;
     let mut command = Command::new(find_firefox(environment)?);
     command
