@@ -172,23 +172,23 @@ async fn update_tab(connection: &mut Connection, tab: &str, update: &PageUpdate)
 }
 
 /// A tab's web console evaluates in the page's own context regardless of the page's CSP. Tells
-/// whether the tab lacked the scripts and was handed them, or reloaded for a script that is never
-/// swapped.
+/// whether the tab lacked the scripts and was handed them, or was reloaded for a rebuilt script
+/// that is never swapped.
 async fn refresh_tab(
     connection: &mut Connection,
     tab: &str,
     refresh: &PageRefresh,
     url: &str,
 ) -> Result<bool> {
-    let console = tab_console(connection, tab).await?;
-    let stale = evaluate(connection, &console, &refresh.is_stale_expression()).await?;
-    if stale.get("result") != Some(&Value::Bool(true)) {
-        return Ok(false);
-    }
     if refresh.is_reloaded_on(url) {
         let reload = json!({ "to": tab, "type": "reloadDescriptor", "bypassCache": false });
         connection.request(reload).await?;
         return Ok(true);
+    }
+    let console = tab_console(connection, tab).await?;
+    let stale = evaluate(connection, &console, &refresh.is_stale_expression()).await?;
+    if stale.get("result") != Some(&Value::Bool(true)) {
+        return Ok(false);
     }
     let style_sheets = refresh.frame_scripts(top_frame(url), None).style_sheets;
     evaluate(

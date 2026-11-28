@@ -182,10 +182,14 @@ fn on_command(shared: &Arc<Shared>, command: Command) {
         Command::Reloaded(loaded) => {
             {
                 let mut state = shared.state();
-                state.loaded = loaded;
+                state.loaded = Arc::clone(&loaded);
                 state.swapped = None;
             }
-            tokio::spawn(reconcile::run(Arc::clone(shared), "the extension reloaded"));
+            tokio::spawn(reconcile::run(
+                Arc::clone(shared),
+                "the extension reloaded",
+                Some(loaded),
+            ));
         }
         Command::Registered(reply) => {
             reply.send(shared.state().registered.clone()).ok();
@@ -222,6 +226,7 @@ async fn run(
     tokio::spawn(reconcile::run(
         Arc::clone(&shared),
         "the dev server started",
+        None,
     ));
     loop {
         tokio::select! {

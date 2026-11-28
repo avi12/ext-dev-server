@@ -30,7 +30,8 @@ pub struct SwapConfig {
     pub replay_events: Vec<ReplayEvent>,
     /// Elements an old copy leaves on the page, removed before the new copy runs.
     pub cleanup_selectors: Vec<String>,
-    /// Content scripts that can't run twice in one document: a tab running one is reloaded.
+    /// Content scripts that can't run twice in one document: when one is rebuilt, the extension is
+    /// reloaded and then the tabs running it.
     pub reload_tabs_for: Vec<String>,
     /// Content scripts that run again in every open page after the background is swapped.
     pub rerun_after_background_swap: Vec<String>,

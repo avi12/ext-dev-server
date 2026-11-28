@@ -340,17 +340,12 @@ impl Session {
         outcome
     }
 
-    /// Reloads the tab at `url` unless its document already has the build; tells whether it did.
-    /// The browser starts the latest build in the new document.
-    pub(super) async fn reload_if_stale(url: &str, refresh: &PageRefresh) -> Result<bool> {
+    /// Reloads the tab at `url`, whose new document runs the extension's scripts as it loaded
+    /// them.
+    pub(super) async fn reload(url: &str) -> Result<()> {
         let mut session = Self::open(url).await?;
-        let stale = refresh.is_stale_expression();
-        let outcome = session.evaluated(&EvaluateParams::by_value(&stale)).await;
-        let is_stale = outcome.is_ok_and(|stale| stale.value == Some(Value::Bool(true)));
-        if is_stale {
-            session.call(Method::PageReload, &NoParams {}).await?;
-        }
+        let outcome = session.call(Method::PageReload, &NoParams {}).await;
         session.close().await;
-        Ok(is_stale)
+        outcome.map(|_reply| ())
     }
 }

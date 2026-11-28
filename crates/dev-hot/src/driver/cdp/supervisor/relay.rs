@@ -140,6 +140,7 @@ pub(super) fn on_binding_called(shared: &Arc<Shared>, session: &str, called: Bin
                     tokio::spawn(reconcile::run(
                         Arc::clone(shared),
                         "the extension's registered content scripts changed",
+                        None,
                     ));
                     return Ok(());
                 }
@@ -147,6 +148,7 @@ pub(super) fn on_binding_called(shared: &Arc<Shared>, session: &str, called: Bin
                     tokio::spawn(reconcile::run(
                         Arc::clone(shared),
                         "the extension's host access changed",
+                        None,
                     ));
                 }
                 emit(shared, &event)

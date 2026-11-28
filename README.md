@@ -89,7 +89,7 @@ By default a new copy of a content script simply runs, and the extension retires
 track-main-world = true      # the page's own world keeps a ledger of what each copy leaves running
 order = "new-first"          # "old-first" (default): release the old copy, then run the new one
 cleanup-selectors = ["[data-my-overlay]"]            # removed before the new copy runs
-reload-tabs-for = ["content-scripts/main-world.js"]  # never run twice: reload the tab instead
+reload-tabs-for = ["content-scripts/main-world.js"]  # never run twice: a rebuild of it reloads the extension, then the tabs running it
 rerun-after-background-swap = ["content-scripts/music.js"]  # run again once the background swaps
 fire-installed-event = false # skip the onInstalled ("update") a background swap fires (default true)
 injected-scripts = ["youtube-page.js"]  # scripts the extension injects itself (scripting.executeScript)

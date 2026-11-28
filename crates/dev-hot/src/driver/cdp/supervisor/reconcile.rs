@@ -106,7 +106,7 @@ async fn sync_target(
     outcome.map(|()| changed)
 }
 
-async fn reconcile(shared: &Shared) -> Result<usize> {
+async fn reconcile(shared: &Shared, reloading: Option<&PageRefresh>) -> Result<usize> {
     let (access, registered) = extension_state(shared).await?;
     // What a frame starts is the build that runs now, the swapped one once there is one
     let loaded = merge_registered(shared, registered)?;
@@ -121,7 +121,9 @@ async fn reconcile(shared: &Shared) -> Result<usize> {
         .into_iter()
         .filter_map(|(session, target_id)| {
             let target = targets.iter().find(|target| target.id.0 == target_id)?;
-            Some((session, target.debugger_url()?))
+            let is_reloading =
+                reloading.is_some_and(|refresh| refresh.is_reloaded_on(&target.url));
+            Some((session, target.debugger_url().filter(|_| !is_reloading)?))
         })
         .collect();
     let mut changed = 0;
@@ -143,10 +145,15 @@ async fn reconcile(shared: &Shared) -> Result<usize> {
     Ok(changed)
 }
 
-/// Brings every open frame in line, `reason` naming why for the log.
-pub(super) async fn run(shared: Arc<Shared>, reason: &'static str) {
+/// Brings every open frame in line, `reason` naming why for the log. The tabs `reloading` is
+/// about to reload are left to their new documents.
+pub(super) async fn run(
+    shared: Arc<Shared>,
+    reason: &'static str,
+    reloading: Option<Arc<PageRefresh>>,
+) {
     let _one_at_a_time = shared.reconciling.lock().await;
-    match reconcile(&shared).await {
+    match reconcile(&shared, reloading.as_deref()).await {
         Ok(0) => {}
         Ok(changed) => tracing::info!(
             "{reason} - brought {changed} open frame(s) in line with the content scripts"

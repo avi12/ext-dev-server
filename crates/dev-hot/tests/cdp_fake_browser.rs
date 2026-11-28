@@ -283,11 +283,10 @@ async fn a_tab_running_a_script_that_never_swaps_is_reloaded() -> Result<()> {
         reload_tabs_for: vec!["main.js".to_owned()],
         ..SwapSettings::default()
     };
-    assert_eq!(fake.client.refresh_pages(&scripts_refresh(swap)).await?, 1);
-    assert_eq!(
-        fake.calls(),
-        calls_of("tab", &["Page.reload", "Runtime.evaluate"])
-    );
+    let mut refresh = scripts_refresh(swap);
+    refresh.reload_files.insert("main.js".to_owned());
+    assert_eq!(fake.client.refresh_pages(&refresh).await?, 1);
+    assert_eq!(fake.calls(), calls_of("tab", &["Page.reload"]));
     Ok(())
 }
 

@@ -117,15 +117,19 @@ async fn apply_build<D: BrowserDriver>(
         running.hold(refresh).files(changed_files, removed_files);
         return Ok(Applied::Held { cause });
     }
+    let mut reloaded = refresh.clone();
+    reloaded.reload_files = changed_files
+        .iter()
+        .filter(|file| !removed_files.contains(file) && refresh.is_tab_reloading_script(file))
+        .cloned()
+        .collect();
     driver.intercept_loads(None);
-    running.pages.follow(refresh, true).await;
-    driver.reload_extension(refresh).await?;
-    running.manifest_stamp = refresh.manifest_stamp;
+    running.pages.follow(&reloaded, true).await;
+    driver.reload_extension(&reloaded).await?;
+    running.manifest_stamp = reloaded.manifest_stamp;
     running.swapped = None;
     // The reload orphans the open pages' isolated scripts, which can't be revived
-    let pages = driver
-        .refresh_pages(&pass.build.refresh.without_isolated())
-        .await?;
+    let pages = driver.refresh_pages(&reloaded.without_isolated()).await?;
     Ok(Applied::Reloaded { cause, pages })
 }
 

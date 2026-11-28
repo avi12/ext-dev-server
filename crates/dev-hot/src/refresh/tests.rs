@@ -162,12 +162,15 @@ fn injected_scripts_are_read_and_swap_like_page_scripts() -> Result<()> {
 }
 
 #[test]
-fn a_tab_is_reloaded_for_a_script_that_runs_in_it() -> Result<()> {
+fn a_tab_is_reloaded_only_for_a_rebuilt_script_that_runs_in_it() -> Result<()> {
     let swap = SwapSettings {
         reload_tabs_for: vec!["main.js".to_owned()],
         ..SwapSettings::default()
     };
-    let refresh = read_fixture_with(&fixture_manifest("1", &["storage"]), "run()", swap)?;
+    let mut refresh = read_fixture_with(&fixture_manifest("1", &["storage"]), "run()", swap)?;
+    assert!(!refresh.is_swappable("main.js", true, refresh.manifest_stamp));
+    assert!(!refresh.is_reloaded_on("https://a.b/watch"));
+    refresh.reload_files.insert("main.js".to_owned());
     assert!(refresh.is_reloaded_on("https://a.b/watch"));
     assert!(!refresh.is_reloaded_on("https://c.d/"));
     let plain = read_fixture(&fixture_manifest("1", &["storage"]))?;

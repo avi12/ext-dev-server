@@ -42,6 +42,9 @@ pub struct PageRefresh {
     pub injected_scripts: Vec<Script>,
     /// Scripts that run again in pages that already have this build, after a background swap.
     pub rerun_files: BTreeSet<String>,
+    /// The rebuilt scripts that are never swapped: the tabs running one are reloaded once the
+    /// extension has been.
+    pub reload_files: BTreeSet<String>,
     /// How the scripts are swapped.
     pub swap: Arc<SwapSettings>,
     /// The service worker, when the build has one.
@@ -278,10 +281,23 @@ impl PageRefresh {
                 .any(|script| script.file == file);
         let is_descriptive_manifest_change =
             file == MANIFEST_FILE && self.manifest_stamp == loaded_stamp;
+        // The browser runs the copy it loaded in a reloaded tab until the extension is reloaded
+        if self.is_tab_reloading_script(file) {
+            return false;
+        }
         is_page_file
             || self.is_extension_page_file(file)
             || is_descriptive_manifest_change
             || (is_extension_reachable && is_extension_file)
+    }
+
+    /// Whether `file` is a content script whose tabs are reloaded instead of swapped.
+    pub fn is_tab_reloading_script(&self, file: &str) -> bool {
+        self.swap.is_reloaded_for(file)
+            && self
+                .entries
+                .iter()
+                .any(|entry| entry.scripts.iter().any(|script| script == file))
     }
 
     /// Whether `file` is one of the extension's own pages or something one loads: the open pages
@@ -299,8 +315,8 @@ impl PageRefresh {
         }
     }
 
-    /// Whether a tab whose top frame is at `url` runs a script that is never swapped, so the tab is
-    /// reloaded instead.
+    /// Whether a tab whose top frame is at `url` runs one of the rebuilt scripts that are never
+    /// swapped, so the tab is reloaded.
     pub fn is_reloaded_on(&self, url: &str) -> bool {
         let frame = FrameUrl {
             url,
@@ -311,7 +327,7 @@ impl PageRefresh {
             let is_reloading = entry
                 .scripts
                 .iter()
-                .any(|file| self.swap.is_reloaded_for(file));
+                .any(|file| self.reload_files.contains(file));
             is_reloading && entry.is_on(frame)
         })
     }

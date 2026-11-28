@@ -140,8 +140,8 @@ impl CdpClient {
     }
 }
 
-/// A closed, vanished or silent page never fails the batch. A tab running a script that is never
-/// swapped is reloaded instead.
+/// A closed, vanished or silent page never fails the batch. A tab running a rebuilt script that
+/// is never swapped is reloaded instead.
 async fn refresh_target(target: CdpTarget, handover: Handover<'_>, extension_name: &str) -> bool {
     let Some(url) = target.debugger_url() else {
         return false;
@@ -154,7 +154,7 @@ async fn refresh_target(target: CdpTarget, handover: Handover<'_>, extension_nam
     };
     let refreshing = async {
         if is_reloaded {
-            return Session::reload_if_stale(url, handover.refresh).await;
+            return Session::reload(url).await.map(|()| true);
         }
         Session::refresh(url, handover, extension_name).await
     };
