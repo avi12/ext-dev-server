@@ -55,6 +55,29 @@ pub struct Answer {
     pub held_before: usize,
 }
 
+impl Answer {
+    /// The headers of the `206` carrying it, readable by the extension at `origin`.
+    pub(crate) fn response_headers(&self, origin: &str) -> [(&'static str, String); 8] {
+        let last = self.first + self.bytes.len().saturating_sub(1);
+        [
+            ("Content-Type", self.content_type.clone()),
+            ("Content-Length", self.bytes.len().to_string()),
+            (
+                "Content-Range",
+                format!("bytes {}-{last}/{}", self.first, self.total),
+            ),
+            ("Accept-Ranges", "bytes".to_owned()),
+            ("Access-Control-Allow-Origin", origin.to_owned()),
+            ("Access-Control-Allow-Credentials", "true".to_owned()),
+            (
+                "Access-Control-Expose-Headers",
+                "Content-Length, Content-Range".to_owned(),
+            ),
+            ("Cache-Control", "no-store".to_owned()),
+        ]
+    }
+}
+
 #[derive(Debug)]
 struct Entry {
     key: String,

@@ -75,7 +75,16 @@ impl Connection {
         &mut self,
         matches: impl Fn(&Value) -> bool + Send,
     ) -> Result<Value> {
-        let deadline = Instant::now() + REPLY_TIMEOUT;
+        self.wait_until(Instant::now() + REPLY_TIMEOUT, matches)
+            .await
+    }
+
+    /// The first packet that `matches`, before `deadline`.
+    pub(super) async fn wait_until(
+        &mut self,
+        deadline: Instant,
+        matches: impl Fn(&Value) -> bool + Send,
+    ) -> Result<Value> {
         loop {
             let found = self.queue.iter().position(&matches);
             if let Some(packet) = found.and_then(|index| self.queue.remove(index)) {

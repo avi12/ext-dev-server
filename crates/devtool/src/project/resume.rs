@@ -8,7 +8,7 @@ use serde::Deserialize;
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct ResumeConfig {
-    /// URL patterns (`*` and `?` wildcards) of the ranged downloads, Chromium only.
+    /// URL patterns (`*` and `?` wildcards) of the ranged downloads; not on Firefox for Android.
     pub urls: Vec<String>,
     /// The query parameters naming a download's content, whatever else its URL carries; without
     /// any, the whole URL names it.

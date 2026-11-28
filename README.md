@@ -84,12 +84,12 @@ The popup, options, new tab, side panel, offscreen documents and every other HTM
 ### Downloads that outlive a reload
 
 ```toml
-[resume]  # off unless urls names some; Chromium only
+[resume]  # off unless urls names some; not on Firefox for Android
 urls = ["https://*.googlevideo.com/videoplayback*"]
 identity = ["itag", "lmt", "clen", "dur", "xtags"]  # query parameters naming the content; none: the whole URL does
 ```
 
-The extension's own ranged `GET`s matching `urls` are held (`Fetch`) and answered by the dev server, which fetches each content over its own connection, from the first byte to the last, whether or not the extension is there. A reloaded extension that asks again, even with a freshly signed URL, gets its `206` from the bytes held, and a cut or refused upstream goes on from the byte it reached with the newest URL.
+The extension's own ranged `GET`s matching `urls` are held (`Fetch` on Chromium; on Firefox the parent process suspends the request and answers it with a replaced response, which needs a recent Firefox, seen working on 161) and answered by the dev server, which fetches each content over its own connection, from the first byte to the last, whether or not the extension is there. A reloaded extension that asks again, even with a freshly signed URL, gets its `206` from the bytes held, and a cut or refused upstream goes on from the byte it reached with the newest URL.
 
 The browser fetches the request itself when the server can't answer it: no single readable `Range`, an answer over 64 MiB, content over 512 MiB, a source that doesn't answer `206`, or a wait over a minute. Requests with a body (`POST`) are never carried, cookies are not added to the server's requests, so `[jobs]` still holds reloads while one runs. Everything is held in memory, up to 1 GiB, until the dev server stops.
 

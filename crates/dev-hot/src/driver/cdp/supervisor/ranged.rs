@@ -31,24 +31,8 @@ fn is_extension_request(headers: &[(String, String)], origin: &str) -> bool {
 }
 
 fn fulfillment(request_id: &str, origin: &str, answer: &Answer) -> Value {
-    let last = answer.first + answer.bytes.len().saturating_sub(1);
-    let headers = [
-        ("Content-Type", answer.content_type.clone()),
-        ("Content-Length", answer.bytes.len().to_string()),
-        (
-            "Content-Range",
-            format!("bytes {}-{last}/{}", answer.first, answer.total),
-        ),
-        ("Accept-Ranges", "bytes".to_owned()),
-        ("Access-Control-Allow-Origin", origin.to_owned()),
-        ("Access-Control-Allow-Credentials", "true".to_owned()),
-        (
-            "Access-Control-Expose-Headers",
-            "Content-Length, Content-Range".to_owned(),
-        ),
-        ("Cache-Control", "no-store".to_owned()),
-    ];
-    let headers: Vec<Value> = headers
+    let headers: Vec<Value> = answer
+        .response_headers(origin)
         .into_iter()
         .map(|(name, value)| json!({ "name": name, "value": value }))
         .collect();

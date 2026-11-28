@@ -3,6 +3,7 @@
 //! One connection serves one operation and is dropped afterwards.
 
 mod addon;
+mod carry;
 mod connection;
 mod hot;
 mod packet;
@@ -238,6 +239,9 @@ impl BrowserDriver for RdpClient {
     /// copies already there are released first and the tabs are marked as handed the build.
     async fn reload_extension(&self, loaded: &PageRefresh) -> Result<usize> {
         self.write_hot_scripts()?;
+        if let Err(error) = self.carry_downloads().await {
+            tracing::warn!("resume: downloads are left to the browser: {error}");
+        }
         let mut connection = Connection::open(self.port).await?;
         prepare_install(&mut connection, loaded).await?;
         let saved = self
