@@ -10,6 +10,12 @@ use std::time::Duration;
 
 use crate::pages::{PagePlan, PageUpdate};
 
+/// Ends the probe early while a download the extension started through the downloads API is being
+/// written: its `onChanged` listeners live in the background, so ending that would silence them.
+const OWN_DOWNLOADS: &str = r#"const api = globalThis.browser ?? globalThis.chrome;
+const downloads = await api?.downloads?.search({ state: "in_progress" }) ?? [];
+if (downloads.some(item => !item.paused && item.byExtensionId === api.runtime.id)) return true;"#;
+
 /// How often a held change asks whether the jobs ended.
 pub const DEFAULT_IDLE_CHECK: Duration = Duration::from_secs(2);
 /// How long a change is held at most before it is applied anyway, cutting the jobs off.
@@ -43,11 +49,12 @@ impl Default for JobSettings {
 }
 
 impl JobSettings {
-    /// The expression the browser evaluates, resolving to `true` exactly while a job runs.
+    /// The expression the browser evaluates, resolving to `true` exactly while a job runs: the
+    /// project's own, or a download the extension started.
     pub fn probe(&self) -> Option<String> {
         self.busy_when.as_ref().map(|busy_when| {
             format!(
-                "(async () => {{ const probe = ({busy_when}); \
+                "(async () => {{ {OWN_DOWNLOADS} const probe = ({busy_when}); \
                  return Boolean(await (typeof probe === \"function\" ? probe() : probe)); }})()"
             )
         })
@@ -89,7 +96,9 @@ mod tests {
             ..JobSettings::default()
         };
         let probe = settings.probe().unwrap_or_default();
-        assert!(probe.starts_with("(async () => { const probe = (async () => true);"));
+        assert!(probe.starts_with("(async () => { const api = "));
+        assert!(probe.contains(r#"search({ state: "in_progress" })"#));
+        assert!(probe.contains("const probe = (async () => true);"));
         assert!(probe.contains("await (typeof probe === \"function\" ? probe() : probe)"));
     }
 

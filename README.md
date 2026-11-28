@@ -92,6 +92,8 @@ The extension's own ranged `GET`s matching `urls` are held (`Fetch`) and answere
 
 The browser fetches the request itself when the server can't answer it: no single readable `Range`, an answer over 64 MiB, content over 512 MiB, a source that doesn't answer `206`, or a wait over a minute. Requests with a body (`POST`) are never carried, cookies are not added to the server's requests, so `[jobs]` still holds reloads while one runs. Everything is held in memory, up to 1 GiB, until the dev server stops.
 
+With a `[jobs]` hold, a download the extension started through `chrome.downloads` (not paused) counts as a running job too: its `onChanged` listeners live in the old background and cannot be restored, so the reload waits for the file. A reload forced by `max-hold-minutes` still keeps the download but loses those listeners.
+
 A reload that happens anyway (a job outran `max-hold-minutes`, or no `[jobs]` hold) can start the job again, in Chromium:
 
 ```toml
