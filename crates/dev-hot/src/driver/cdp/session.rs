@@ -34,6 +34,11 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 /// True in a content script context that still reaches its extension.
 const LINKED_CHECK: &str = "Boolean(globalThis.chrome?.runtime?.id)";
+/// What Chrome answers for a context its document's navigation destroyed.
+const GONE_CONTEXT_ERRORS: [&str; 2] = [
+    "Cannot find context with specified id",
+    "Execution context was destroyed",
+];
 const FUNCTION_PROTOTYPE: &str = "Function.prototype";
 const RELAY_RESET: &str = "globalThis.__devRelayReset?.()";
 /// Each scan of a page's heap takes seconds, so the fallback looks for the common observer alone.
@@ -69,6 +74,12 @@ impl Outcome {
         }
         Ok(result)
     }
+}
+
+fn is_gone_context(message: &str) -> bool {
+    GONE_CONTEXT_ERRORS
+        .iter()
+        .any(|gone| message.contains(gone))
 }
 
 /// One CDP session: a WebSocket to one target, a command counter and the contexts reported so far.
@@ -284,11 +295,16 @@ impl Session {
         Ok(())
     }
 
-    /// The value of `expression` in one context; a thrown exception is logged and yields nothing.
+    /// The value of `expression` in one context; a thrown exception is logged and yields nothing,
+    /// as does a context that is gone, whose new document gets its scripts as it loads.
     async fn value_in(&mut self, expression: &str, context_id: u64) -> Result<Option<Value>> {
         let parameters = EvaluateParams::in_context(expression, context_id);
         match self.evaluated(&parameters).await {
             Ok(result) => Ok(result.value),
+            Err(Error::Protocol(message)) if is_gone_context(&message) => {
+                tracing::debug!("a document left before a script ran in it: {message}");
+                Ok(None)
+            }
             Err(Error::Protocol(thrown)) => {
                 tracing::warn!("a swapped script threw: {thrown}");
                 Ok(None)

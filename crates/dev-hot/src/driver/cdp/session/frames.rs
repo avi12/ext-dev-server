@@ -85,10 +85,13 @@ impl Session {
                 if context.aux_data.is_default {
                     frame.page = Some(context.id);
                 } else if context.is_content_script_of(extension_name) {
-                    let is_linked = self.value_in(LINKED_CHECK, context.id).await?;
+                    // No answer: the context is gone, so there is no world to bring in line
+                    let Some(is_linked) = self.value_in(LINKED_CHECK, context.id).await? else {
+                        continue;
+                    };
                     frame
                         .extension
-                        .push((context.id, is_linked == Some(Value::Bool(true))));
+                        .push((context.id, is_linked == Value::Bool(true)));
                 }
             }
         }
