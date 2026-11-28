@@ -71,6 +71,10 @@ impl BrowserDriver for AndroidDriver {
         self.client.is_load_intercepted()
     }
 
+    fn is_reload_restarting_scripts(&self) -> bool {
+        self.client.is_reload_restarting_scripts()
+    }
+
     fn intercept_loads(&self, swapped: Option<Arc<PageRefresh>>) {
         self.client.intercept_loads(swapped);
     }

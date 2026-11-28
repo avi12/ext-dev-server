@@ -137,6 +137,10 @@ impl BrowserDriver for FakeDriver {
         true
     }
 
+    fn is_reload_restarting_scripts(&self) -> bool {
+        false
+    }
+
     fn intercept_loads(&self, swapped: Option<Arc<PageRefresh>>) {
         let state = if swapped.is_some() { "on" } else { "off" };
         self.log.push(format!("intercept {state}"));

@@ -276,6 +276,11 @@ impl BrowserDriver for RdpClient {
 
     fn intercept_loads(&self, _swapped: Option<Arc<PageRefresh>>) {}
 
+    /// A reinstall starts every content script in the open tabs.
+    fn is_reload_restarting_scripts(&self) -> bool {
+        true
+    }
+
     fn swap_background(
         &self,
         _background: &Script,

@@ -28,6 +28,10 @@ impl<D: BrowserDriver> BrowserDriver for ThemeDriver<D> {
         self.inner.is_load_intercepted()
     }
 
+    fn is_reload_restarting_scripts(&self) -> bool {
+        self.inner.is_reload_restarting_scripts()
+    }
+
     fn intercept_loads(&self, swapped: Option<Arc<PageRefresh>>) {
         self.inner.intercept_loads(swapped);
     }

@@ -187,6 +187,22 @@ fn a_tab_is_reloaded_only_for_a_rebuilt_script_that_runs_in_it() -> Result<()> {
 }
 
 #[test]
+fn a_reload_that_restarts_scripts_reloads_the_tabs_of_unchanged_never_swapped_ones() -> Result<()> {
+    let swap = SwapSettings {
+        reload_tabs_for: vec!["main.js".to_owned()],
+        ..SwapSettings::default()
+    };
+    let refresh = read_fixture_with(&fixture_manifest("1", &["storage"]), "run()", swap)?;
+    let other_files = ["bridge.js".to_owned()];
+    let url = "https://a.b/watch";
+    assert!(!refresh.for_reload(&other_files, false).is_reloaded_on(url));
+    assert!(refresh.for_reload(&other_files, true).is_reloaded_on(url));
+    let changed = ["main.js".to_owned()];
+    assert!(refresh.for_reload(&changed, false).is_reloaded_on(url));
+    Ok(())
+}
+
+#[test]
 fn registered_scripts_join_the_manifest_ones_and_replace_the_earlier_merge() -> Result<()> {
     let fixture = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
     let root =

@@ -33,6 +33,10 @@ pub trait BrowserDriver: Send + Sync {
     /// newly loaded pages.
     fn is_load_intercepted(&self) -> bool;
 
+    /// Whether reloading the extension starts its content scripts again in the documents already
+    /// open, where a never-swapped script would then run twice.
+    fn is_reload_restarting_scripts(&self) -> bool;
+
     /// Hands every page and background worker that starts from now on this build in place of the
     /// one the extension was loaded with, or lets them run the loaded one again.
     fn intercept_loads(&self, swapped: Option<Arc<PageRefresh>>);

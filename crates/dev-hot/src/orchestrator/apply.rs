@@ -118,12 +118,7 @@ async fn apply_build<D: BrowserDriver>(
         running.hold(refresh).files(changed_files, removed_files);
         return Ok(Applied::Held { cause });
     }
-    let mut reloaded = refresh.clone();
-    reloaded.reload_files = changed_files
-        .iter()
-        .filter(|file| !removed_files.contains(file) && refresh.is_tab_reloading_script(file))
-        .cloned()
-        .collect();
+    let reloaded = refresh.for_reload(changed_files, driver.is_reload_restarting_scripts());
     driver.intercept_loads(None);
     running.pages.follow(&reloaded, true).await;
     let started = driver.reload_extension(&reloaded).await?;

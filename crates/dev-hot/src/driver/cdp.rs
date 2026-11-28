@@ -219,6 +219,11 @@ impl BrowserDriver for CdpClient {
         self.supervisor.is_some()
     }
 
+    /// The open documents are left with the copies they had.
+    fn is_reload_restarting_scripts(&self) -> bool {
+        false
+    }
+
     fn intercept_loads(&self, swapped: Option<Arc<PageRefresh>>) {
         self.tell(Command::Swapped(swapped));
     }

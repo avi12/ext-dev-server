@@ -42,8 +42,7 @@ pub struct PageRefresh {
     pub injected_scripts: Vec<Script>,
     /// Scripts that run again in pages that already have this build, after a background swap.
     pub rerun_files: BTreeSet<String>,
-    /// The rebuilt scripts that are never swapped: the tabs running one are reloaded once the
-    /// extension has been.
+    /// The never-swapped scripts whose tabs are reloaded once the extension has been.
     pub reload_files: BTreeSet<String>,
     /// How the scripts are swapped.
     pub swap: Arc<SwapSettings>,
@@ -315,8 +314,27 @@ impl PageRefresh {
         }
     }
 
-    /// Whether a tab whose top frame is at `url` runs one of the rebuilt scripts that are never
-    /// swapped, so the tab is reloaded.
+    /// The same refresh for an extension reload that applies `changed_files`: the tabs running a
+    /// never-swapped script among them are reloaded after it, or, when the reload itself starts
+    /// every content script in the open tabs again, the tabs running any never-swapped script.
+    #[must_use]
+    pub fn for_reload(&self, changed_files: &[String], is_every_script_restarted: bool) -> Self {
+        let reload_files = self
+            .entries
+            .iter()
+            .flat_map(|entry| &entry.scripts)
+            .filter(|file| self.swap.is_reloaded_for(file))
+            .filter(|file| is_every_script_restarted || changed_files.contains(file))
+            .cloned()
+            .collect();
+        Self {
+            reload_files,
+            ..self.clone()
+        }
+    }
+
+    /// Whether a tab whose top frame is at `url` runs one of `reload_files`, so the tab is
+    /// reloaded.
     pub fn is_reloaded_on(&self, url: &str) -> bool {
         let frame = FrameUrl {
             url,
