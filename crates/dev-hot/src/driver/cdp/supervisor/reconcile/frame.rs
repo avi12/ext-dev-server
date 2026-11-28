@@ -1,0 +1,213 @@
+//! Starting and stopping the extension's scripts in one frame.
+
+use std::path::Path;
+
+use serde_json::json;
+
+use super::worlds::Worlds;
+use super::{Tab, Wanted};
+use crate::content_scripts::World;
+use crate::driver::cdp::session::frames::{FrameWorlds, WorldKind};
+use crate::driver::cdp::session::tracking::isolated_ledger;
+use crate::driver::cdp::session::Session;
+use crate::driver::cdp::supervisor::protocol::{CreatedWorld, EvaluationReply};
+use crate::driver::cdp::supervisor::relay::{self, PAGE_BINDING};
+use crate::driver::cdp::supervisor::{Relay, Shared};
+use crate::error::Result;
+use crate::refresh::PageRefresh;
+
+/// How WXT names a content script's "a newer copy started" event: `<id>:<entrypoint>:<event>`,
+/// the id being `undefined` in the page's own world.
+const STARTED_EVENT: &str = "wxt:content-script-started";
+const PAGE_WORLD_ID: &str = "undefined";
+const STOP_MESSAGE_ID: &str = "dev-server";
+
+/// Tells each of `files` a newer copy of it started, in the world it runs in.
+fn stop_expressions<'file>(
+    files: impl IntoIterator<Item = &'file str>,
+    world_id: &str,
+) -> Vec<String> {
+    files
+        .into_iter()
+        .filter_map(|file| Path::new(file).file_stem()?.to_str())
+        .map(|entrypoint| {
+            let event = format!("{world_id}:{entrypoint}:{STARTED_EVENT}");
+            let detail = json!({ "contentScriptName": entrypoint, "messageId": STOP_MESSAGE_ID });
+            format!(
+                "document.dispatchEvent(new CustomEvent({}, {{ detail: {detail} }}))",
+                json!(event)
+            )
+        })
+        .collect()
+}
+
+fn all_scripts(loaded: &PageRefresh, world: World) -> impl Iterator<Item = &str> {
+    loaded
+        .entries
+        .iter()
+        .filter(move |entry| entry.world == world)
+        .flat_map(|entry| entry.scripts.iter().map(String::as_str))
+}
+
+/// Evaluates in one context of a session of the browser-wide connection.
+async fn evaluate(shared: &Shared, session: &str, context_id: u64, expression: &str) -> Result<()> {
+    let params = json!({ "expression": expression, "contextId": context_id });
+    let reply = shared.call(session, "Runtime.evaluate", params).await?;
+    let reply: EvaluationReply = serde_json::from_value(reply)?;
+    if let Err(thrown) = reply.outcome() {
+        tracing::warn!("a relayed content script threw as it started: {thrown}");
+    }
+    Ok(())
+}
+
+/// Makes the frame's relayed world and starts the isolated scripts in it.
+async fn start_relayed(
+    shared: &Shared,
+    session: &str,
+    frame: &FrameWorlds,
+    loaded: &PageRefresh,
+    wanted: &Wanted<'_>,
+) -> Result<()> {
+    let params = json!({ "frameId": frame.frame_id, "worldName": shared.extension.name });
+    let reply = shared
+        .call(session, "Page.createIsolatedWorld", params)
+        .await?;
+    let CreatedWorld {
+        execution_context_id: context_id,
+    } = serde_json::from_value(reply)?;
+    let binding = json!({ "name": PAGE_BINDING, "executionContextId": context_id });
+    shared.call(session, "Runtime.addBinding", binding).await?;
+    shared.state().relays.push(Relay {
+        session: session.to_owned(),
+        frame_id: frame.frame_id.clone(),
+        context_id,
+    });
+    let extension = &shared.extension;
+    let shim = relay::page_shim(&extension.id, &extension.origin, &loaded.manifest)?;
+    evaluate(shared, session, context_id, &shim).await?;
+    let ledger = isolated_ledger(Some(&extension.origin), loaded)?;
+    evaluate(shared, session, context_id, &ledger).await?;
+    // The world shares the document, so its stylesheets apply to the page
+    let styles = loaded.style_expression_for(&wanted.style_sheets)?;
+    evaluate(shared, session, context_id, &styles).await?;
+    for source in wanted
+        .isolated
+        .iter()
+        .filter_map(|file| loaded.script_source(file))
+    {
+        evaluate(shared, session, context_id, source).await?;
+    }
+    Ok(())
+}
+
+/// Stops what serves a frame whose host access is gone: its live isolated worlds and its page
+/// scripts. Each stopped world is remembered, so it is neither stopped twice nor counted as serving.
+pub(super) async fn stop_frame(
+    shared: &Shared,
+    tab: &Tab<'_>,
+    inspector: &mut Session,
+    frame: &Worlds<'_>,
+) -> Result<()> {
+    let extension_id = shared.extension.id.as_str();
+    let isolated_stops = stop_expressions(all_scripts(tab.loaded, World::Isolated), extension_id);
+    for &context_id in &frame.live {
+        inspector
+            .shut_down_world(context_id, &isolated_stops, WorldKind::Linked)
+            .await?;
+    }
+    // A relayed world stays, its link open, so the scripts can start in it again
+    if let Some(relay) = &frame.relay {
+        inspector
+            .shut_down_world(relay.context_id, &isolated_stops, WorldKind::Linked)
+            .await?;
+        evaluate(
+            shared,
+            tab.session,
+            relay.context_id,
+            relay::RESET_EXPRESSION,
+        )
+        .await?;
+    }
+    if !frame.is_page_stopped {
+        let page_stops = stop_expressions(all_scripts(tab.loaded, World::Main), PAGE_WORLD_ID);
+        inspector
+            .shut_down_world(frame.page, &page_stops, WorldKind::Page)
+            .await?;
+    }
+    let mut state = shared.state();
+    let relayed = frame.relay.as_ref().map(|relay| relay.context_id);
+    let stopped = frame
+        .live
+        .iter()
+        .copied()
+        .chain(relayed)
+        .chain([frame.page]);
+    state
+        .stopped
+        .extend(stopped.map(|context_id| (tab.session.to_owned(), context_id)));
+    Ok(())
+}
+
+/// Starts the scripts a frame should run: in a world of it that reaches the extension and was only
+/// stopped, else in a relayed one, after its cut-off copies are shut down. The page scripts run
+/// again where the dev server stopped them, or where the extension never ran.
+pub(super) async fn start_frame(
+    shared: &Shared,
+    tab: &Tab<'_>,
+    inspector: &mut Session,
+    frame: &Worlds<'_>,
+    wanted: &Wanted<'_>,
+) -> Result<()> {
+    let loaded = tab.loaded;
+    if let Some(&context_id) = frame.stopped_linked.first() {
+        let ledger = isolated_ledger(Some(&shared.extension.origin), loaded)?;
+        inspector.run_in(context_id, &ledger).await?;
+        inspector
+            .run_in(
+                context_id,
+                &loaded.style_expression_for(&wanted.style_sheets)?,
+            )
+            .await?;
+        for source in wanted
+            .isolated
+            .iter()
+            .filter_map(|file| loaded.script_source(file))
+        {
+            inspector.run_in(context_id, source).await?;
+        }
+        shared
+            .state()
+            .stopped
+            .remove(&(tab.session.to_owned(), context_id));
+    } else {
+        let extension_id = shared.extension.id.as_str();
+        let isolated_stops = stop_expressions(all_scripts(loaded, World::Isolated), extension_id);
+        for &context_id in &frame.cut_off {
+            inspector
+                .shut_down_world(context_id, &isolated_stops, WorldKind::CutOff)
+                .await?;
+        }
+        shared.state().stopped.extend(
+            frame
+                .cut_off
+                .iter()
+                .map(|&context_id| (tab.session.to_owned(), context_id)),
+        );
+        start_relayed(shared, tab.session, frame.frame, loaded, wanted).await?;
+    }
+    let is_page_due = frame.is_page_stopped || frame.frame.extension.is_empty();
+    if is_page_due {
+        for source in wanted
+            .page
+            .iter()
+            .filter_map(|file| loaded.script_source(file))
+        {
+            inspector.run_in(frame.page, source).await?;
+        }
+        shared
+            .state()
+            .stopped
+            .remove(&(tab.session.to_owned(), frame.page));
+    }
+    Ok(())
+}
