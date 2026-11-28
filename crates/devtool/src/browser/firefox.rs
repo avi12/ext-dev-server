@@ -30,26 +30,34 @@ const LINUX_BINARY: &str = "firefox";
 const WINDOWS_BINARY_PATH: &str = "Mozilla Firefox/firefox.exe";
 const PROGRAM_FILES_VARIABLES: [&str; 2] = ["ProgramFiles", "ProgramFiles(x86)"];
 
+/// Names an extension whose manifest gives Firefox no id: Firefox makes one up for a temporary
+/// add-on, and this stands in for it in the dev server's own folders and prefs.
+const UNNAMED_ADDON_ID: &str = "extension@ext-dev-server";
+
 #[derive(Deserialize)]
 struct Manifest {
-    browser_specific_settings: BrowserSettings,
+    browser_specific_settings: Option<BrowserSettings>,
 }
 
 #[derive(Deserialize)]
 struct BrowserSettings {
-    gecko: Gecko,
+    gecko: Option<Gecko>,
 }
 
 #[derive(Deserialize)]
 struct Gecko {
-    id: String,
+    id: Option<String>,
 }
 
-/// The add-on id the built manifest gives Firefox.
+/// The add-on id the built manifest gives Firefox, or a stand-in when it gives none.
 pub(crate) fn gecko_id(extension_directory: &Path) -> Result<String> {
     let manifest = std::fs::read_to_string(extension_directory.join(MANIFEST_FILE))?;
     let manifest: Manifest = serde_json::from_str(&manifest)?;
-    Ok(manifest.browser_specific_settings.gecko.id)
+    let id = manifest
+        .browser_specific_settings
+        .and_then(|settings| settings.gecko)
+        .and_then(|gecko| gecko.id);
+    Ok(id.unwrap_or_else(|| UNNAMED_ADDON_ID.to_owned()))
 }
 
 fn find_firefox(environment: &Environment) -> Result<PathBuf> {
