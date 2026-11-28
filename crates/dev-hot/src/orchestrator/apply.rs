@@ -126,11 +126,11 @@ async fn apply_build<D: BrowserDriver>(
         .collect();
     driver.intercept_loads(None);
     running.pages.follow(&reloaded, true).await;
-    driver.reload_extension(&reloaded).await?;
+    let started = driver.reload_extension(&reloaded).await?;
     running.manifest_stamp = reloaded.manifest_stamp;
     running.swapped = None;
     // The reload orphans the open pages' isolated scripts, which can't be revived
-    let pages = driver.refresh_pages(&reloaded.without_isolated()).await?;
+    let pages = started + driver.refresh_pages(&reloaded.without_isolated()).await?;
     Ok(Applied::Reloaded { cause, pages })
 }
 

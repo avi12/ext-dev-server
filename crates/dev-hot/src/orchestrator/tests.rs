@@ -171,9 +171,12 @@ impl BrowserDriver for FakeDriver {
         ready(Ok(true))
     }
 
-    fn reload_extension(&self, _loaded: &PageRefresh) -> impl Future<Output = Result<()>> + Send {
+    fn reload_extension(
+        &self,
+        _loaded: &PageRefresh,
+    ) -> impl Future<Output = Result<usize>> + Send {
         self.log.push("reload extension");
-        ready(Ok(()))
+        ready(Ok(0))
     }
 
     fn repaint_theme(&self, _theme: &PageRefresh) -> impl Future<Output = Result<()>> + Send {
@@ -380,7 +383,10 @@ async fn a_running_job_holds_the_background_swap_until_it_ends() {
         "intercept on",
         "swap pages, 1 isolated, rerun bridge.js",
     ];
-    assert_eq!(run_busy(outcome, &[Some(true), Some(true), Some(false)]).await, expected);
+    assert_eq!(
+        run_busy(outcome, &[Some(true), Some(true), Some(false)]).await,
+        expected
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -397,7 +403,10 @@ async fn a_running_job_holds_the_extension_reload_until_it_ends() {
         "reload extension",
         "swap pages, 0 isolated",
     ];
-    assert_eq!(run_busy(manifest, &[Some(true), Some(false)]).await, expected);
+    assert_eq!(
+        run_busy(manifest, &[Some(true), Some(false)]).await,
+        expected
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -407,7 +416,10 @@ async fn a_running_job_holds_the_pages_it_runs_in() {
         manifest_stamp: LOADED_MANIFEST + 1,
     };
     let expected = ["build", "busy", "idle", "update extension pages popup.html"];
-    assert_eq!(run_busy(rebuilt_popup, &[Some(true), Some(false)]).await, expected);
+    assert_eq!(
+        run_busy(rebuilt_popup, &[Some(true), Some(false)]).await,
+        expected
+    );
 }
 
 #[tokio::test(start_paused = true)]

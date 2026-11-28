@@ -55,8 +55,8 @@ pub trait BrowserDriver: Send + Sync {
     fn redraw_icon(&self) -> impl Future<Output = Result<bool>> + Send;
 
     /// Loads the freshly built extension into the browser, which then runs `loaded`, and links the
-    /// open tabs to it again.
-    fn reload_extension(&self, loaded: &PageRefresh) -> impl Future<Output = Result<()>> + Send;
+    /// open tabs to it again; returns how many open pages the load itself started the scripts in.
+    fn reload_extension(&self, loaded: &PageRefresh) -> impl Future<Output = Result<usize>> + Send;
 
     /// Evaluates the rebuilt scripts into every open page the content scripts run on that has not
     /// had them yet, without reloading it; returns how many pages were handed them.

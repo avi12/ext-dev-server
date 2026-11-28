@@ -277,7 +277,7 @@ impl BrowserDriver for RdpClient {
     /// Installing an installed temporary add-on again is how Firefox reloads it. Firefox then
     /// starts the content scripts in every open tab itself, the page's own world included, so the
     /// copies already there are released first and the tabs are marked as handed the build.
-    async fn reload_extension(&self, loaded: &PageRefresh) -> Result<()> {
+    async fn reload_extension(&self, loaded: &PageRefresh) -> Result<usize> {
         let mut connection = Connection::open(self.port).await?;
         prepare_install(&mut connection, loaded).await?;
         let directory = self.extension_directory.to_string_lossy();
@@ -288,7 +288,7 @@ impl BrowserDriver for RdpClient {
     /// Firefox applies a static theme as it installs it, and installing it again replaces the
     /// running one in place.
     async fn repaint_theme(&self, theme: &PageRefresh) -> Result<()> {
-        self.reload_extension(theme).await
+        self.reload_extension(theme).await.map(|_pages| ())
     }
 
     async fn refresh_pages(&self, refresh: &PageRefresh) -> Result<usize> {

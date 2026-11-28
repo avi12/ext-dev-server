@@ -223,23 +223,25 @@ pub(super) async fn prepare_install(
 pub(super) async fn mark_installed(
     connection: &mut Connection,
     loaded: &PageRefresh,
-) -> Result<()> {
+) -> Result<usize> {
     if loaded.matches.is_empty() {
-        return Ok(());
+        return Ok(0);
     }
     let mark = loaded.installed_mark_expression();
-    for (tab, _url) in matching_tabs(connection, loaded).await? {
+    let mut marked = 0;
+    for (tab, url) in matching_tabs(connection, loaded).await? {
         let marking = async {
             let console = tab_console(connection, &tab).await?;
             evaluate(connection, &console, &mark).await
         };
         match timeout(PAGE_REFRESH_TIMEOUT, marking).await {
-            Ok(Ok(_marked)) => {}
+            // A tab about to be reloaded is counted then
+            Ok(Ok(_marked)) => marked += usize::from(!loaded.is_reloaded_on(&url)),
             Ok(Err(error)) => tracing::warn!("RDP mark of a tab skipped: {error}"),
             Err(_elapsed) => tracing::warn!("a tab stopped answering"),
         }
     }
-    Ok(())
+    Ok(marked)
 }
 
 /// The scripts the page's own world is handed: the manifest's, and those the extension injected

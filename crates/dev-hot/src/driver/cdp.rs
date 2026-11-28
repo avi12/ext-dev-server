@@ -246,20 +246,20 @@ impl BrowserDriver for CdpClient {
     /// A reload that lands while the previous reload's service worker is still registering fails
     /// that registration and leaves the extension with no background at all, so each reload waits
     /// for a fresh worker and retries without one.
-    async fn reload_extension(&self, loaded: &PageRefresh) -> Result<()> {
+    async fn reload_extension(&self, loaded: &PageRefresh) -> Result<usize> {
         for attempt in 1..=BACKGROUND_START_ATTEMPTS {
             let previous = self.background_worker_ids().await;
             self.loader.load().await?;
             if self.is_new_worker_started(&previous).await {
                 // The open tabs are cut off from the reloaded extension until they are relinked
                 self.tell(Command::Reloaded(Arc::new(loaded.clone())));
-                return Ok(());
+                return Ok(0);
             }
             tracing::info!(
                 "The extension's background didn't start (attempt {attempt}/{BACKGROUND_START_ATTEMPTS})"
             );
         }
-        Ok(())
+        Ok(0)
     }
 
     /// Loading a theme again has Chromium build its theme pack afresh from the new files; a theme

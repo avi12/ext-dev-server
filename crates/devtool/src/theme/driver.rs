@@ -48,7 +48,7 @@ impl<D: BrowserDriver> BrowserDriver for ThemeDriver<D> {
         self.inner.redraw_icon().await
     }
 
-    async fn reload_extension(&self, loaded: &PageRefresh) -> dev_hot::Result<()> {
+    async fn reload_extension(&self, loaded: &PageRefresh) -> dev_hot::Result<usize> {
         self.inner.reload_extension(loaded).await
     }
 
