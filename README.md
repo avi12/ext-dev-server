@@ -87,11 +87,14 @@ The popup, options, new tab, side panel, offscreen documents and every other HTM
 [resume]  # off unless urls names some; Chromium only
 urls = ["https://*.googlevideo.com/videoplayback*"]
 identity = ["itag", "lmt", "clen", "dur", "xtags"]  # query parameters naming the content; none: the whole URL does
+sabr = ["https://*.googlevideo.com/videoplayback*"]  # SABR POSTs whose media segments are kept
 ```
 
 The extension's own ranged `GET`s matching `urls` are held (`Fetch`) and answered by the dev server, which fetches each content over its own connection, from the first byte to the last, whether or not the extension is there. A reloaded extension that asks again, even with a freshly signed URL, gets its `206` from the bytes held, and a cut or refused upstream goes on from the byte it reached with the newest URL.
 
-The browser fetches the request itself when the server can't answer it: no single readable `Range`, an answer over 64 MiB, content over 512 MiB, a source that doesn't answer `206`, or a wait over a minute. Requests with a body (`POST`) are never carried, cookies are not added to the server's requests, so `[jobs]` still holds reloads while one runs. Everything is held in memory, up to 1 GiB, until the dev server stops.
+The browser fetches the request itself when the server can't answer it: no single readable `Range`, an answer over 64 MiB, content over 512 MiB, a source that doesn't answer `206`, or a wait over a minute. The server makes no request with a body (`POST`) itself and adds no cookies to its requests, so `[jobs]` still holds reloads while one runs. Everything is held in memory, up to 1 GiB, until the dev server stops.
+
+`sabr` keeps the media of `YouTube`'s `POST` streaming (SABR, `application/vnd.yt-ump`), Chromium only. The browser still makes every request it needs; the dev server reads the extension's responses on their way back and keeps each whole segment by format (`itag`, last-modified time, `xtags`). A request claiming to hold less than is kept, as a job started again after a reload does, is answered with the format's description and the segments that follow, about 8 MiB per format at a time, until the kept ones run out; the next request goes to the server, which carries on from there. Up to another 1 GiB is held; a format larger than that keeps its first segments. A response reaches the extension only once its body is complete, so name `sabr` URLs only for extensions that read whole responses (a download), not for live playback.
 
 With a `[jobs]` hold, a download the extension started through `chrome.downloads` (not paused) counts as a running job too: its `onChanged` listeners live in the old background and cannot be restored, so the reload waits for the file. A reload forced by `max-hold-minutes` still keeps the download but loses those listeners.
 
