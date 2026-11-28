@@ -102,29 +102,45 @@ async fn list_processes() -> Result<Vec<RunningProcess>> {
     Ok(parse_windows_listing(&listing))
 }
 
-/// A process that already ended is no failure.
-async fn terminate(pid: u32) {
-    let pid = pid.to_string();
+async fn terminate(pid: u32) -> std::result::Result<(), String> {
+    let id = pid.to_string();
     let invocation = if cfg!(windows) {
-        Invocation::new("taskkill").args(["/PID", &pid, "/F"])
+        Invocation::new("taskkill").args(["/PID", &id, "/F"])
     } else {
-        Invocation::new("kill").args(["-TERM", &pid])
+        Invocation::new("kill").args(["-TERM", &id])
     };
-    if let Err(error) = invocation.capture_checked().await {
-        tracing::debug!("could not stop process {pid}: {error}");
+    match invocation.capture_checked().await {
+        Ok(_) => Ok(()),
+        Err(error) => Err(error.to_string()),
     }
 }
 
-/// Stops the browsers left over on `profile` from an earlier session.
-pub(crate) async fn stop_on_profile(profile: &Path) -> Result<()> {
-    let pids = pids_on_profile(
+async fn running_on_profile(profile: &Path) -> Result<Vec<u32>> {
+    Ok(pids_on_profile(
         &list_processes().await?,
         &profile.display().to_string(),
         cfg!(windows),
         std::process::id(),
-    );
-    for pid in pids {
-        terminate(pid).await;
+    ))
+}
+
+/// Stops the browsers left over on `profile` from an earlier session.
+pub(crate) async fn stop_on_profile(profile: &Path) -> Result<()> {
+    let mut failures = Vec::new();
+    for pid in running_on_profile(profile).await? {
+        if let Err(error) = terminate(pid).await {
+            failures.push((pid, error));
+        }
+    }
+    if failures.is_empty() {
+        return Ok(());
+    }
+    // A browser's child processes end with it, often before their own turn: that is no failure
+    let still_running = running_on_profile(profile).await?;
+    for (pid, error) in failures {
+        if still_running.contains(&pid) {
+            tracing::debug!("could not stop process {pid}: {error}");
+        }
     }
     Ok(())
 }
