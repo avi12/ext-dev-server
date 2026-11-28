@@ -182,13 +182,20 @@ The app's own profile is used, nothing is cloned. For the session the server set
 
 ## Themes
 
-A theme (a manifest `theme` key and its images, no code) repaints live on every rebuild, with no restart and no tab closing:
+A theme (a manifest `theme` key and its images, no code) repaints live on every rebuild, with no restart and no tab closing. An invalid theme is reported and the browser keeps the one it shows:
 
 | Browser | How |
 | --- | --- |
-| Chrome, Edge | The theme is loaded again over the debugging pipe, which rebuilds its theme pack and repaints every window. The browser starts with every other extension off (`--disable-extensions-except`), since a theme installed in the real profile the dev profile is seeded from would otherwise be put back over the developed one moments after each repaint. On Windows (`repaint = "native"`, the default) a repaint library is then signalled inside the browser: it hands every window of that browser the notifications Windows sends on a system theme change, so the browser's own theme-change handling repaints. It calls no browser function by address, so it works on any build |
+| Chrome, Edge | The theme is loaded again over the debugging pipe, which rebuilds its theme pack and repaints every window. The repaint is confirmed (see below), and a browser that fails it is replaced. The browser starts with every other extension off (`--disable-extensions-except`), since a theme installed in the real profile the dev profile is seeded from would otherwise be put back over the developed one moments after each repaint. On Windows (`repaint = "native"`, the default) a repaint library is then signalled inside the browser: it hands every window of that browser the notifications Windows sends on a system theme change, so the browser's own theme-change handling repaints. It calls no browser function by address, so it works on any build |
 | Firefox | The add-on is installed again, which replaces the running theme in place |
 | Opera, Firefox for Android | Refused up front: neither can apply extension themes |
+
+On Chrome and Edge each rebuild goes through these steps:
+
+1. The built theme is checked: the manifest parses, colors and tints are well formed and every image is a PNG or JPEG file. An invalid theme (to this check or to the browser's own) is never a reason to relaunch
+2. It is loaded into the running browser
+3. The repaint counts once the browser has written a new theme pack beside the theme and its colors stylesheet (`chrome://theme/colors.css`, read in a background tab that closes again) names the theme's opaque `frame`, `toolbar` and `ntp_background` colors
+4. Otherwise the browser the server launched is closed and launched again on the new theme, with its tabs reopened
 
 The repaint library (`crates/theme-native`) is built on first use into the server's own target folder and loaded only into the browser process the server launched, confirmed by its process id and its dev profile in the system's process listing. Each load is a fresh copy under `user-profiles/theme-native/` named after a session token, and its events carry that token and the browser's process id, so nothing reaches another browser. A rebuilt library is swapped in by unloading the old copy (bounded wait) and loading a new one.
 
