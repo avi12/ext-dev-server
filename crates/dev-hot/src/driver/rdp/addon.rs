@@ -17,6 +17,8 @@ const MANIFEST_FILE_NAME: &str = "manifest.json";
 const FRAME_TARGETS: &str = "frame";
 const TARGET_AVAILABLE_TYPE: &str = "target-available-form";
 const EXTENSION_SCHEME: &str = "moz-extension://";
+/// The page Firefox makes for `background.scripts`.
+const GENERATED_BACKGROUND_PAGE: &str = "/_generated_background_page.html";
 
 /// One of the add-on's live documents.
 struct Document {
@@ -54,8 +56,8 @@ pub(super) async fn extension_origin(connection: &mut Connection) -> Result<Opti
     Ok(addon.as_ref().and_then(origin_of).map(str::to_owned))
 }
 
-/// The add-on's documents. Its watcher announces each of them before it answers `watchTargets`,
-/// the background page first, since the add-on starts with it.
+/// The add-on's documents, the background page first. Its watcher announces each of them before it
+/// answers `watchTargets`.
 async fn documents(connection: &mut Connection, addon: &Value) -> Result<Vec<Document>> {
     let Some(actor) = field(addon, "actor") else {
         return Ok(Vec::new());
@@ -82,6 +84,8 @@ async fn documents(connection: &mut Connection, addon: &Value) -> Result<Vec<Doc
             documents.push(Document { url, console });
         }
     }
+    // An open tab can be announced before the background
+    documents.sort_by_key(|document| !document.url.ends_with(GENERATED_BACKGROUND_PAGE));
     Ok(documents)
 }
 
