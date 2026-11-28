@@ -394,11 +394,28 @@ fn merge_registered(
         .unwrap_or_else(|| Arc::clone(&state.loaded)))
 }
 
-async fn reconcile(shared: &Shared) -> Result<usize> {
+/// The host access the extension holds and the content scripts it registered at runtime. An
+/// extension with no background has nothing to ask and can register nothing, so it is taken to
+/// hold what its content scripts match.
+async fn extension_state(shared: &Shared) -> Result<(HostAccess, Vec<ContentScriptEntry>)> {
+    let unasked = {
+        let state = shared.state();
+        let loaded = &state.loaded;
+        loaded.background.is_none().then(|| HostAccess {
+            origins: loaded.matches.clone(),
+        })
+    };
+    if let Some(access) = unasked {
+        return Ok((access, Vec::new()));
+    }
     let read = relay::in_worker(shared, EXTENSION_STATE)
         .await?
         .map_err(Error::Protocol)?;
-    let (access, registered): (HostAccess, Vec<ContentScriptEntry>) = serde_json::from_value(read)?;
+    Ok(serde_json::from_value(read)?)
+}
+
+async fn reconcile(shared: &Shared) -> Result<usize> {
+    let (access, registered) = extension_state(shared).await?;
     // What a frame starts is the build that runs now, the swapped one once there is one
     let loaded = merge_registered(shared, registered)?;
     let documents = {
