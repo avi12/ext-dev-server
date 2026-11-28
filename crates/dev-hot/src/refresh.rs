@@ -332,6 +332,13 @@ impl PageRefresh {
         })
     }
 
+    /// The page the extension shows in place of the browser's new tab, if any.
+    pub fn new_tab_page(&self) -> Option<&str> {
+        self.manifest
+            .pointer("/chrome_url_overrides/newtab")
+            .and_then(Value::as_str)
+    }
+
     /// Whether the content scripts run on `url`.
     pub fn is_matching(&self, url: &str) -> bool {
         self.matches

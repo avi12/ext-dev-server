@@ -95,6 +95,29 @@ impl CdpClient {
         Ok(serde_json::from_str(&list)?)
     }
 
+    /// The open tabs showing the page `loaded` overrides the new tab with.
+    async fn overridden_new_tabs(&self, loaded: &PageRefresh) -> Vec<CdpTarget> {
+        if loaded.new_tab_page().is_none() {
+            return Vec::new();
+        }
+        let targets = self.list_targets().await.unwrap_or_default();
+        targets.into_iter().filter(CdpTarget::is_new_tab).collect()
+    }
+
+    /// Opens the new tab page again in `tabs`, which a reload leaves on the browser's own.
+    async fn reopen_new_tabs(&self, tabs: &[CdpTarget]) {
+        for tab in tabs {
+            let Some(url) = tab.debugger_url() else {
+                continue;
+            };
+            match timeout(PAGE_REFRESH_TIMEOUT, Session::navigate(url, &tab.url)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => tracing::warn!("a new tab was not opened again: {error}"),
+                Err(_elapsed) => tracing::warn!("a new tab stopped answering"),
+            }
+        }
+    }
+
     async fn background_worker_ids(&self) -> Vec<TargetId> {
         let targets = self.list_targets().await.unwrap_or_default();
         targets
@@ -247,12 +270,14 @@ impl BrowserDriver for CdpClient {
     /// that registration and leaves the extension with no background at all, so each reload waits
     /// for a fresh worker and retries without one.
     async fn reload_extension(&self, loaded: &PageRefresh) -> Result<usize> {
+        let new_tabs = self.overridden_new_tabs(loaded).await;
         for attempt in 1..=BACKGROUND_START_ATTEMPTS {
             let previous = self.background_worker_ids().await;
             self.loader.load().await?;
             if self.is_new_worker_started(&previous).await {
                 // The open tabs are cut off from the reloaded extension until they are relinked
                 self.tell(Command::Reloaded(Arc::new(loaded.clone())));
+                self.reopen_new_tabs(&new_tabs).await;
                 return Ok(0);
             }
             tracing::info!(

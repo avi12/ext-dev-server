@@ -26,6 +26,9 @@ pub enum Method {
     /// Reloads a tab.
     #[serde(rename = "Page.reload")]
     PageReload,
+    /// Takes a tab to an address.
+    #[serde(rename = "Page.navigate")]
+    PageNavigate,
     /// Every live object with a prototype, as an array.
     #[serde(rename = "Runtime.queryObjects")]
     RuntimeQueryObjects,
@@ -152,6 +155,13 @@ pub struct RemoteObject {
     pub value: Option<Value>,
     /// The handle, when it was asked for by reference.
     pub object_id: Option<String>,
+}
+
+/// The parameters of `Page.navigate`.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct NavigateParams<'request> {
+    /// Where the tab goes.
+    pub url: &'request str,
 }
 
 /// A command with no parameters.

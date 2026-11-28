@@ -22,8 +22,8 @@ use crate::content_scripts::FrameUrl;
 use crate::driver::cdp::protocol::{
     encode_command, CallArgument, CallFunctionParams, ContextCreated, EvaluateParams,
     EventListeners, EventListenersParams, ExecutionContext, Frame, FrameTree, FrameTreeResult,
-    Incoming, Method, NoParams, ObjectGroupParams, QueriedObjects, QueryObjectsParams,
-    RemoteObject, CONTEXT_CREATED_EVENT,
+    Incoming, Method, NavigateParams, NoParams, ObjectGroupParams, QueriedObjects,
+    QueryObjectsParams, RemoteObject, CONTEXT_CREATED_EVENT,
 };
 use crate::driver::net::within;
 use crate::error::{Error, Result};
@@ -338,6 +338,15 @@ impl Session {
         let outcome = session.refresh_frames(handover, extension_name).await;
         session.close().await;
         outcome
+    }
+
+    /// Takes the tab at `url` to `address`.
+    pub(super) async fn navigate(url: &str, address: &str) -> Result<()> {
+        let mut session = Self::open(url).await?;
+        let params = NavigateParams { url: address };
+        let outcome = session.call(Method::PageNavigate, &params).await;
+        session.close().await;
+        outcome.map(|_reply| ())
     }
 
     /// Reloads the tab at `url`, whose new document runs the extension's scripts as it loaded
