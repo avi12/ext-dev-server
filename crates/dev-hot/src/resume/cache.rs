@@ -11,6 +11,7 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 use super::range::{content_key, ByteRange};
+use super::sabr::Segments;
 use super::upstream::{self, Buffer, Download, Source, MAX_DOWNLOAD_BYTES};
 use super::ResumeSettings;
 
@@ -74,6 +75,7 @@ pub struct Cache {
     client: Client,
     settings: ResumeSettings,
     entries: Mutex<VecDeque<Entry>>,
+    sabr: Segments,
 }
 
 fn copied(headers: &[(String, String)]) -> HeaderMap {
@@ -109,7 +111,18 @@ impl Cache {
             client: Client::new(),
             settings,
             entries: Mutex::default(),
+            sabr: Segments::default(),
         }
+    }
+
+    /// The `Fetch` URL patterns of the SABR requests whose segments are kept.
+    pub fn sabr_patterns(&self) -> &[String] {
+        &self.settings.sabr
+    }
+
+    /// The SABR segments kept.
+    pub fn sabr(&self) -> &Segments {
+        &self.sabr
     }
 
     /// The `Fetch` URL patterns of the downloads carried.

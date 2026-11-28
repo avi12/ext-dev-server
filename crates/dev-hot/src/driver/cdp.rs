@@ -70,6 +70,7 @@ impl CdpClient {
             resume: ResumeSettings {
                 urls: Vec::new(),
                 identity: Vec::new(),
+                sabr: Vec::new(),
                 restart: RestartSettings::OFF,
             },
             restart: RestartSettings::OFF,
