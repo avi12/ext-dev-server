@@ -143,7 +143,11 @@ impl Invocation {
             .map_err(|source| self.spawn_error(source))?;
         let mut stdout = child.stdout.take().map(|out| BufReader::new(out).lines());
         let mut stderr = child.stderr.take().map(|err| BufReader::new(err).lines());
-        while stdout.is_some() || stderr.is_some() {
+        loop {
+            let is_open = stdout.is_some() || stderr.is_some();
+            if !is_open {
+                break;
+            }
             let line = tokio::select! {
                 line = next_line(stdout.as_mut()), if stdout.is_some() => line.or_else(|| {
                     stdout = None;

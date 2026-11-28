@@ -12,10 +12,12 @@ use serde_json::json;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 
-use super::protocol::{EvaluationReply, Location, LocationsReply, Paused, SetBreakpointReply};
-use super::relay::{self, PERMISSION_EVENTS};
-use super::{Armed, Shared};
 use crate::driver::cdp::session::tracking::isolated_ledger;
+use crate::driver::cdp::supervisor::protocol::{
+    EvaluationReply, Location, LocationsReply, Paused, SetBreakpointReply,
+};
+use crate::driver::cdp::supervisor::relay::{self, PERMISSION_EVENTS};
+use crate::driver::cdp::supervisor::{Armed, Shared};
 use crate::driver::ledger;
 use crate::error::{Error, Result};
 use crate::refresh::{PageRefresh, Script};
@@ -134,9 +136,9 @@ async fn first_statement(
         line_number: 0,
         column_number: 0,
     };
-    let params = json!({ "start": start, "restrictToFunction": true });
+    let parameters = json!({ "start": start, "restrictToFunction": true });
     let reply = shared
-        .call(session, "Debugger.getPossibleBreakpoints", params)
+        .call(session, "Debugger.getPossibleBreakpoints", parameters)
         .await?;
     let LocationsReply { locations } = serde_json::from_value(reply)?;
     let first = locations
@@ -171,9 +173,9 @@ async fn evaluate_on_frame(
     frame: &str,
     expression: &str,
 ) -> Result<()> {
-    let params = json!({ "callFrameId": frame, "expression": expression });
+    let parameters = json!({ "callFrameId": frame, "expression": expression });
     let reply = shared
-        .call(session, "Debugger.evaluateOnCallFrame", params)
+        .call(session, "Debugger.evaluateOnCallFrame", parameters)
         .await?;
     let reply: EvaluationReply = serde_json::from_value(reply)?;
     reply.outcome().map(|_value| ()).map_err(Error::Protocol)
@@ -235,5 +237,5 @@ pub(super) async fn on_paused(shared: Arc<Shared>, session: String, paused: Paus
         shared.resume(&session);
     }
     // Its script has set up `chrome` by now, or never will
-    super::worker::ready(&shared, &session);
+    crate::driver::cdp::supervisor::worker::ready(&shared, &session);
 }

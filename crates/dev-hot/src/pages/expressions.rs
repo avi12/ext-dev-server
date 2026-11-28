@@ -65,7 +65,8 @@ mod tests {
 
     #[test]
     fn swapped_stylesheets_bust_the_cache() -> Result<()> {
-        let expression = swap_styles(&["assets/popup-A.css".to_owned()], 7)?;
+        const STAMP: u64 = 7;
+        let expression = swap_styles(&["assets/popup-A.css".to_owned()], STAMP)?;
         assert!(expression.contains(r#"["assets/popup-A.css"]"#));
         assert!(expression.contains("?ext-dev-style=7"));
         Ok(())
@@ -73,7 +74,8 @@ mod tests {
 
     #[test]
     fn the_scroll_position_is_written_into_the_restore() {
-        let script = restore_scroll(0.0, 1200.5);
+        const SCROLLED_DOWN: f64 = 1200.5;
+        let script = restore_scroll(0.0, SCROLLED_DOWN);
         assert!(script.contains("scrollTo(0, 1200.5)"));
     }
 }

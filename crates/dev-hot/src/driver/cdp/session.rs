@@ -173,10 +173,10 @@ impl Session {
 
     fn remember_context(&mut self, event: Incoming) {
         let is_context_event = event.method.as_deref() == Some(CONTEXT_CREATED_EVENT);
-        let Some(params) = event.params.filter(|_| is_context_event) else {
+        let Some(parameters) = event.parameters.filter(|_| is_context_event) else {
             return;
         };
-        if let Ok(ContextCreated { context }) = serde_json::from_value(params) {
+        if let Ok(ContextCreated { context }) = serde_json::from_value(parameters) {
             self.contexts.push(context);
         }
     }
@@ -360,8 +360,8 @@ impl Session {
     /// Takes the tab at `url` to `address`.
     pub(super) async fn navigate(url: &str, address: &str) -> Result<()> {
         let mut session = Self::open(url).await?;
-        let params = NavigateParams { url: address };
-        let outcome = session.call(Method::PageNavigate, &params).await;
+        let parameters = NavigateParams { url: address };
+        let outcome = session.call(Method::PageNavigate, &parameters).await;
         session.close().await;
         outcome.map(|_reply| ())
     }

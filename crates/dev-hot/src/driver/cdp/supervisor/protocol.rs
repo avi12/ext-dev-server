@@ -22,7 +22,8 @@ pub(super) const BINDING_EVENT: &str = "Runtime.bindingCalled";
 struct Command<'request> {
     id: u64,
     method: &'request str,
-    params: &'request Value,
+    #[serde(rename = "params")]
+    parameters: &'request Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     session_id: Option<&'request str>,
 }
@@ -31,13 +32,13 @@ struct Command<'request> {
 pub(super) fn command(
     id: u64,
     method: &str,
-    params: &Value,
+    parameters: &Value,
     session: Option<&str>,
 ) -> Result<String> {
     Ok(serde_json::to_string(&Command {
         id,
         method,
-        params,
+        parameters,
         session_id: session,
     })?)
 }
@@ -47,8 +48,8 @@ pub(super) fn command(
 pub(super) struct AttachedToTarget {
     pub(super) session_id: String,
     pub(super) target_info: TargetInfo,
-    #[serde(default)]
-    pub(super) waiting_for_debugger: bool,
+    #[serde(default, rename = "waitingForDebugger")]
+    pub(super) is_waiting_for_debugger: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -178,7 +179,8 @@ mod tests {
 
     #[test]
     fn a_command_to_a_target_names_its_session() -> Result<()> {
-        let text = command(3, "Debugger.resume", &json!({}), Some("s"))?;
+        const COMMAND_ID: u64 = 3;
+        let text = command(COMMAND_ID, "Debugger.resume", &json!({}), Some("s"))?;
         let expected =
             json!({"id": 3, "method": "Debugger.resume", "params": {}, "sessionId": "s"});
         assert_eq!(serde_json::from_str::<Value>(&text)?, expected);

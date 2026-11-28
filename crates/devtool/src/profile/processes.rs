@@ -224,6 +224,10 @@ mod tests {
 
     #[test]
     fn only_the_launched_main_process_on_the_dev_profile_is_ours() {
+        const RENDERER: u32 = 2;
+        const PERSONAL_BROWSER: u32 = 3;
+        const LOOKALIKE: u32 = 4;
+        const UNLISTED: u32 = 5;
         let dev = "/p/user-profiles/chrome";
         let processes = [
             process(
@@ -231,16 +235,19 @@ mod tests {
                 "chrome --user-data-dir=/p/user-profiles/chrome --mute-audio",
             ),
             process(
-                2,
+                RENDERER,
                 "chrome --type=renderer --user-data-dir=/p/user-profiles/chrome",
             ),
-            process(3, "chrome --user-data-dir=/home/me/.config/google-chrome"),
-            process(4, "msedge --user-data-dir=/p/user-profiles/chrome2"),
+            process(
+                PERSONAL_BROWSER,
+                "chrome --user-data-dir=/home/me/.config/google-chrome",
+            ),
+            process(LOOKALIKE, "msedge --user-data-dir=/p/user-profiles/chrome2"),
         ];
         assert!(is_launched_browser(&processes, 1, dev));
         // A child process, another browser of the same program, a lookalike profile, a process
         // gone from the listing, or no profile at all is never ours
-        for pid in [2, 3, 4, 5] {
+        for pid in [RENDERER, PERSONAL_BROWSER, LOOKALIKE, UNLISTED] {
             assert!(!is_launched_browser(&processes, pid, dev), "{pid}");
         }
         assert!(!is_launched_browser(

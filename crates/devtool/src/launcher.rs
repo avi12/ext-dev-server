@@ -166,6 +166,18 @@ async fn exited(mut process: Child) {
     process.wait().await.ok();
 }
 
+/// Fails for a browser that has no way to apply an extension theme.
+fn ensure_theme_support(browser: Browser) -> Result<()> {
+    let is_unsupported = browser.theme_support() == ThemeSupport::None;
+    if is_unsupported {
+        return Err(Error::Browser(format!(
+            "{} can't apply extension themes",
+            browser.name()
+        )));
+    }
+    Ok(())
+}
+
 /// Runs the dev server until the browser closes or Ctrl+C.
 pub async fn run(args: DevArgs) -> Result<()> {
     let browser = args.browser();
@@ -211,11 +223,8 @@ pub async fn run(args: DevArgs) -> Result<()> {
     let extension_directory = builder.output_directory.clone();
     let loaded = PageRefresh::read(&extension_directory, project.swap.settings())?;
     let is_theme = loaded.is_theme;
-    if is_theme && browser.theme_support() == ThemeSupport::None {
-        return Err(Error::Browser(format!(
-            "{} can't apply extension themes",
-            browser.name()
-        )));
+    if is_theme {
+        ensure_theme_support(browser)?;
     }
 
     let launch = Launch {

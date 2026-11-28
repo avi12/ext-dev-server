@@ -77,7 +77,8 @@ impl Session {
                 continue;
             };
             let event: Incoming = serde_json::from_str(text.as_str())?;
-            if event.method.as_deref() == Some(method) {
+            let is_awaited = event.method.as_deref() == Some(method);
+            if is_awaited {
                 return Ok(());
             }
         }
@@ -128,7 +129,8 @@ impl Session {
                 self.value_in(&update.style_expression, context).await?;
                 for expression in expressions {
                     let outcome = self.value_in(expression, context).await?;
-                    if outcome.as_ref().and_then(Value::as_str) != Some(HOT_APPLIED) {
+                    let is_applied = outcome.as_ref().and_then(Value::as_str) == Some(HOT_APPLIED);
+                    if !is_applied {
                         tracing::info!(
                             "{} has no hot boundary for this change - reloading",
                             update.file
@@ -140,7 +142,8 @@ impl Session {
             }
             PageAction::Join => {
                 let is_running = self.value_in(RUNS_HOT_BUNDLE, context).await?;
-                if is_running == Some(Value::Bool(true)) {
+                let is_joined = is_running == Some(Value::Bool(true));
+                if is_joined {
                     return Ok(false);
                 }
                 tracing::info!(

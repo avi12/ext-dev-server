@@ -62,9 +62,13 @@ pub fn wide(text: &str) -> Vec<u16> {
 mod tests {
     use crate::names::*;
 
+    const STAMP: u128 = 42;
+    const FIRST_PROCESS_ID: u32 = 7;
+    const OTHER_PROCESS_ID: u32 = 8;
+
     #[test]
     fn a_staged_copy_names_its_session_and_nothing_else_does() {
-        let file = staged_file_name("a1b2", 42);
+        let file = staged_file_name("a1b2", STAMP);
         assert_eq!(file, "theme-native-a1b2-42.dll");
         assert_eq!(session_of(&file), Some("a1b2"));
         assert_eq!(session_of("theme-native-a1b2-42.DLL"), Some("a1b2"));
@@ -81,9 +85,15 @@ mod tests {
 
     #[test]
     fn events_are_private_to_a_session_and_a_process() {
-        let repaint = event_name("a1b2", 7, Signal::Repaint);
+        let repaint = event_name("a1b2", FIRST_PROCESS_ID, Signal::Repaint);
         assert_eq!(repaint, r"Local\ext-dev-server-theme-a1b2-7-repaint");
-        assert_ne!(repaint, event_name("a1b2", 8, Signal::Repaint));
-        assert_ne!(repaint, event_name("c3d4", 7, Signal::Repaint));
+        assert_ne!(
+            repaint,
+            event_name("a1b2", OTHER_PROCESS_ID, Signal::Repaint)
+        );
+        assert_ne!(
+            repaint,
+            event_name("c3d4", FIRST_PROCESS_ID, Signal::Repaint)
+        );
     }
 }

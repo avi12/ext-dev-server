@@ -168,7 +168,8 @@ mod tests {
 
     #[test]
     fn the_uuid_pref_maps_the_gecko_id() -> Result<()> {
-        let prefs = user_prefs("a@b.c", "u", 2830)?;
+        const MARIONETTE_PORT: u16 = 2830;
+        let prefs = user_prefs("a@b.c", "u", MARIONETTE_PORT)?;
         assert!(prefs.starts_with(
             "user_pref(\"extensions.webextensions.uuids\", \"{\\\"a@b.c\\\":\\\"u\\\"}\");\n"
         ));

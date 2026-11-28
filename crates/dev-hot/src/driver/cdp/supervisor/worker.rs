@@ -63,10 +63,11 @@ pub(super) fn on_attached(shared: &Arc<Shared>, session: &str, is_starting: bool
 /// Asks a running worker what it is until it is no longer starting; fails once it is gone.
 async fn settled_phase(shared: &Shared, session: &str) -> Result<Phase> {
     loop {
-        let params = json!({ "expression": PHASE_CHECK, "returnByValue": true });
-        let reply = shared.call(session, "Runtime.evaluate", params).await?;
+        let parameters = json!({ "expression": PHASE_CHECK, "returnByValue": true });
+        let reply = shared.call(session, "Runtime.evaluate", parameters).await?;
         let phase = Phase::from_reply(&reply);
-        if phase != Phase::Starting {
+        let is_starting = phase == Phase::Starting;
+        if !is_starting {
             return Ok(phase);
         }
         sleep(PHASE_RETRY).await;
@@ -107,7 +108,8 @@ async fn record_requests(shared: Arc<Shared>) {
 pub(super) fn ready(shared: &Shared, session: &str) {
     let waiters = {
         let mut state = shared.state();
-        if state.worker.as_deref() != Some(session) {
+        let is_background = state.worker.as_deref() == Some(session);
+        if !is_background {
             return;
         }
         state.is_worker_ready = true;
@@ -122,7 +124,7 @@ pub(super) fn ready(shared: &Shared, session: &str) {
 mod tests {
     use serde_json::json;
 
-    use super::Phase;
+    use crate::driver::cdp::supervisor::worker::Phase;
 
     #[test]
     fn a_worker_that_cannot_tell_yet_is_starting() {

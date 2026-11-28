@@ -49,7 +49,8 @@ fn create_event(name: &str, is_manual_reset: bool) -> Option<HANDLE> {
         return None;
     }
     // SAFETY: reads the calling thread's last error right after the create
-    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+    let is_existing = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+    if is_existing {
         // SAFETY: closes the handle just opened
         unsafe { CloseHandle(event) };
         return None;
@@ -74,7 +75,8 @@ unsafe extern "system" fn serve(parameter: *mut c_void) -> u32 {
     loop {
         // SAFETY: waits on two events this library owns until one is set
         let woken = unsafe { WaitForMultipleObjects(count, events.as_ptr(), FALSE, INFINITE) };
-        if woken != WAIT_OBJECT_0 {
+        let is_repaint = woken == WAIT_OBJECT_0;
+        if !is_repaint {
             break;
         }
         repaint_own_windows();
@@ -131,7 +133,8 @@ fn start(module: HMODULE) -> Option<()> {
 /// file name names a dev session.
 #[no_mangle]
 extern "system" fn DllMain(module: HMODULE, reason: u32, _reserved: *mut c_void) -> BOOL {
-    if reason != DLL_PROCESS_ATTACH {
+    let is_attach = reason == DLL_PROCESS_ATTACH;
+    if !is_attach {
         return TRUE;
     }
     // SAFETY: the module is this library's own handle

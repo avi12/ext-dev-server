@@ -89,7 +89,8 @@ impl HotCompiler {
                 tracing::debug!("hot compiler: {line}");
                 continue;
             };
-            if reply.id != id {
+            let is_answer = reply.id == id;
+            if !is_answer {
                 continue;
             }
             if let Some(error) = reply.error {

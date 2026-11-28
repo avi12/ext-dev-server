@@ -72,7 +72,8 @@ fn write_octal(header: &mut Block, (offset, width): (usize, usize), value: u64) 
 
 /// A path longer than the name field is split at a `/` into the prefix field and the name.
 fn split_path(path: &str) -> Result<(&str, &str)> {
-    if path.len() <= NAME_LENGTH {
+    let is_short = path.len() <= NAME_LENGTH;
+    if is_short {
         return Ok(("", path));
     }
     path.match_indices('/')
@@ -166,10 +167,12 @@ mod tests {
 
     #[test]
     fn a_header_carries_its_size_mode_and_checksum() -> Result<()> {
-        let block = header("a.js", EntryKind::File, 513)?;
+        const OVER_ONE_BLOCK: usize = BLOCK_SIZE + 1;
+        const OCTAL_RADIX: u32 = 8;
+        let block = header("a.js", EntryKind::File, OVER_ONE_BLOCK)?;
         assert_eq!(field(&block, SIZE_FIELD), "00000001001");
         assert_eq!(field(&block, MODE_FIELD), "0000644");
-        let stored = u64::from_str_radix(field(&block, CHECKSUM_FIELD), 8).unwrap();
+        let stored = u64::from_str_radix(field(&block, CHECKSUM_FIELD), OCTAL_RADIX).unwrap();
         let mut spaced = block;
         let (checksum_offset, checksum_width) = CHECKSUM_FIELD;
         spaced[checksum_offset..checksum_offset + checksum_width].fill(b' ');

@@ -22,7 +22,8 @@ pub struct SwapConfig {
     /// Whether the page's own world keeps a ledger of what each copy of the extension's scripts
     /// leaves running there (listeners, observers, timers, channels, overwritten globals), so an
     /// old copy is released with no cleanup code of its own.
-    pub track_main_world: bool,
+    #[serde(rename = "track-main-world")]
+    pub should_track_main_world: bool,
     /// `old-first` releases the old copy before the new one runs; `new-first` runs the new copy,
     /// then releases the old one.
     pub order: SwapOrder,
@@ -36,7 +37,8 @@ pub struct SwapConfig {
     /// Content scripts that run again in every open page after the background is swapped.
     pub rerun_after_background_swap: Vec<String>,
     /// Whether the swapped background gets the `onInstalled` (`reason: "update"`) a reload fires.
-    pub fire_installed_event: bool,
+    #[serde(rename = "fire-installed-event")]
+    pub should_fire_installed_event: bool,
     /// Scripts the extension injects into the page's own world itself (`scripting.executeScript`),
     /// swapped into the pages that run them; they need the ledger, which they turn on.
     pub injected_scripts: Vec<String>,
@@ -47,13 +49,13 @@ pub struct SwapConfig {
 impl Default for SwapConfig {
     fn default() -> Self {
         Self {
-            track_main_world: false,
+            should_track_main_world: false,
             order: SwapOrder::OldFirst,
             replay_events: Vec::new(),
             cleanup_selectors: Vec::new(),
             reload_tabs_for: Vec::new(),
             rerun_after_background_swap: Vec::new(),
-            fire_installed_event: true,
+            should_fire_installed_event: true,
             injected_scripts: Vec::new(),
             restore_globals: DEFAULT_RESTORED_GLOBALS.map(str::to_owned).to_vec(),
         }
@@ -64,13 +66,13 @@ impl SwapConfig {
     /// The settings the hot loop swaps with.
     pub fn settings(&self) -> Arc<SwapSettings> {
         Arc::new(SwapSettings {
-            is_main_world_tracked: self.track_main_world,
+            is_main_world_tracked: self.should_track_main_world,
             order: self.order,
             replay_events: self.replay_events.clone(),
             cleanup_selectors: self.cleanup_selectors.clone(),
             reload_tabs_for: self.reload_tabs_for.clone(),
             rerun_after_background_swap: self.rerun_after_background_swap.clone(),
-            is_installed_event_skipped: !self.fire_installed_event,
+            is_installed_event_skipped: !self.should_fire_installed_event,
             injected_scripts: self.injected_scripts.clone(),
             restored_globals: self.restore_globals.clone(),
         })

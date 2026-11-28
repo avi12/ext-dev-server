@@ -15,9 +15,9 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use super::log::{log_event, log_output};
-use super::WATCH_POLL_INTERVAL;
 use crate::error::Result;
+use crate::launcher::log::{log_event, log_output};
+use crate::launcher::WATCH_POLL_INTERVAL;
 use crate::process::Invocation;
 use crate::project::SidecarSettings;
 
@@ -62,7 +62,8 @@ fn is_glob_match(pattern: &str, path: &str) -> bool {
         return path.is_empty();
     };
     let rest = pattern_chars.as_str();
-    if first == ANY_CHARACTERS {
+    let is_wildcard = first == ANY_CHARACTERS;
+    if is_wildcard {
         let segment_end = path.find(SEPARATOR).unwrap_or(path.len());
         return path
             .char_indices()
@@ -215,7 +216,8 @@ pub(super) fn spawn_all<D: BrowserDriver + Clone + 'static>(
     shutdown: &CancellationToken,
 ) -> Result<()> {
     for settings in sidecars {
-        if settings.optional && is_absent(project_root, settings) {
+        let is_skipped = settings.is_optional && is_absent(project_root, settings);
+        if is_skipped {
             continue;
         }
         let config = WatchConfig {
@@ -300,7 +302,11 @@ mod tests {
     }
 
     async fn until_runs(runs: &AtomicUsize, count: usize) {
-        while runs.load(Ordering::SeqCst) < count {
+        loop {
+            let is_short = runs.load(Ordering::SeqCst) < count;
+            if !is_short {
+                break;
+            }
             tokio::task::yield_now().await;
         }
     }

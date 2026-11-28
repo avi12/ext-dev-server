@@ -104,7 +104,8 @@ fn written_output(project_root: &Path, since: SystemTime) -> Option<PathBuf> {
                 newest = Some((written, folder.clone()));
             }
         }
-        if depth == OUTPUT_SEARCH_DEPTH {
+        let is_deepest = depth == OUTPUT_SEARCH_DEPTH;
+        if is_deepest {
             continue;
         }
         let Ok(entries) = std::fs::read_dir(&folder) else {

@@ -57,18 +57,18 @@ impl ThemeDriver {
         self.current().clone()
     }
 
-    /// Replaces `running` with a new browser, which loads the theme as it starts.
-    async fn relaunch(&self, running: Running, declarations: &[String]) -> Result<Running> {
+    /// Replaces `running` with a new browser, which loads the theme as it starts; tells whether
+    /// that one shows the new theme.
+    async fn relaunch(&self, running: Running, declarations: &[String]) -> Result<(Running, bool)> {
         let Shared { launch, closed, .. } = &*self.0;
         let tabs = launch.stop(running).await?;
         let since = SystemTime::now();
         let running = launch.start(&tabs, closed.clone()).await?;
         running.client.clone_into(&mut self.current());
         let directory = &launch.extension_directory;
-        if !verify::is_repainted(&running.client, directory, declarations, since).await {
-            log_event("The relaunched browser doesn't show the new theme's colors");
-        }
-        Ok(running)
+        let is_repainted =
+            verify::is_repainted(&running.client, directory, declarations, since).await;
+        Ok((running, is_repainted))
     }
 
     /// Loads the theme into the running browser, relaunching it when that doesn't repaint it.
@@ -96,9 +96,15 @@ impl ThemeDriver {
         }
         log_event("Relaunching the browser to show the new theme");
         match self.relaunch(running, &declarations).await {
-            Ok(running) => {
+            Ok((running, is_repainted)) => {
+                // The browser stays up either way, so the next edit can still repaint it
                 *slot = Some(running);
-                Ok(())
+                if is_repainted {
+                    return Ok(());
+                }
+                Err(Error::Protocol(
+                    "the relaunched browser doesn't show the new theme's colors".to_owned(),
+                ))
             }
             Err(error) => {
                 self.0.closed.try_send(()).ok();

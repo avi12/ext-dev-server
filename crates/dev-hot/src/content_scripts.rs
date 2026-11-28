@@ -40,11 +40,15 @@ pub struct ContentScriptEntry {
     /// Further pages it never runs on.
     pub exclude_globs: Vec<String>,
     /// Whether it runs in child frames too.
-    #[serde(alias = "allFrames")]
-    pub all_frames: bool,
+    #[serde(rename = "all_frames", alias = "allFrames")]
+    pub is_all_frames: bool,
     /// Whether `about:blank` and `about:srcdoc` frames take their parent's URL.
-    #[serde(alias = "matchOriginAsFallback", alias = "match_origin_as_fallback")]
-    pub match_about_blank: bool,
+    #[serde(
+        rename = "match_about_blank",
+        alias = "matchOriginAsFallback",
+        alias = "match_origin_as_fallback"
+    )]
+    pub should_match_about_blank: bool,
     /// The world it runs in.
     #[serde(deserialize_with = "world_or_isolated")]
     pub world: World,
@@ -57,7 +61,8 @@ pub struct ContentScriptEntry {
 
 fn world_or_isolated<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<World, D::Error> {
     let name = Option::<String>::deserialize(deserializer)?;
-    Ok(if name.as_deref() == Some(MAIN_WORLD) {
+    let is_main = name.as_deref() == Some(MAIN_WORLD);
+    Ok(if is_main {
         World::Main
     } else {
         World::Isolated
@@ -79,11 +84,11 @@ impl ContentScriptEntry {
     /// The URL this entry is matched against in `frame` when its patterns and globs take it: the
     /// frame's own, or its parent's for an `about:` frame.
     fn matched_url<'frame>(&self, frame: FrameUrl<'frame>) -> Option<&'frame str> {
-        if !(frame.is_top || self.all_frames) {
+        if !(frame.is_top || self.is_all_frames) {
             return None;
         }
         let is_about = frame.url == ABOUT_BLANK || frame.url == ABOUT_SRCDOC;
-        let url = match (is_about, self.match_about_blank, frame.parent_url) {
+        let url = match (is_about, self.should_match_about_blank, frame.parent_url) {
             (false, _, _) => frame.url,
             (true, true, Some(parent)) => parent,
             (true, _, _) => return None,
@@ -153,7 +158,8 @@ fn is_glob_match(pattern: &str, text: &str, is_single_wildcard_on: bool) -> bool
         return text.is_empty();
     };
     let rest = pattern_chars.as_str();
-    if first == WILDCARD {
+    let is_wildcard = first == WILDCARD;
+    if is_wildcard {
         return text
             .char_indices()
             .map(|(start, _)| start)
@@ -192,14 +198,16 @@ pub fn is_pattern_match(pattern: &str, url: &str) -> bool {
     let Some((url_scheme, url_host, url_path)) = split_url(url) else {
         return false;
     };
-    if pattern == ALL_URLS {
+    let is_every_url = pattern == ALL_URLS;
+    if is_every_url {
         return true;
     }
     let Some((scheme, host, path)) = split_url(pattern) else {
         return false;
     };
     let url_path = url_path.split('#').next().unwrap_or_default();
-    let is_scheme_match = if scheme == "*" {
+    let is_any_scheme = scheme == "*";
+    let is_scheme_match = if is_any_scheme {
         WILDCARD_SCHEMES.contains(&url_scheme)
     } else {
         scheme == url_scheme
@@ -281,8 +289,8 @@ mod tests {
         let granted = access(&["https://www.youtube.com/*"]);
         assert!(!entry().is_for(child, &granted));
         let everywhere = ContentScriptEntry {
-            all_frames: true,
-            match_about_blank: true,
+            is_all_frames: true,
+            should_match_about_blank: true,
             ..entry()
         };
         assert!(everywhere.is_for(child, &granted));
@@ -306,7 +314,7 @@ mod tests {
             r#"{"id": "twitch", "matches": ["https://www.twitch.tv/*"], "excludeMatches": ["https://www.twitch.tv/p/*"], "allFrames": true, "matchOriginAsFallback": true, "runAt": "document_start", "world": "MAIN", "js": ["content-scripts/twitch.js"], "css": ["content-scripts/twitch.css"], "persistAcrossSessions": false}"#,
         )?;
         assert_eq!(registered.exclude_matches, ["https://www.twitch.tv/p/*"]);
-        assert!(registered.all_frames && registered.match_about_blank);
+        assert!(registered.is_all_frames && registered.should_match_about_blank);
         assert_eq!(registered.world, World::Main);
         assert_eq!(registered.scripts, ["content-scripts/twitch.js"]);
         assert_eq!(registered.css, ["content-scripts/twitch.css"]);

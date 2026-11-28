@@ -266,7 +266,8 @@ async fn page_copies<'refresh>(
     evaluate(connection, console, &page_ledger(refresh)?).await?;
     for script in &refresh.injected_scripts {
         let is_running = evaluate(connection, console, &ledger::has(&script.file)?).await?;
-        if is_running.get("result") == Some(&Value::Bool(true)) {
+        let is_present = is_running.get("result") == Some(&Value::Bool(true));
+        if is_present {
             scripts.push(script);
         }
     }
@@ -303,7 +304,8 @@ pub(super) async fn hand_over(
     let scripts = page_copies(connection, console, refresh, url).await?;
     let is_new_first = swap.order == SwapOrder::NewFirst;
     let is_ledger_kept = swap.is_ledger_kept();
-    if is_ledger_kept && !is_new_first {
+    let is_released_before = is_ledger_kept && !is_new_first;
+    if is_released_before {
         release_old_copies(connection, console, &scripts, false).await?;
     }
     if let Some(cleanup) = ledger::cleanup(&swap.cleanup_selectors)? {
@@ -312,7 +314,8 @@ pub(super) async fn hand_over(
     for script in &scripts {
         evaluate(connection, console, &script.source).await?;
     }
-    if is_ledger_kept && is_new_first {
+    let is_released_after = is_ledger_kept && is_new_first;
+    if is_released_after {
         release_old_copies(connection, console, &scripts, true).await?;
     }
     for script in &scripts {

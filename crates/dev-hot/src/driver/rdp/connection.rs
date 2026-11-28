@@ -9,9 +9,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::Instant;
 
-use super::packet::{encode_packet, PacketDecoder};
-use super::ROOT_ACTOR;
 use crate::driver::net::{loopback, until, within};
+use crate::driver::rdp::packet::{encode_packet, PacketDecoder};
+use crate::driver::rdp::ROOT_ACTOR;
 use crate::error::{Error, Result};
 use crate::types::Port;
 

@@ -89,7 +89,8 @@ async fn install_when_ready(
         };
         let is_out_of_time = Instant::now() >= deadline;
         let is_exited = process.try_wait()?.is_some();
-        if is_out_of_time || is_exited {
+        let is_hopeless = is_out_of_time || is_exited;
+        if is_hopeless {
             return Err(error.into());
         }
         sleep(CONNECT_RETRY_DELAY).await;

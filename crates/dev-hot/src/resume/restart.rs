@@ -156,8 +156,8 @@ impl RestartSettings {
 mod tests {
     use serde_json::json;
 
-    use super::{ProgressField, RestartSettings};
     use crate::error::Result;
+    use crate::resume::restart::{ProgressField, RestartSettings};
 
     #[test]
     fn jobs_restart_only_when_a_request_and_its_check_are_named() {

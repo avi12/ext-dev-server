@@ -4,8 +4,8 @@
 
 use serde_json::{json, Value};
 
-use super::connection::Connection;
-use super::{text_at, RdpClient, ROOT_ACTOR};
+use crate::driver::rdp::connection::Connection;
+use crate::driver::rdp::{text_at, RdpClient, ROOT_ACTOR};
 use crate::error::{Error, Result};
 
 /// A preference's value, typed the way Firefox stores it.

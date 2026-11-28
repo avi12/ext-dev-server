@@ -45,10 +45,13 @@ pub(super) async fn is_repainted(
 ) -> bool {
     let deadline = Instant::now() + REPAINT_TIMEOUT;
     loop {
-        if is_pack_written_since(directory, since) && is_painting(client, declarations).await {
+        let is_repainted =
+            is_pack_written_since(directory, since) && is_painting(client, declarations).await;
+        if is_repainted {
             return true;
         }
-        if Instant::now() >= deadline {
+        let is_out_of_time = Instant::now() >= deadline;
+        if is_out_of_time {
             return false;
         }
         sleep(POLL_INTERVAL).await;

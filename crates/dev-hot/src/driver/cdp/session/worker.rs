@@ -70,7 +70,8 @@ impl Session {
         let reply = session
             .evaluated(&EvaluateParams::by_value(&is_ours))
             .await?;
-        if reply.value == Some(true.into()) {
+        let is_extension = reply.value == Some(true.into());
+        if is_extension {
             return Ok(Some(session));
         }
         session.close().await;

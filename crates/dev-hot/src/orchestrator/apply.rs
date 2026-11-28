@@ -3,12 +3,12 @@
 
 use tokio::time::Instant;
 
-use super::report::{report, Applied};
-use super::swap::swap_build;
-use super::{Build, Builder, Running};
 use crate::driver::BrowserDriver;
 use crate::error::Result;
 use crate::jobs::JobSettings;
+use crate::orchestrator::report::{report, Applied};
+use crate::orchestrator::swap::swap_build;
+use crate::orchestrator::{Build, Builder, Running};
 use crate::pages::PageUpdate;
 use crate::refresh::PageRefresh;
 use crate::types::RelPath;
@@ -136,7 +136,8 @@ pub(super) async fn release_held<D: BrowserDriver>(driver: &D, running: &mut Run
         return;
     };
     let is_overdue = since.elapsed() >= running.jobs.max_hold;
-    if !is_overdue && is_busy(driver, &running.jobs).await {
+    let is_still_held = !is_overdue && is_busy(driver, &running.jobs).await;
+    if is_still_held {
         return;
     }
     let Some(held) = running.held.take() else {

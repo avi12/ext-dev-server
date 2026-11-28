@@ -16,8 +16,8 @@ use serde_json::{json, Value};
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 
-use super::protocol::{BindingCalled, EvaluationReply};
-use super::{reconcile, Relay, Shared};
+use crate::driver::cdp::supervisor::protocol::{BindingCalled, EvaluationReply};
+use crate::driver::cdp::supervisor::{reconcile, Relay, Shared};
 use crate::error::{Error, Result};
 
 pub(super) use self::requests::RESET_EXPRESSION;
@@ -78,12 +78,14 @@ pub(super) async fn in_worker(
     let events = shared.state().events.clone();
     let followed = events.iter().map(String::as_str).chain(PERMISSION_EVENTS);
     let prelude = worker_prelude(followed)?;
-    let params = json!({
+    let parameters = json!({
         "expression": format!("{prelude}{expression}"),
         "awaitPromise": true,
         "returnByValue": true,
     });
-    let reply = shared.call(&session, "Runtime.evaluate", params).await?;
+    let reply = shared
+        .call(&session, "Runtime.evaluate", parameters)
+        .await?;
     let reply: EvaluationReply = serde_json::from_value(reply)?;
     Ok(reply.outcome())
 }
@@ -97,8 +99,8 @@ async fn answer_call(shared: &Shared, relay: &Relay, id: u64, path: &str, args: 
     };
     match answer_expression(id, &outcome) {
         Ok(expression) => {
-            let params = json!({ "expression": expression, "contextId": relay.context_id });
-            shared.notify(&relay.session, "Runtime.evaluate", &params);
+            let parameters = json!({ "expression": expression, "contextId": relay.context_id });
+            shared.notify(&relay.session, "Runtime.evaluate", &parameters);
         }
         Err(error) => tracing::warn!("a relayed call went unanswered: {error}"),
     }
@@ -119,8 +121,8 @@ fn emit(shared: &Shared, event: &Relayed) -> Result<()> {
     let expression = emit_expression(event)?;
     let relays = shared.state().relays.clone();
     for relay in relays {
-        let params = json!({ "expression": expression, "contextId": relay.context_id });
-        shared.notify(&relay.session, "Runtime.evaluate", &params);
+        let parameters = json!({ "expression": expression, "contextId": relay.context_id });
+        shared.notify(&relay.session, "Runtime.evaluate", &parameters);
     }
     Ok(())
 }
@@ -132,11 +134,13 @@ pub(super) fn on_binding_called(shared: &Arc<Shared>, session: &str, called: Bin
         payload,
         execution_context_id,
     } = called;
-    if name == WORKER_BINDING {
+    let is_background_event = name == WORKER_BINDING;
+    if is_background_event {
         let outcome = serde_json::from_str::<Relayed>(&payload)
             .map_err(Error::from)
             .and_then(|event| {
-                if event.path == REGISTRATION_EVENT {
+                let is_registration = event.path == REGISTRATION_EVENT;
+                if is_registration {
                     tokio::spawn(reconcile::run(
                         Arc::clone(shared),
                         "the extension's registered content scripts changed",
