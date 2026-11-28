@@ -65,6 +65,12 @@ impl CdpTarget {
         self.web_socket_debugger_url.as_deref()
     }
 
+    /// Whether the target is served from `origin`, when one is known: a copy of the extension the
+    /// profile installed itself is served from another.
+    pub fn is_at(&self, origin: Option<&str>) -> bool {
+        origin.is_none_or(|origin| self.url.starts_with(origin))
+    }
+
     /// Whether the target is a new tab, which keeps the browser's address (`chrome://newtab/`,
     /// `edge://newtab/`) while showing the page of an extension that overrides it.
     pub fn is_new_tab(&self) -> bool {
@@ -110,6 +116,18 @@ mod tests {
         let flags: Vec<bool> = list.iter().map(is_background_worker).collect();
         assert_eq!(flags, [true, false, false]);
         assert_eq!(list.last().map(|item| item.kind), Some(TargetKind::Other));
+        Ok(())
+    }
+
+    #[test]
+    fn an_installed_copy_is_told_apart_by_its_origin() -> Result<()> {
+        let list: Vec<CdpTarget> = serde_json::from_str(
+            r#"[{"id":"1","type":"service_worker","url":"chrome-extension://dev/background.js"},
+            {"id":"2","type":"service_worker","url":"chrome-extension://store/background.js"}]"#,
+        )?;
+        let origin = Some("chrome-extension://dev/");
+        let flags: Vec<bool> = list.iter().map(|target| target.is_at(origin)).collect();
+        assert_eq!(flags, [true, false]);
         Ok(())
     }
 }
