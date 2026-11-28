@@ -26,7 +26,8 @@ fn read_number(bytes: &mut &[u8]) -> Option<u64> {
         let (&byte, rest) = bytes.split_first()?;
         *bytes = rest;
         number |= u64::from(byte & VALUE_BITS).checked_shl(shift)?;
-        if byte & CONTINUATION == 0 {
+        let is_last = byte & CONTINUATION == 0;
+        if is_last {
             return Some(number);
         }
         shift += BITS_PER_BYTE;
@@ -79,7 +80,8 @@ fn push_number(message: &mut Vec<u8>, mut number: u64) {
     loop {
         let [low, ..] = number.to_le_bytes();
         number >>= BITS_PER_BYTE;
-        if number == 0 {
+        let is_last = number == 0;
+        if is_last {
             message.push(low & VALUE_BITS);
             return;
         }

@@ -25,7 +25,8 @@ const BODY_WAIT: Duration = Duration::from_secs(60);
 #[serde(rename_all = "camelCase")]
 struct Body {
     body: String,
-    base64_encoded: bool,
+    #[serde(rename = "base64Encoded")]
+    is_base64_encoded: bool,
 }
 
 /// Keeps the segments of a held response, then lets it go on to the extension.
@@ -39,13 +40,14 @@ async fn capture(shared: &Shared, session: Option<&str>, segments: &Segments, re
     match body {
         Ok(Body {
             body,
-            base64_encoded: true,
+            is_base64_encoded: true,
         }) => {
             let Ok(response) = BASE64_STANDARD.decode(body) else {
                 return pass(shared, session, request_id);
             };
             let kept = segments.capture(&response);
-            if kept.segments > 0 {
+            let is_news = kept.segments > 0;
+            if is_news {
                 tracing::info!(
                     "resume: kept {} SABR segments, {} bytes",
                     kept.segments,

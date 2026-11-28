@@ -87,7 +87,11 @@ impl Held {
         if !is_new {
             return false;
         }
-        while self.bytes + size > MAX_HELD_BYTES {
+        loop {
+            let is_over_cap = self.bytes + size > MAX_HELD_BYTES;
+            if !is_over_cap {
+                break;
+            }
             let Some(i_oldest) = self.order.iter().position(|held| held != format) else {
                 return false;
             };
@@ -173,7 +177,9 @@ impl Segments {
                     let is_whole = header
                         .content_length
                         .is_none_or(|length| u64::try_from(size) == Ok(length));
-                    if is_whole && held.keep(&header.format, header.sequence, segment) {
+                    let is_newly_kept =
+                        is_whole && held.keep(&header.format, header.sequence, segment);
+                    if is_newly_kept {
                         kept.add(size);
                     }
                 }
@@ -197,17 +203,20 @@ impl Segments {
                 is_selected,
             } = wanted;
             // Told what it is but holding none of it: where it stands can't be known
-            if client_end.is_none() && is_selected {
+            let is_position_unknown = client_end.is_none() && is_selected;
+            if is_position_unknown {
                 return None;
             }
             let track = held.tracks.get(&format)?;
             let first = client_end.map_or(0, |end| end + 1);
-            if client_end.is_some_and(|end| end >= track.end_segment) {
+            let is_finished = client_end.is_some_and(|end| end >= track.end_segment);
+            if is_finished {
                 continue;
             }
             let run: Vec<&Segment> = track.run(first).collect();
             let is_enough = client_end.is_some() || run.len() >= FIRST_ANSWER_SEGMENTS;
-            if run.is_empty() || !is_enough {
+            let is_short = run.is_empty() || !is_enough;
+            if is_short {
                 return None;
             }
             if client_end.is_none() {

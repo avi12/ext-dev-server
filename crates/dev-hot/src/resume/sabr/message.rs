@@ -1,32 +1,32 @@
 //! The SABR messages read: a request's wanted formats and what it holds of them, and a
 //! response's format descriptions and segment headers.
 
-use super::protobuf::{all_bytes, number};
+use crate::resume::sabr::protobuf::{all_bytes, number};
 
-const FORMAT_ITAG: u64 = 1;
-const FORMAT_MODIFIED: u64 = 2;
+pub(super) const FORMAT_ITAG: u64 = 1;
+pub(super) const FORMAT_MODIFIED: u64 = 2;
 const FORMAT_XTAGS: u64 = 3;
 
-const REQUEST_SELECTED: u64 = 2;
-const REQUEST_BUFFERED: u64 = 3;
-const REQUEST_PREFERRED_AUDIO: u64 = 16;
-const REQUEST_PREFERRED_VIDEO: u64 = 17;
-const BUFFERED_FORMAT: u64 = 1;
-const BUFFERED_END_SEGMENT: u64 = 5;
+pub(super) const REQUEST_SELECTED: u64 = 2;
+pub(super) const REQUEST_BUFFERED: u64 = 3;
+pub(super) const REQUEST_PREFERRED_AUDIO: u64 = 16;
+pub(super) const REQUEST_PREFERRED_VIDEO: u64 = 17;
+pub(super) const BUFFERED_FORMAT: u64 = 1;
+pub(super) const BUFFERED_END_SEGMENT: u64 = 5;
 /// The end segment a client claims for a format it wants none of.
-const DISCARDED_END_SEGMENT: u64 = 0x7fff_ffff;
+pub(super) const DISCARDED_END_SEGMENT: u64 = 0x7fff_ffff;
 
-const INIT_FORMAT: u64 = 2;
-const INIT_END_SEGMENT: u64 = 4;
+pub(super) const INIT_FORMAT: u64 = 2;
+pub(super) const INIT_END_SEGMENT: u64 = 4;
 
 pub(super) const HEADER_ID: u64 = 1;
-const HEADER_ITAG: u64 = 3;
-const HEADER_MODIFIED: u64 = 4;
+pub(super) const HEADER_ITAG: u64 = 3;
+pub(super) const HEADER_MODIFIED: u64 = 4;
 const HEADER_XTAGS: u64 = 5;
-const HEADER_IS_INIT: u64 = 8;
-const HEADER_SEQUENCE: u64 = 9;
+pub(super) const HEADER_IS_INIT: u64 = 8;
+pub(super) const HEADER_SEQUENCE: u64 = 9;
 const HEADER_FORMAT: u64 = 13;
-const HEADER_CONTENT_LENGTH: u64 = 14;
+pub(super) const HEADER_CONTENT_LENGTH: u64 = 14;
 
 /// What names one format's content: the same triple in requests and responses.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
