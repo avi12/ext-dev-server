@@ -99,7 +99,8 @@ function forUpdate(file, code, env) {
   // An expression is no module, so what the bundle defines is written in here
   const defined = hotHandle(body, id).replaceAll("import.meta.env", () => `(${JSON.stringify(env)})`);
   const factory = [...bindings, defined].join(NEWLINE);
-  return `${HOT}.apply(${JSON.stringify(id)}, ${JSON.stringify(specifiers)}, (__extDevImport, __extDevExports) => {${NEWLINE}${factory}${NEWLINE}})`;
+  // A page running the built script has no runtime, which answers nothing and so reloads it
+  return `${HOT}?.apply(${JSON.stringify(id)}, ${JSON.stringify(specifiers)}, (__extDevImport, __extDevExports) => {${NEWLINE}${factory}${NEWLINE}})`;
 }
 
 function aliases() {

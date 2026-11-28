@@ -173,6 +173,8 @@ pub enum PageAction {
     },
     /// The extension keeps it alive and makes it again, so it is closed.
     Close,
+    /// A hot page that doesn't run its bundle yet reloads onto it.
+    Join,
 }
 
 impl PageAction {
@@ -183,6 +185,7 @@ impl PageAction {
             Self::Reload => "reloaded",
             Self::Hot { .. } => "hot updated",
             Self::Close => "closed",
+            Self::Join => "joined its hot bundle",
         }
     }
 }

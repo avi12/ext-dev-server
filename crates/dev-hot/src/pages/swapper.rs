@@ -76,6 +76,29 @@ impl PageSwapper {
             modules: BTreeMap::new(),
         });
         self.bundle(loaded).await;
+        self.join_open_pages(driver, loaded).await;
+    }
+
+    /// A hot page opened before its bundle was served, such as one the browser started on, runs
+    /// the built script, which no component can be swapped into, so it is reloaded onto the bundle
+    /// before there is any state to lose.
+    async fn join_open_pages<D: BrowserDriver>(&self, driver: &D, loaded: &PageRefresh) {
+        let Some(hot) = &self.hot else {
+            return;
+        };
+        let updates = loaded
+            .pages
+            .iter()
+            .filter(|page| hot.modules.contains_key(&page.file))
+            .map(|page| PageUpdate {
+                file: page.file.clone(),
+                action: PageAction::Join,
+                style_expression: String::new(),
+            })
+            .collect();
+        if let Err(error) = driver.refresh_extension_pages(&PagePlan { updates }).await {
+            tracing::warn!("open hot pages keep the built script until they reload: {error}");
+        }
     }
 
     /// The script the source of `page` starts, under the entrypoints directory.

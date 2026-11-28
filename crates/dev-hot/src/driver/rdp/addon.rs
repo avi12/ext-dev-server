@@ -125,7 +125,7 @@ async fn update_page(connection: &mut Connection, page: Reach, update: &PageUpda
     let expression = match update.action {
         PageAction::Styles => update.style_expression.as_str(),
         PageAction::Close => CLOSE,
-        PageAction::Reload | PageAction::Hot { .. } => RELOAD,
+        PageAction::Reload | PageAction::Hot { .. } | PageAction::Join => RELOAD,
     };
     evaluate(connection, &console, expression).await?;
     Ok(())

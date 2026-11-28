@@ -13,7 +13,7 @@ use crate::driver::cdp::protocol::{
 use crate::driver::cdp::session::{frame_contexts, Session};
 use crate::driver::net::within;
 use crate::error::Result;
-use crate::pages::expressions::{restore_scroll, RELOAD, SCROLL_POSITION};
+use crate::pages::expressions::{restore_scroll, RELOAD, RUNS_HOT_BUNDLE, SCROLL_POSITION};
 use crate::pages::{PageAction, PagePlan, PageUpdate};
 
 const LOAD_EVENT: &str = "Page.loadEventFired";
@@ -137,6 +137,17 @@ impl Session {
                     }
                 }
                 Ok(false)
+            }
+            PageAction::Join => {
+                let is_running = self.value_in(RUNS_HOT_BUNDLE, context).await?;
+                if is_running == Some(Value::Bool(true)) {
+                    return Ok(false);
+                }
+                tracing::info!(
+                    "{} opened before its hot bundle - reloading it onto it",
+                    update.file
+                );
+                self.reload_frame(touched, context).await
             }
             PageAction::Reload | PageAction::Close => self.reload_frame(touched, context).await,
         }
