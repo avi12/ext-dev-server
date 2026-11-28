@@ -9,6 +9,8 @@ pub(crate) const SCROLL_POSITION: &str = "[scrollX, scrollY]";
 pub(crate) const RELOAD: &str = "location.reload()";
 /// True in a page that runs a hot bundle, whose banner defines the HMR runtime.
 pub(crate) const RUNS_HOT_BUNDLE: &str = "Boolean(globalThis.__extDevHot)";
+/// What a hot update expression answers once the component is swapped.
+pub(crate) const HOT_APPLIED: &str = "ok";
 /// Closes a page the extension keeps alive; the extension makes it again on demand.
 pub(crate) const CLOSE: &str = "close()";
 /// The query a swapped stylesheet is requested with, so the browser can't hand back its cached copy.

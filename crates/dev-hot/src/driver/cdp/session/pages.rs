@@ -13,11 +13,12 @@ use crate::driver::cdp::protocol::{
 use crate::driver::cdp::session::{frame_contexts, Session};
 use crate::driver::net::within;
 use crate::error::Result;
-use crate::pages::expressions::{restore_scroll, RELOAD, RUNS_HOT_BUNDLE, SCROLL_POSITION};
+use crate::pages::expressions::{
+    restore_scroll, HOT_APPLIED, RELOAD, RUNS_HOT_BUNDLE, SCROLL_POSITION,
+};
 use crate::pages::{PageAction, PagePlan, PageUpdate};
 
 const LOAD_EVENT: &str = "Page.loadEventFired";
-const HOT_APPLIED: &str = "ok";
 const RELOAD_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// One extension frame of the target and the update it takes.

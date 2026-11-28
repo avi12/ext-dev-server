@@ -4,13 +4,14 @@
 
 mod addon;
 mod connection;
+mod hot;
 mod packet;
 mod page_world;
 mod prefs;
 
 use std::future::{ready, Future};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use serde_json::{json, Value};
 use tokio::time::timeout;
@@ -43,6 +44,8 @@ const REGISTERED_EXPRESSION: &str = "browser.scripting?.getRegisteredContentScri
 pub struct RdpClient {
     port: Port,
     extension_directory: PathBuf,
+    /// The hot bundles, once the hot compiler serves them.
+    hot: Arc<OnceLock<ServedScripts>>,
 }
 
 /// The string at `pointer`, or a protocol error naming what is missing.
@@ -126,10 +129,11 @@ async fn refresh_tab(
 
 impl RdpClient {
     /// A client for the debugger server on `port`.
-    pub const fn new(port: Port, extension_directory: PathBuf) -> Self {
+    pub fn new(port: Port, extension_directory: PathBuf) -> Self {
         Self {
             port,
             extension_directory,
+            hot: Arc::default(),
         }
     }
 
@@ -227,11 +231,16 @@ impl BrowserDriver for RdpClient {
     /// starts the content scripts in every open tab itself, the page's own world included, so the
     /// copies already there are released first and the tabs are marked as handed the build.
     async fn reload_extension(&self, loaded: &PageRefresh) -> Result<usize> {
+        self.write_hot_scripts()?;
         let mut connection = Connection::open(self.port).await?;
         prepare_install(&mut connection, loaded).await?;
         let directory = self.extension_directory.to_string_lossy();
         self.install_temporary_addon(&directory).await?;
         mark_installed(&mut connection, loaded).await
+    }
+
+    fn publish_build(&self) -> impl Future<Output = Result<()>> + Send {
+        ready(self.write_hot_scripts())
     }
 
     /// Firefox applies a static theme as it installs it, and installing it again replaces the
@@ -269,9 +278,9 @@ impl BrowserDriver for RdpClient {
         Ok(serde_json::from_value(registered).unwrap_or_default())
     }
 
-    /// The web console can't hold a page's requests, so no page runs hot.
-    fn serve_hot_scripts(&self, _scripts: ServedScripts) -> bool {
-        false
+    /// Written into the build as it is published, rather than served as a page asks.
+    fn serve_hot_scripts(&self, scripts: ServedScripts) -> bool {
+        self.hot.set(scripts).is_ok()
     }
 
     async fn refresh_extension_pages(&self, plan: &PagePlan) -> Result<usize> {
