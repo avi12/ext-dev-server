@@ -20,13 +20,19 @@ const PAGE_TARGET: &str = "page";
 const FRAME_TARGET: &str = "iframe";
 const WORKER_TARGET: &str = "service_worker";
 
-pub(super) fn auto_attach_params() -> Value {
+fn attach_params(kinds: &[&str]) -> Value {
+    let filter: Vec<Value> = kinds.iter().map(|kind| json!({ "type": kind })).collect();
     json!({
         "autoAttach": true,
         "waitForDebuggerOnStart": true,
         "flatten": true,
-        "filter": [{ "type": PAGE_TARGET }, { "type": FRAME_TARGET }, { "type": WORKER_TARGET }],
+        "filter": filter,
     })
+}
+
+/// What the browser-wide connection attaches to.
+pub(super) fn auto_attach_params() -> Value {
+    attach_params(&[PAGE_TARGET, FRAME_TARGET, WORKER_TARGET])
 }
 
 /// Has every document of a page or frame keep a ledger in its own world from its first script on,
@@ -57,8 +63,10 @@ fn on_attached(shared: &Arc<Shared>, event: AttachedToTarget) {
         && target_info.url.starts_with(&shared.extension.origin)
         && target_info.url.ends_with(starts::BACKGROUND_PATH);
     if is_document {
-        // Frames in another process are targets of their own
-        shared.notify(&session, "Target.setAutoAttach", &auto_attach_params());
+        // Frames in another process are targets of their own. Workers attach browser-wide alone: a
+        // second session on one shares its pauses, and resumes a script the first still holds
+        let frames = attach_params(&[PAGE_TARGET, FRAME_TARGET]);
+        shared.notify(&session, "Target.setAutoAttach", &frames);
         let is_extension_page = target_info.url.starts_with(&shared.extension.origin);
         let (is_instrumented, loaded) = {
             let mut state = shared.state();
