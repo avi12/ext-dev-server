@@ -30,6 +30,8 @@ use crate::refresh::{PageRefresh, Script};
 use crate::swap::SwapSettings;
 use crate::types::Port;
 
+/// The address of Firefox's new tab page.
+const NEW_TAB_URL: &str = "about:newtab";
 const ROOT_ACTOR: &str = "root";
 const EVALUATION_RESULT_TYPE: &str = "evaluationResult";
 const MANIFEST_FILE_NAME: &str = "manifest.json";
@@ -226,6 +228,28 @@ impl RdpClient {
         });
         let reply = connection.request(install).await?;
         text_at(&reply, "/addon/id")?;
+        Ok(())
+    }
+
+    /// Takes the browser's first tab to `url`. Firefox shows its own page at `about:newtab`
+    /// whatever the extension overrides it with, so the override of `loaded` opens by its address.
+    pub async fn open_in_first_tab(&self, url: &str, loaded: &PageRefresh) -> Result<()> {
+        let mut connection = Connection::open(self.port).await?;
+        let overriding = loaded.new_tab_page().filter(|_| url == NEW_TAB_URL);
+        let origin = match overriding {
+            Some(_page) => extension_origin(&mut connection).await?,
+            None => None,
+        };
+        let url = match origin.zip(overriding) {
+            Some((origin, page)) => format!("{origin}{}", page.trim_start_matches('/')),
+            None => url.to_owned(),
+        };
+        let reply = connection
+            .request(json!({ "to": ROOT_ACTOR, "type": "listTabs" }))
+            .await?;
+        let tab = text_at(&reply, "/tabs/0/actor")?;
+        let navigate = json!({ "to": tab, "type": "navigateTo", "url": url, "waitForLoad": false });
+        connection.request(navigate).await?;
         Ok(())
     }
 

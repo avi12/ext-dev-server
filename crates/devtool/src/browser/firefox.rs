@@ -30,6 +30,8 @@ const LINUX_BINARY: &str = "firefox";
 const WINDOWS_BINARY_PATH: &str = "Mozilla Firefox/firefox.exe";
 const PROGRAM_FILES_VARIABLES: [&str; 2] = ["ProgramFiles", "ProgramFiles(x86)"];
 
+/// What the browser shows until the extension is installed.
+const BLANK_PAGE: &str = "about:blank";
 /// Names an extension whose manifest gives Firefox no id: Firefox makes one up for a temporary
 /// add-on, and this stands in for it in the dev server's own folders and prefs.
 const UNNAMED_ADDON_ID: &str = "extension@ext-dev-server";
@@ -130,7 +132,7 @@ pub(crate) async fn launch(
         log_event(&format!("Firefox Remote Agent port {}", agent.get()));
     }
     let mut process = command
-        .args(["-url", &project.start_url])
+        .args(["-url", BLANK_PAGE])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -138,5 +140,9 @@ pub(crate) async fn launch(
         .spawn()?;
     let driver = RdpClient::new(port, extension_directory.to_path_buf());
     install_when_ready(&driver, &mut process, loaded).await?;
+    // Only now, so the page finds the extension: its content scripts, and a new tab it overrides
+    if let Err(error) = driver.open_in_first_tab(&project.start_url, loaded).await {
+        log_event(&format!("The start page didn't open: {error}"));
+    }
     Ok((process, driver))
 }
