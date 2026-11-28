@@ -1,0 +1,160 @@
+//! Applying a build to the browser: a swap, a reload when part of it can't be swapped, or a hold
+//! while one of the extension's jobs runs.
+
+use tokio::time::Instant;
+
+use super::report::{report, Applied};
+use super::swap::swap_build;
+use super::{Build, Builder, Running};
+use crate::driver::BrowserDriver;
+use crate::error::Result;
+use crate::jobs::JobSettings;
+use crate::pages::PageUpdate;
+use crate::refresh::PageRefresh;
+use crate::types::RelPath;
+
+/// Whether one of the extension's jobs runs; a probe that fails counts as none.
+async fn is_busy<D: BrowserDriver>(driver: &D, jobs: &JobSettings) -> bool {
+    let Some(probe) = jobs.probe() else {
+        return false;
+    };
+    driver.is_busy(&probe).await.unwrap_or_else(|error| {
+        tracing::warn!("Asking whether a job runs failed: {error}");
+        false
+    })
+}
+
+/// `refresh` with the content scripts the extension registered at runtime, so they are swapped like
+/// the manifest's; as built when they can't be read.
+async fn with_registered<D: BrowserDriver>(driver: &D, refresh: PageRefresh) -> PageRefresh {
+    let registered = match driver.registered_content_scripts().await {
+        Ok(registered) => registered,
+        Err(error) => {
+            tracing::warn!("the registered content scripts could not be read: {error}");
+            return refresh;
+        }
+    };
+    if registered.is_empty() {
+        return refresh;
+    }
+    match refresh.with_registered(registered) {
+        Ok(merged) => merged,
+        Err(error) => {
+            tracing::warn!("the registered content scripts were left out: {error}");
+            refresh
+        }
+    }
+}
+
+pub(super) async fn apply<B: Builder, D: BrowserDriver>(
+    builder: &mut B,
+    driver: &D,
+    running: &mut Running,
+    sources: &[RelPath],
+) -> Result<Applied> {
+    let mut build = builder.build().await?;
+    if build.changed_files.is_empty() {
+        return Ok(Applied::Nothing);
+    }
+    if build.refresh.is_theme {
+        driver.repaint_theme(&build.refresh).await?;
+        running.manifest_stamp = build.refresh.manifest_stamp;
+        return Ok(Applied::Repainted);
+    }
+    build.refresh = with_registered(driver, build.refresh).await;
+    let is_busy = is_busy(driver, &running.jobs).await;
+    let mut pass = Pass {
+        build,
+        sources,
+        is_busy,
+        held_pages: Vec::new(),
+    };
+    if is_busy {
+        if let Some(held) = &mut running.held {
+            held.follow(&pass.build.refresh);
+        }
+        return apply_build(driver, running, pass).await;
+    }
+    if let Some(held) = running.held.take() {
+        tracing::info!("The jobs ended - applying the held changes with this build");
+        (pass.build, pass.held_pages) = held.merged_into(pass.build);
+    }
+    apply_build(driver, running, pass).await
+}
+
+/// One build to apply to the browser.
+pub(super) struct Pass<'sources> {
+    pub(super) build: Build,
+    /// The edits it was built from.
+    pub(super) sources: &'sources [RelPath],
+    /// Whether a job runs, so what would cut it off is held instead.
+    pub(super) is_busy: bool,
+    /// Page updates held back before, applied with this build.
+    pub(super) held_pages: Vec<PageUpdate>,
+}
+
+/// Applies a build to the browser: a swap, or a reload when part of it can't be swapped.
+async fn apply_build<D: BrowserDriver>(
+    driver: &D,
+    running: &mut Running,
+    pass: Pass<'_>,
+) -> Result<Applied> {
+    let is_extension_reachable = driver.is_extension_reachable();
+    let Build {
+        changed_files,
+        removed_files,
+        refresh,
+    } = &pass.build;
+    let cause = changed_files
+        .iter()
+        .filter(|file| !removed_files.contains(file))
+        .find(|file| !refresh.is_swappable(file, is_extension_reachable, running.manifest_stamp))
+        .cloned();
+    let Some(cause) = cause else {
+        return swap_build(driver, running, pass).await;
+    };
+    if pass.is_busy {
+        running.hold(refresh).files(changed_files, removed_files);
+        return Ok(Applied::Held { cause });
+    }
+    driver.intercept_loads(None);
+    running.pages.follow(refresh, true).await;
+    driver.reload_extension(refresh).await?;
+    running.manifest_stamp = refresh.manifest_stamp;
+    running.swapped = None;
+    // The reload orphans the open pages' isolated scripts, which can't be revived
+    let pages = driver
+        .refresh_pages(&pass.build.refresh.without_isolated())
+        .await?;
+    Ok(Applied::Reloaded { cause, pages })
+}
+
+/// Applies the held changes once the jobs end, or once they were held for as long as the project
+/// allows.
+pub(super) async fn release_held<D: BrowserDriver>(driver: &D, running: &mut Running) {
+    let Some(since) = running.held.as_ref().map(|held| held.since) else {
+        return;
+    };
+    let is_overdue = since.elapsed() >= running.jobs.max_hold;
+    if !is_overdue && is_busy(driver, &running.jobs).await {
+        return;
+    }
+    let Some(held) = running.held.take() else {
+        return;
+    };
+    if is_overdue {
+        tracing::warn!("A job outran the longest hold - applying the held changes anyway");
+    } else {
+        tracing::info!("The jobs ended - applying the held changes");
+    }
+    let started = Instant::now();
+    let (build, held_pages) = held.into_build();
+    let pass = Pass {
+        build,
+        sources: &[],
+        is_busy: false,
+        held_pages,
+    };
+    let outcome = apply_build(driver, running, pass).await;
+    report(outcome, started.elapsed().as_secs_f32());
+}
