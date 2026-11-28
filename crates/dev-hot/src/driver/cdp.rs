@@ -6,6 +6,7 @@
 mod http;
 mod loader;
 pub mod protocol;
+mod refreshing;
 mod restart;
 mod session;
 pub mod supervisor;
@@ -21,6 +22,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::{sleep, timeout, Instant};
 
 pub use self::loader::{ExtensionLoader, LoadRequest};
+use self::refreshing::{refresh_target, update_extension_target};
 use self::session::handover::Handover;
 use self::session::Session;
 use self::supervisor::Command;
@@ -186,53 +188,6 @@ impl CdpClient {
             }
         }
         Ok(is_reached)
-    }
-}
-
-/// A closed, vanished or silent page never fails the batch. A tab running a rebuilt script that
-/// is never swapped is reloaded instead.
-async fn refresh_target(target: CdpTarget, handover: Handover<'_>, extension_name: &str) -> bool {
-    let Some(url) = target.debugger_url() else {
-        return false;
-    };
-    let is_tab = matches!(target.kind, TargetKind::Page);
-    let is_reloaded = is_tab && handover.refresh.is_reloaded_on(&target.url);
-    let handover = Handover {
-        is_top_target: is_tab,
-        ..handover
-    };
-    let refreshing = async {
-        if is_reloaded {
-            return Session::reload(url).await.map(|()| true);
-        }
-        Session::refresh(url, handover, extension_name).await
-    };
-    match timeout(PAGE_REFRESH_TIMEOUT, refreshing).await {
-        Ok(Ok(is_reached)) => is_reached,
-        Ok(Err(error)) => {
-            tracing::warn!("CDP refresh of {} skipped: {error}", target.id);
-            false
-        }
-        Err(_elapsed) => false,
-    }
-}
-
-/// A closed, vanished or silent extension page never fails the batch.
-async fn update_extension_target(target: &CdpTarget, plan: &PagePlan, origin: &str) -> usize {
-    let Some(url) = target.debugger_url() else {
-        return 0;
-    };
-    let updating = Session::update_extension_pages(url, plan, origin);
-    match timeout(PAGE_REFRESH_TIMEOUT, updating).await {
-        Ok(Ok(updated)) => updated,
-        Ok(Err(error)) => {
-            tracing::warn!(
-                "CDP update of extension page {} skipped: {error}",
-                target.id
-            );
-            0
-        }
-        Err(_elapsed) => 0,
     }
 }
 
