@@ -272,7 +272,7 @@ pub async fn run(args: DevArgs) -> Result<()> {
             Box::pin(session.serve_theme(theme_launch)).await?;
         }
         Browser::Chrome | Browser::Edge | Browser::Opera => {
-            let (process, driver) = chromium::launch(launch, &[]).await?;
+            let (process, driver) = chromium::launch(launch, None).await?;
             Box::pin(session.serve(browser, exited(process), driver)).await;
         }
     }

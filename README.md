@@ -224,7 +224,7 @@ On Chrome and Edge each rebuild goes through these steps:
 1. The built theme is checked: the manifest parses, colors and tints are well formed and every image is a PNG or JPEG file. An invalid theme (to this check or to the browser's own) is never a reason to relaunch
 2. It is loaded into the running browser
 3. The repaint counts once the browser has written a new theme pack beside the theme and its colors stylesheet (`chrome://theme/colors.css`, read in a background tab that closes again) names the theme's opaque `frame`, `toolbar` and `ntp_background` colors
-4. Otherwise the browser the server launched is closed and launched again on the new theme, with its tabs reopened
+4. Otherwise the browser the server launched is closed and launched again on the new theme, with its tabs reopened in a window that doesn't ask for the focus
 
 The repaint library (`crates/theme-native`) is built on first use into the server's own target folder and loaded only into the browser process the server launched, confirmed by its process id and its dev profile in the system's process listing. Each load is a fresh copy under `user-profiles/theme-native/` named after a session token, and its events carry that token and the browser's process id, so nothing reaches another browser. A rebuilt library is swapped in by unloading the old copy (bounded wait) and loading a new one.
 
