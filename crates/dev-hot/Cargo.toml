@@ -27,6 +27,14 @@ notify = "8"
 tokio-tungstenite = "0.30"
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["alloc", "sink", "std"] }
+# The server's own connection to a download carried across reloads
+reqwest = { version = "0.13.5", default-features = false, features = [
+  "default-tls",
+  "http2",
+  "system-proxy"
+] }
+# Fetch.fulfillRequest takes a body as base64
+base64 = "0.23.1"
 
 [dev-dependencies]
 # Paused clocks for deterministic timer tests

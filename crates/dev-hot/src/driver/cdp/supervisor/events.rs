@@ -10,7 +10,7 @@ use super::protocol::{
     AttachedToTarget, BindingCalled, DetachedFromTarget, Paused, ATTACHED_EVENT, BINDING_EVENT,
     DETACHED_EVENT, PAUSED_EVENT, REQUEST_PAUSED_EVENT,
 };
-use super::{hot, relay, starts, worker, Shared};
+use super::{intercept, relay, starts, worker, Shared};
 use crate::content_scripts::World;
 use crate::driver::ledger;
 use crate::error::Result;
@@ -133,7 +133,11 @@ pub(super) fn on_event(shared: &Arc<Shared>, event: Event) -> Result<()> {
         ),
         REQUEST_PAUSED_EVENT => {
             let paused = serde_json::from_value(params)?;
-            tokio::spawn(hot::on_request_paused(Arc::clone(shared), session, paused));
+            tokio::spawn(intercept::on_request_paused(
+                Arc::clone(shared),
+                session,
+                paused,
+            ));
         }
         BINDING_EVENT => {
             let called: BindingCalled = serde_json::from_value(params)?;

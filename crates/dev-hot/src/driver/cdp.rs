@@ -6,6 +6,7 @@
 mod http;
 mod loader;
 pub mod protocol;
+mod restart;
 mod session;
 pub mod supervisor;
 mod target;
@@ -32,6 +33,7 @@ use crate::error::{Error, Result};
 use crate::pages::hot::ServedScripts;
 use crate::pages::{PageAction, PagePlan};
 use crate::refresh::{PageRefresh, Script};
+use crate::resume::{RestartSettings, ResumeSettings};
 use crate::swap::SwapSettings;
 use crate::types::Port;
 
@@ -50,6 +52,10 @@ pub struct CdpClient {
     origin: Option<String>,
     /// The load supervisor, when one runs.
     supervisor: Option<mpsc::UnboundedSender<Command>>,
+    /// The downloads the supervisor carries once it runs.
+    resume: ResumeSettings,
+    /// The jobs started again after a reload.
+    restart: RestartSettings,
 }
 
 impl CdpClient {
@@ -61,7 +67,21 @@ impl CdpClient {
             loader,
             origin: None,
             supervisor: None,
+            resume: ResumeSettings {
+                urls: Vec::new(),
+                identity: Vec::new(),
+                restart: RestartSettings::OFF,
+            },
+            restart: RestartSettings::OFF,
         }
+    }
+
+    /// The same client, which resumes what `resume` names.
+    #[must_use]
+    pub fn resuming(mut self, resume: ResumeSettings) -> Self {
+        self.restart.clone_from(&resume.restart);
+        self.resume = resume;
+        self
     }
 
     /// The same client, with the latest build swapped into every page and background worker of the
@@ -76,6 +96,7 @@ impl CdpClient {
             extension_id,
             &self.extension_name,
             Arc::new(loaded),
+            std::mem::take(&mut self.resume),
         )
         .await?;
         self.supervisor = Some(sender);
@@ -276,6 +297,7 @@ impl BrowserDriver for CdpClient {
     /// for a fresh worker and retries without one.
     async fn reload_extension(&self, loaded: &PageRefresh) -> Result<usize> {
         let new_tabs = self.overridden_new_tabs(loaded).await;
+        let jobs = self.save_jobs().await;
         for attempt in 1..=BACKGROUND_START_ATTEMPTS {
             let previous = self.background_worker_ids().await;
             self.loader.load().await?;
@@ -283,6 +305,7 @@ impl BrowserDriver for CdpClient {
                 // The open tabs are cut off from the reloaded extension until they are relinked
                 self.tell(Command::Reloaded(Arc::new(loaded.clone())));
                 self.reopen_new_tabs(&new_tabs).await;
+                self.restart_jobs(jobs).await;
                 return Ok(0);
             }
             tracing::info!(

@@ -104,9 +104,13 @@ fn plan(shared: &Shared, session: &str, paused: &Paused) -> Result<Option<(Start
             .as_ref()
             .and_then(|refresh| refresh.script_source(file))
             .map(str::to_owned);
+        let mut prelude = relay::worker_prelude(events)?;
+        if shared.restart.is_enabled() {
+            prelude.push_str(&shared.restart.capture()?);
+        }
         Some(Start {
             file: file.to_owned(),
-            prelude: Some(relay::worker_prelude(events)?),
+            prelude: Some(prelude),
             replacement,
             postlude: None,
         })
