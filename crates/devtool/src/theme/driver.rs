@@ -56,6 +56,10 @@ impl<D: BrowserDriver> BrowserDriver for ThemeDriver<D> {
         self.inner.reload_extension(loaded).await
     }
 
+    async fn publish_build(&self) -> dev_hot::Result<()> {
+        self.inner.publish_build().await
+    }
+
     async fn refresh_pages(&self, refresh: &PageRefresh) -> dev_hot::Result<usize> {
         self.inner.refresh_pages(refresh).await
     }

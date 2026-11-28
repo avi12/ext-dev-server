@@ -62,6 +62,13 @@ impl AndroidDriver {
     }
 }
 
+/// A device failure as the rebuild loop reports it.
+fn host_error(error: &Error) -> dev_hot::Error {
+    dev_hot::Error::Host {
+        message: error.to_string(),
+    }
+}
+
 impl BrowserDriver for AndroidDriver {
     fn is_extension_reachable(&self) -> bool {
         self.client.is_extension_reachable()
@@ -95,10 +102,14 @@ impl BrowserDriver for AndroidDriver {
         self.client.redraw_icon()
     }
 
+    async fn publish_build(&self) -> dev_hot::Result<()> {
+        let published = self.mirror.update_installed().await;
+        published.map_err(|error| host_error(&error))
+    }
+
     async fn reload_extension(&self, _loaded: &PageRefresh) -> dev_hot::Result<usize> {
-        self.install().await.map_err(|error| dev_hot::Error::Host {
-            message: error.to_string(),
-        })?;
+        let installed = self.install().await;
+        installed.map_err(|error| host_error(&error))?;
         // A reinstall's tabs are counted as they are refreshed
         Ok(0)
     }

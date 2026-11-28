@@ -146,6 +146,23 @@ impl DeviceMirror {
         Ok(folder)
     }
 
+    /// Brings the folder Firefox runs the extension from in line with the build, so pages it loads
+    /// after a swap read the new files without an install.
+    pub(super) async fn update_installed(&self) -> Result<()> {
+        let mut state = self.state.lock().await;
+        self.sync(&mut state).await?;
+        let Some(installed) = &state.installed else {
+            return Ok(());
+        };
+        let command = format!(
+            "cp -r {}/. {}",
+            quoted(&self.mirror_folder()),
+            quoted(installed)
+        );
+        self.adb.shell(&command).await?;
+        Ok(())
+    }
+
     /// Records that Firefox now runs the extension from `folder` and deletes the one it ran
     /// before.
     pub(super) async fn installed(&self, folder: String) -> Result<()> {
