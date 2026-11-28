@@ -28,7 +28,7 @@ pub use self::target::{
 };
 use crate::content_scripts::ContentScriptEntry;
 use crate::driver::{BrowserDriver, PAGE_REFRESH_TIMEOUT};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::pages::hot::ServedScripts;
 use crate::pages::{PageAction, PagePlan};
 use crate::refresh::{PageRefresh, Script};
@@ -223,16 +223,18 @@ impl BrowserDriver for CdpClient {
             .filter(is_ours)
             .collect();
         targets.sort_by_key(|target| !is_background_worker(target));
+        let mut failure = None;
         for url in targets.iter().filter_map(CdpTarget::debugger_url) {
             let asking = Session::probe(url, &self.extension_name, probe);
             match timeout(PAGE_REFRESH_TIMEOUT, asking).await {
                 Ok(Ok(Some(is_busy))) => return Ok(is_busy),
                 Ok(Ok(None)) => {}
-                Ok(Err(error)) => tracing::debug!("a busy probe was skipped: {error}"),
-                Err(_elapsed) => tracing::debug!("a busy probe stopped answering"),
+                Ok(Err(error)) => failure = Some(error),
+                Err(_elapsed) => failure = Some(Error::Timeout("a busy probe's answer")),
             }
         }
-        Ok(false)
+        // Another context may have answered for a failed one; with none, nobody knows
+        failure.map_or(Ok(false), Err)
     }
 
     async fn redraw_icon(&self) -> Result<bool> {

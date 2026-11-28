@@ -124,8 +124,8 @@ impl Builder for FakeBuilder {
 struct FakeDriver {
     log: Log,
     is_extension_reachable: bool,
-    /// What each busy probe answers in turn; idle once they run out.
-    busy_answers: Mutex<VecDeque<bool>>,
+    /// What each busy probe answers in turn, none being a failed one; idle once they run out.
+    busy_answers: Mutex<VecDeque<Option<bool>>>,
 }
 
 impl BrowserDriver for FakeDriver {
@@ -157,9 +157,13 @@ impl BrowserDriver for FakeDriver {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .pop_front()
-            .unwrap_or_default();
-        self.log.push(if is_busy { "busy" } else { "idle" });
-        ready(Ok(is_busy))
+            .unwrap_or(Some(false));
+        self.log.push(match is_busy {
+            Some(true) => "busy",
+            Some(false) => "idle",
+            None => "probe failed",
+        });
+        ready(is_busy.ok_or(Error::Timeout("a busy probe's answer")))
     }
 
     fn redraw_icon(&self) -> impl Future<Output = Result<bool>> + Send {
@@ -215,7 +219,7 @@ struct Scenario {
     outcome: Outcome,
     is_extension_reachable: bool,
     /// What the busy probe answers in turn; none means the project has no jobs.
-    busy_answers: &'static [bool],
+    busy_answers: &'static [Option<bool>],
 }
 
 async fn run_batches(
@@ -352,7 +356,7 @@ async fn an_extension_page_change_touches_that_page_alone() {
     assert_eq!(run_one(rebuilt_popup, true).await, expected);
 }
 
-async fn run_busy(outcome: Outcome, busy_answers: &'static [bool]) -> Vec<String> {
+async fn run_busy(outcome: Outcome, busy_answers: &'static [Option<bool>]) -> Vec<String> {
     run_scenario(Scenario {
         batch_count: 1,
         outcome,
@@ -376,7 +380,7 @@ async fn a_running_job_holds_the_background_swap_until_it_ends() {
         "intercept on",
         "swap pages, 1 isolated, rerun bridge.js",
     ];
-    assert_eq!(run_busy(outcome, &[true, true, false]).await, expected);
+    assert_eq!(run_busy(outcome, &[Some(true), Some(true), Some(false)]).await, expected);
 }
 
 #[tokio::test(start_paused = true)]
@@ -393,7 +397,7 @@ async fn a_running_job_holds_the_extension_reload_until_it_ends() {
         "reload extension",
         "swap pages, 0 isolated",
     ];
-    assert_eq!(run_busy(manifest, &[true, false]).await, expected);
+    assert_eq!(run_busy(manifest, &[Some(true), Some(false)]).await, expected);
 }
 
 #[tokio::test(start_paused = true)]
@@ -403,5 +407,26 @@ async fn a_running_job_holds_the_pages_it_runs_in() {
         manifest_stamp: LOADED_MANIFEST + 1,
     };
     let expected = ["build", "busy", "idle", "update extension pages popup.html"];
-    assert_eq!(run_busy(rebuilt_popup, &[true, false]).await, expected);
+    assert_eq!(run_busy(rebuilt_popup, &[Some(true), Some(false)]).await, expected);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_busy_check_keeps_the_hold() {
+    let manifest = Outcome::Changed {
+        files: &[MANIFEST_FILE],
+        manifest_stamp: LOADED_MANIFEST + 1,
+    };
+    let expected = [
+        "build",
+        "probe failed",
+        "probe failed",
+        "idle",
+        "intercept off",
+        "reload extension",
+        "swap pages, 0 isolated",
+    ];
+    assert_eq!(
+        run_busy(manifest, &[None, None, Some(false)]).await,
+        expected
+    );
 }

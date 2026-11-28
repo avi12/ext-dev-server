@@ -47,7 +47,8 @@ pub trait BrowserDriver: Send + Sync {
 
     /// Whether the extension runs a long job right now, as `probe` (from
     /// [`crate::jobs::JobSettings::probe`]) answers in its background, or in one of its pages
-    /// while the background sleeps; `false` when no context of the extension answers.
+    /// while the background sleeps; `false` when the extension has no context to ask, and an error
+    /// when asking failed.
     fn is_busy(&self, probe: &str) -> impl Future<Output = Result<bool>> + Send;
 
     /// Draws the rebuilt icons on the toolbar; tells whether the background was running to do it.
