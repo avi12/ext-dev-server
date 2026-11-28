@@ -27,7 +27,8 @@ pub(super) const REMOVE_LISTENERS_FUNCTION: &str = r#"function () {
     .filter(([name, event]) => name.startsWith("on") && safely(() => typeof event?.hasListener === "function", false))
     .map(([, event]) => event);
   // Some objects inherit from Function.prototype without being callable
-  const listeners = this.filter(listener => typeof listener === "function");
+  // The dev server's own listeners outlive every copy
+  const listeners = this.filter(listener => typeof listener === "function" && !listener.isDevServerOwn);
   let removed = 0;
   for (const event of events) {
     for (const listener of listeners) {
