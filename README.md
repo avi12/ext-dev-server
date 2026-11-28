@@ -95,7 +95,7 @@ The browser fetches the request itself when the server can't answer it: no singl
 
 With a `[jobs]` hold, a download the extension started through `chrome.downloads` (not paused) counts as a running job too: its `onChanged` listeners live in the old background and cannot be restored, so the reload waits for the file. A reload forced by `max-hold-minutes` still keeps the download but loses those listeners.
 
-A reload that happens anyway (a job outran `max-hold-minutes`, or no `[jobs]` hold) can start the job again, in Chromium:
+A reload that happens anyway (a job outran `max-hold-minutes`, or no `[jobs]` hold) can start the job again (on Firefox the messages are recorded from each of the add-on's documents' first script on, and a background that is asleep when the reload comes has no jobs to read):
 
 ```toml
 [resume]

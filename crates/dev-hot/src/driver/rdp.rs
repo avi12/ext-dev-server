@@ -8,6 +8,9 @@ mod hot;
 mod packet;
 mod page_world;
 mod prefs;
+mod process_script;
+mod restart;
+mod resume;
 
 use std::future::{ready, Future};
 use std::path::PathBuf;
@@ -23,6 +26,7 @@ use self::page_world::{
     hand_over, mark_installed, matching_tabs, prepare_install, tab_console, top_frame,
 };
 pub use self::prefs::PrefValue;
+use self::resume::Resume;
 use crate::content_scripts::ContentScriptEntry;
 use crate::driver::{BrowserDriver, PAGE_REFRESH_TIMEOUT};
 use crate::error::{Error, Result};
@@ -46,6 +50,7 @@ pub struct RdpClient {
     extension_directory: PathBuf,
     /// The hot bundles, once the hot compiler serves them.
     hot: Arc<OnceLock<ServedScripts>>,
+    resume: Arc<Resume>,
 }
 
 /// The string at `pointer`, or a protocol error naming what is missing.
@@ -134,6 +139,7 @@ impl RdpClient {
             port,
             extension_directory,
             hot: Arc::default(),
+            resume: Arc::default(),
         }
     }
 
@@ -234,9 +240,22 @@ impl BrowserDriver for RdpClient {
         self.write_hot_scripts()?;
         let mut connection = Connection::open(self.port).await?;
         prepare_install(&mut connection, loaded).await?;
+        let saved = self
+            .save_jobs(&mut connection)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!("resume: the running jobs could not be read: {error}");
+                None
+            });
         let directory = self.extension_directory.to_string_lossy();
         self.install_temporary_addon(&directory).await?;
-        mark_installed(&mut connection, loaded).await
+        let marked = mark_installed(&mut connection, loaded).await?;
+        if let Some(saved) = saved {
+            if let Err(error) = self.restore_jobs(&saved).await {
+                tracing::warn!("resume: the jobs were not started again: {error}");
+            }
+        }
+        Ok(marked)
     }
 
     fn publish_build(&self) -> impl Future<Output = Result<()>> + Send {

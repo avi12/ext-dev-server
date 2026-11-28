@@ -14,7 +14,7 @@ pub struct ResumeConfig {
     /// any, the whole URL names it.
     pub identity: Vec<String>,
     /// The `type` of each runtime message starting a job started again after an extension
-    /// reload, Chromium only.
+    /// reload; not on Firefox for Android.
     pub requests: Vec<String>,
     /// A function of such a message and its sender naming its job while it runs.
     pub running: String,
