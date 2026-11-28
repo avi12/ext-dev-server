@@ -7,10 +7,10 @@ use std::time::Duration;
 use serde_json::Value;
 use tokio::time::sleep;
 
-use super::addon::evaluate_in_addon;
-use super::connection::Connection;
-use super::process_script::{self, Hook, Moment};
-use super::RdpClient;
+use crate::driver::rdp::addon::evaluate_in_addon;
+use crate::driver::rdp::connection::Connection;
+use crate::driver::rdp::process_script::{self, Hook, Moment};
+use crate::driver::rdp::RdpClient;
 use crate::driver::BrowserDriver;
 use crate::error::Result;
 
@@ -53,7 +53,7 @@ impl RdpClient {
             return Ok(());
         }
         let restore = restart.restore(saved)?;
-        for _attempt in 0..BACKGROUND_ATTEMPTS {
+        for _ in 0..BACKGROUND_ATTEMPTS {
             let mut connection = Connection::open(self.port).await?;
             if let Some(restarted) = evaluate_in_addon(&mut connection, &restore).await? {
                 tracing::info!("resume: started {restarted} job(s) again");

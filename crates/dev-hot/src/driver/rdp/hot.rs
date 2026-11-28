@@ -5,7 +5,7 @@
 
 use base64::prelude::{Engine, BASE64_STANDARD};
 
-use super::RdpClient;
+use crate::driver::rdp::RdpClient;
 use crate::error::{Error, Result};
 
 impl RdpClient {

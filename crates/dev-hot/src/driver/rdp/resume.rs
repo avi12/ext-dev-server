@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use tokio::sync::OnceCell;
 
-use super::{carry, RdpClient};
+use crate::driver::rdp::{carry, RdpClient};
 use crate::error::Result;
 use crate::resume::{Cache, RestartSettings, ResumeSettings};
 

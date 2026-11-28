@@ -10,9 +10,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::time::Instant;
 
-use super::connection::Connection;
-use super::process_script::parent_console;
-use super::{evaluate, field, text_at, EVALUATION_RESULT_TYPE};
+use crate::driver::rdp::connection::Connection;
+use crate::driver::rdp::process_script::parent_console;
+use crate::driver::rdp::{evaluate, field, text_at, EVALUATION_RESULT_TYPE};
 use crate::error::{Error, Result};
 use crate::resume::{Cache, Ranged};
 use crate::types::Port;

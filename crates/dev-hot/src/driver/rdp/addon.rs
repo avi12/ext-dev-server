@@ -127,7 +127,8 @@ async fn swap_components(
 ) -> Result<bool> {
     for expression in expressions {
         let outcome = evaluate(connection, console, expression).await?;
-        if field(&outcome, "result") != Some(HOT_APPLIED) {
+        let is_applied = field(&outcome, "result") == Some(HOT_APPLIED);
+        if !is_applied {
             return Ok(false);
         }
     }
@@ -157,7 +158,8 @@ async fn update_page(connection: &mut Connection, page: Reach, update: &PageUpda
         }
         PageAction::Join => {
             let running = evaluate(connection, &console, RUNS_HOT_BUNDLE).await?;
-            if running.get("result") == Some(&Value::Bool(true)) {
+            let is_running = running.get("result") == Some(&Value::Bool(true));
+            if is_running {
                 return Ok(());
             }
             tracing::info!(
