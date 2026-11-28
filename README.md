@@ -90,7 +90,18 @@ identity = ["itag", "lmt", "clen", "dur", "xtags"]  # query parameters naming th
 
 The extension's own ranged `GET`s matching `urls` are held (`Fetch`) and answered by the dev server, which fetches each content over its own connection, from the first byte to the last, whether or not the extension is there. A reloaded extension that asks again, even with a freshly signed URL, gets its `206` from the bytes held, and a cut or refused upstream goes on from the byte it reached with the newest URL.
 
-The browser fetches the request itself when the server can't answer it: no single readable `Range`, an answer over 64 MiB, content over 512 MiB, a source that doesn't answer `206`, or a wait over a minute. Requests with a body (`POST`) are never carried, cookies are not added to the server's requests, and the dev server doesn't restart the extension's job after a reload, so `[jobs]` still holds reloads while one runs. Everything is held in memory, up to 1 GiB, until the dev server stops.
+The browser fetches the request itself when the server can't answer it: no single readable `Range`, an answer over 64 MiB, content over 512 MiB, a source that doesn't answer `206`, or a wait over a minute. Requests with a body (`POST`) are never carried, cookies are not added to the server's requests, so `[jobs]` still holds reloads while one runs. Everything is held in memory, up to 1 GiB, until the dev server stops.
+
+A reload that happens anyway (a job outran `max-hold-minutes`, or no `[jobs]` hold) can start the job again, in Chromium:
+
+```toml
+[resume]
+requests = ["startDownload"]  # the `type` of each runtime message that starts a job
+running = "async ({ data }) => (await chrome.storage.local.get('progress')).progress?.[data.id]?.isRunning && data.id"
+progress = [{ key = "progress", field = "percent" }]  # numbers that never go backwards
+```
+
+The background records those messages. Before a reload the dev server asks `running` (a function of the message and its sender) which of them still run, answering the job's name so one asked for twice restarts once, and reads the `progress` keys of `storage.local`. The reloaded background gets the saved entries back and the latest message of each job, as if just sent; until a job passes its saved number, a lower one is written back up. The job itself starts over: only the ranged downloads above keep their bytes.
 
 ### Swapping an extension with no cleanup code
 

@@ -1,7 +1,7 @@
 //! `[resume]`: the extension's ranged downloads whose upstream connection the dev server owns, so
 //! their bytes survive an extension reload.
 
-use dev_hot::resume::ResumeSettings;
+use dev_hot::resume::{ProgressField, RestartSettings, ResumeSettings};
 use serde::Deserialize;
 
 /// The downloads carried across an extension reload; off unless `urls` names some.
@@ -13,6 +13,13 @@ pub struct ResumeConfig {
     /// The query parameters naming a download's content, whatever else its URL carries; without
     /// any, the whole URL names it.
     pub identity: Vec<String>,
+    /// The `type` of each runtime message starting a job started again after an extension
+    /// reload, Chromium only.
+    pub requests: Vec<String>,
+    /// A function of such a message and its sender naming its job while it runs.
+    pub running: String,
+    /// The stored numbers kept from going backwards when a job starts again.
+    pub progress: Vec<ProgressField>,
 }
 
 impl ResumeConfig {
@@ -21,6 +28,11 @@ impl ResumeConfig {
         ResumeSettings {
             urls: self.urls.clone(),
             identity: self.identity.clone(),
+            restart: RestartSettings {
+                requests: self.requests.clone(),
+                running: self.running.clone(),
+                progress: self.progress.clone(),
+            },
         }
     }
 }

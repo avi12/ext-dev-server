@@ -40,7 +40,7 @@ use crate::driver::cdp::http;
 use crate::error::{Error, Result};
 use crate::pages::hot::ServedScripts;
 use crate::refresh::PageRefresh;
-use crate::resume::{Cache, ResumeSettings};
+use crate::resume::{Cache, RestartSettings, ResumeSettings};
 use crate::types::Port;
 
 /// The latest swapped build, or nothing while the loaded one is current.
@@ -129,6 +129,8 @@ pub(super) struct Shared {
     state: Mutex<State>,
     /// The downloads carried across reloads, when the project names any.
     resume: Option<Cache>,
+    /// The jobs started again after a reload, whose requests the background records.
+    restart: RestartSettings,
     /// One reconciliation at a time.
     reconciling: tokio::sync::Mutex<()>,
 }
@@ -295,7 +297,8 @@ pub async fn spawn(
             loaded,
             ..State::default()
         }),
-        resume: resume.is_enabled().then(|| Cache::new(resume)),
+        restart: resume.restart.clone(),
+        resume: resume.is_carrying().then(|| Cache::new(resume)),
         reconciling: tokio::sync::Mutex::new(()),
     });
     let (sender, commands) = mpsc::unbounded_channel();

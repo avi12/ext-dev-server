@@ -4,12 +4,14 @@
 
 mod cache;
 mod range;
+mod restart;
 mod upstream;
 
 #[cfg(test)]
 mod tests;
 
 pub use self::cache::{Answer, Cache, Ranged};
+pub use self::restart::{ProgressField, RestartSettings};
 
 /// Which downloads the dev server carries.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -19,11 +21,18 @@ pub struct ResumeSettings {
     /// The query parameters that name a download's content, so a freshly signed URL finds the
     /// bytes already held; without any, the whole URL names it.
     pub identity: Vec<String>,
+    /// The jobs started again after an extension reload.
+    pub restart: RestartSettings,
 }
 
 impl ResumeSettings {
     /// Whether any download is carried.
-    pub fn is_enabled(&self) -> bool {
+    pub fn is_carrying(&self) -> bool {
         !self.urls.is_empty()
+    }
+
+    /// Whether anything at all is resumed.
+    pub fn is_enabled(&self) -> bool {
+        self.is_carrying() || self.restart.is_enabled()
     }
 }

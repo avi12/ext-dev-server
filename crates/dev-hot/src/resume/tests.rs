@@ -4,7 +4,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 use crate::resume::range::{content_key, ByteRange};
-use crate::resume::{Cache, Ranged, ResumeSettings};
+use crate::resume::{Cache, Ranged, RestartSettings, ResumeSettings};
 
 const CONTENT: &[u8] = b"0123456789abcdefghij";
 /// How much of an answer the first connection sends before it is cut.
@@ -60,6 +60,7 @@ async fn a_cut_download_goes_on_from_the_byte_held_and_serves_a_resigned_url() -
     let cache = Cache::new(ResumeSettings {
         urls: vec!["*".to_owned()],
         identity: vec!["id".to_owned()],
+        restart: RestartSettings::OFF,
     });
     let first_url = format!("{url}?id=a&signature=1");
     let first = cache

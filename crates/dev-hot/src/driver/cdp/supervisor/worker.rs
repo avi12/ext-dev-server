@@ -84,6 +84,23 @@ async fn adopt_if_active(shared: Arc<Shared>, session: String) {
     // One that started while this one was being asked is the newer background
     shared.state().worker.get_or_insert_with(|| session.clone());
     ready(&shared, &session);
+    if shared.restart.is_enabled() {
+        record_requests(shared).await;
+    }
+}
+
+/// Records the requests of a background the dev server joined after its script ran.
+async fn record_requests(shared: Arc<Shared>) {
+    let capture = match shared.restart.capture() {
+        Ok(capture) => capture,
+        Err(error) => {
+            tracing::warn!("no job restarts after a reload: {error}");
+            return;
+        }
+    };
+    if let Err(error) = relay::in_worker(&shared, &capture).await {
+        tracing::debug!("the background records no job request: {error}");
+    }
 }
 
 /// The background's script is running: whoever waited for it may call into it.
