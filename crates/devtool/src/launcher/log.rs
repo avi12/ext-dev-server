@@ -19,6 +19,7 @@ const MESSAGE_FIELD: &str = "message";
 const LOG_DIRECTORY: &str = ".dev-logs";
 const MAX_LOG_BYTES: usize = 1_000_000;
 const MAX_ENTRY_CHARS: usize = 2000;
+const OWN_CRATES: [&str; 3] = ["dev_hot", "devtool", "theme_"];
 
 static DEV_LOG: Mutex<Option<DevLog>> = Mutex::new(None);
 
@@ -134,8 +135,16 @@ impl<S: Subscriber> Layer<S> for PrintLayer {
             log_event(&format!("{level} {visitor}"));
             return;
         }
-        log_event(&visitor.to_string());
+        if is_own_event(event.metadata().target()) {
+            log_event(&visitor.to_string());
+        }
     }
+}
+
+/// Whether an event comes from the dev server itself: a dependency's routine tracing (hyper, h2)
+/// would bury its messages.
+fn is_own_event(target: &str) -> bool {
+    OWN_CRATES.iter().any(|name| target.starts_with(name))
 }
 
 /// Routes the library's `tracing` events through [`log_event`].
@@ -153,6 +162,12 @@ mod tests {
         assert_eq!(truncated("short"), "short");
         let long = "a".repeat(MAX_ENTRY_CHARS + 1);
         assert!(truncated(&long).ends_with("a ...[truncated]"));
+    }
+
+    #[test]
+    fn dependency_events_are_not_our_own() {
+        assert!(is_own_event("dev_hot::supervisor"));
+        assert!(!is_own_event("h2::codec::framed_write"));
     }
 
     #[test]
