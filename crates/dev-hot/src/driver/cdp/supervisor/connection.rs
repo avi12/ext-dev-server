@@ -10,6 +10,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
+use tokio::task::AbortHandle;
 use tokio_tungstenite::connect_async_with_config;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message;
@@ -52,6 +53,14 @@ pub(super) struct Connection {
     outgoing: mpsc::UnboundedSender<Message>,
     waiters: Waiters,
     next_id: AtomicU64,
+    /// The task reading the socket, which ends with the connection so the browser sees it close.
+    reader: AbortHandle,
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        self.reader.abort();
+    }
 }
 
 fn lock(
@@ -110,7 +119,7 @@ impl Connection {
             }
         });
         let routed = Arc::clone(&waiters);
-        tokio::spawn(async move {
+        let reader = tokio::spawn(async move {
             while let Some(Ok(message)) = stream.next().await {
                 let Message::Text(text) = message else {
                     continue;
@@ -126,6 +135,7 @@ impl Connection {
             outgoing,
             waiters,
             next_id: AtomicU64::new(1),
+            reader: reader.abort_handle(),
         };
         Ok((Arc::new(connection), received))
     }

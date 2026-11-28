@@ -162,24 +162,28 @@ pub(crate) async fn launch(launch: Launch<'_>, reopened: &[String]) -> Result<(C
     } else {
         reopened
     };
-    let pipe::Launched {
-        process,
-        outcome,
-        loader,
-    } = pipe::launch(command, extension_directory, pages).await?;
+    let starting = pipe::launch(command, extension_directory).await?;
     log_event(&format!("{} debug port {}", browser.name(), port.get()));
-    let client = CdpClient::new(port, name, loader);
+    let client =
+        CdpClient::new(port, name, starting.loader.clone()).resuming(project.resume.settings());
     let loaded = PageRefresh::read(extension_directory, project.swap.settings())?;
+    // Held from before the load, so the first background worker's requests are held too. A theme
+    // runs no script, so there is no load to hold
+    let hold = if loaded.is_theme {
+        None
+    } else {
+        Some(client.holding_loads().await?)
+    };
+    let pipe::Launched { process, outcome } = starting.load(pages).await?;
     match outcome {
-        // A theme runs no script, so there is no load to hold
-        Ok(_extension_id) if loaded.is_theme => Ok((process, client)),
-        Ok(extension_id) => Ok((
-            process,
-            client
-                .resuming(project.resume.settings())
-                .supervising_loads(&extension_id, loaded)
-                .await?,
-        )),
+        Ok(extension_id) => Ok(match hold {
+            Some(hold) => (
+                process,
+                client.supervising_loads(hold, &extension_id, loaded),
+            ),
+            None => (process, client),
+        }),
+        // Returning drops the hold, which lets everything held go
         Err(error) if is_opera => {
             log_event(&format!(
                 "Opera refused the pipe load ({error}) - pages and the background that start after a swap run the loaded build"

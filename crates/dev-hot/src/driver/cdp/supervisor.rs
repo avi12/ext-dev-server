@@ -17,6 +17,7 @@
 mod connection;
 mod events;
 mod fulfill;
+mod hold;
 mod hot;
 mod intercept;
 mod protocol;
@@ -35,14 +36,16 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
 
 use self::connection::{Connection, Event};
-use self::events::{auto_attach_parameters, on_event};
+use self::events::on_event;
+pub(super) use self::hold::hold;
+pub use self::hold::LoadHold;
 use self::protocol::Paused;
 use crate::content_scripts::{ContentScriptEntry, HostAccess};
 use crate::driver::cdp::http;
 use crate::error::{Error, Result};
 use crate::pages::hot::ServedScripts;
 use crate::refresh::PageRefresh;
-use crate::resume::{Cache, RestartSettings, ResumeSettings};
+use crate::resume::{Cache, RestartSettings};
 use crate::types::Port;
 
 /// The latest swapped build, or nothing while the loaded one is current.
@@ -233,17 +236,6 @@ async fn run(
     mut events: mpsc::UnboundedReceiver<Event>,
     mut commands: mpsc::UnboundedReceiver<Command>,
 ) {
-    let attach = shared
-        .connection
-        .call(None, "Target.setAutoAttach", auto_attach_parameters())
-        .await;
-    if let Err(error) = attach {
-        tracing::warn!("the load supervisor could not attach to the browser: {error}");
-        return;
-    }
-    if shared.resume.is_some() {
-        intercept::enable(&shared);
-    }
     // Brings frames the extension couldn't reach at launch in line, and learns its host access
     tokio::spawn(reconcile::run(
         Arc::clone(&shared),
@@ -285,17 +277,22 @@ pub(super) async fn browser_address(port: Port) -> Result<String> {
     Ok(web_socket_debugger_url)
 }
 
-/// Starts supervising the browser on `port` for the extension `id` named `name`, which the browser
-/// loaded as `loaded`. It runs until the returned sender is dropped or the browser goes away.
-pub async fn spawn(
-    port: Port,
+/// Starts supervising the browser `hold` waits on for the extension `id` named `name`, which the
+/// browser loaded as `loaded`. It runs until the returned sender is dropped or the browser goes
+/// away.
+pub(super) fn spawn(
+    hold: LoadHold,
     id: &str,
     name: &str,
     loaded: Arc<PageRefresh>,
-    resume: ResumeSettings,
-) -> Result<mpsc::UnboundedSender<Command>> {
-    let web_socket_debugger_url = browser_address(port).await?;
-    let (connection, events) = Connection::open(&web_socket_debugger_url).await?;
+) -> mpsc::UnboundedSender<Command> {
+    let LoadHold {
+        port,
+        connection,
+        events,
+        resume,
+        restart,
+    } = hold;
     let shared = Arc::new(Shared {
         connection,
         port,
@@ -308,11 +305,11 @@ pub async fn spawn(
             loaded,
             ..State::default()
         }),
-        restart: resume.restart.clone(),
-        resume: resume.is_carrying().then(|| Cache::new(resume)),
+        restart,
+        resume,
         reconciling: tokio::sync::Mutex::new(()),
     });
     let (sender, commands) = mpsc::unbounded_channel();
     tokio::spawn(run(shared, events, commands));
-    Ok(sender)
+    sender
 }

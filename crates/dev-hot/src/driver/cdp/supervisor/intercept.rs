@@ -8,6 +8,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use crate::driver::cdp::supervisor::{hot, ranged, sabr, Shared};
+use crate::resume::Cache;
 
 const SCRIPT_RESOURCE: &str = "Script";
 const RESPONSE_STAGE: &str = "Response";
@@ -76,14 +77,15 @@ impl HeldRequest {
     }
 }
 
-/// Holds the requests of every feature now on, whichever target makes them.
-pub(super) fn enable(shared: &Shared) {
+/// What `Fetch.enable` takes to hold the requests of every feature now on: the hot pages' scripts
+/// under `hot_origin`, and the downloads `resume` names. Nothing while neither is on.
+pub(super) fn patterns(hot_origin: Option<&str>, resume: Option<&Cache>) -> Option<Value> {
     let mut patterns = Vec::new();
-    if shared.state().hot.is_some() {
-        let scripts = format!("{}*", shared.extension.origin);
+    if let Some(origin) = hot_origin {
+        let scripts = format!("{origin}*");
         patterns.push(json!({ "urlPattern": scripts, "resourceType": SCRIPT_RESOURCE }));
     }
-    if let Some(cache) = &shared.resume {
+    if let Some(cache) = resume {
         let downloads = cache.url_patterns().iter();
         patterns.extend(downloads.map(|url| json!({ "urlPattern": url })));
         for url in cache.sabr_patterns() {
@@ -91,11 +93,16 @@ pub(super) fn enable(shared: &Shared) {
             patterns.push(json!({ "urlPattern": url, "requestStage": RESPONSE_STAGE }));
         }
     }
-    if patterns.is_empty() {
-        return;
+    (!patterns.is_empty()).then(|| json!({ "patterns": patterns }))
+}
+
+/// Holds the requests of every feature now on, whichever target makes them.
+pub(super) fn enable(shared: &Shared) {
+    let origin = shared.extension.origin.as_str();
+    let hot_origin = shared.state().hot.is_some().then_some(origin);
+    if let Some(parameters) = patterns(hot_origin, shared.resume.as_ref()) {
+        shared.connection.notify(None, "Fetch.enable", &parameters);
     }
-    let parameters = json!({ "patterns": patterns });
-    shared.connection.notify(None, "Fetch.enable", &parameters);
 }
 
 /// Lets a held request, or its response, go on.

@@ -26,6 +26,7 @@ use self::refreshing::{refresh_target, update_extension_target};
 use self::session::handover::Handover;
 use self::session::Session;
 use self::supervisor::Command;
+pub use self::supervisor::LoadHold;
 pub use self::target::{
     is_background_worker, is_extension_target, CdpTarget, TargetId, TargetKind,
 };
@@ -87,24 +88,26 @@ impl CdpClient {
         self
     }
 
+    /// Holds what the browser starts from now on, for [`Self::supervising_loads`]. Asked before
+    /// the extension is loaded, so its first background worker is held like every later one.
+    pub async fn holding_loads(&self) -> Result<LoadHold> {
+        supervisor::hold(self.port, self.resume.clone()).await
+    }
+
     /// The same client, with the latest build swapped into every page and background worker of the
     /// extension served from `extension_id` as it starts.
-    pub async fn supervising_loads(
+    #[must_use]
+    pub fn supervising_loads(
         mut self,
+        hold: LoadHold,
         extension_id: &str,
         loaded: PageRefresh,
-    ) -> Result<Self> {
-        let sender = supervisor::spawn(
-            self.port,
-            extension_id,
-            &self.extension_name,
-            Arc::new(loaded),
-            std::mem::take(&mut self.resume),
-        )
-        .await?;
+    ) -> Self {
+        let name = &self.extension_name;
+        let sender = supervisor::spawn(hold, extension_id, name, Arc::new(loaded));
         self.supervisor = Some(sender);
         self.origin = Some(supervisor::origin_of(extension_id));
-        Ok(self)
+        self
     }
 
     fn tell(&self, command: Command) {

@@ -199,13 +199,23 @@ impl Conversation {
         Ok(reply.result.unwrap_or_default())
     }
 
-    /// Turns developer mode on, loads the extension, then opens `pages`, so the extension is
-    /// there when they load.
-    fn start(&mut self, extension_directory: &Path, pages: &[String]) -> Result<LoadOutcome> {
+    /// Turns developer mode on in an extensions page of its own, whose target it answers with.
+    fn prepare(&mut self) -> Result<String> {
         let extensions_page = self.open_extensions_page()?;
         if let Err(error) = self.enable_developer_mode(&extensions_page) {
             log_event(&format!("Developer mode is as the profile has it: {error}"));
         }
+        Ok(extensions_page)
+    }
+
+    /// Loads the extension, then opens `pages`, so the extension is there when they load, and
+    /// closes the extensions page.
+    fn start(
+        &mut self,
+        extension_directory: &Path,
+        pages: &[String],
+        extensions_page: &str,
+    ) -> Result<LoadOutcome> {
         let outcome = self.load(extension_directory)?;
         for url in pages {
             self.call(None, "Target.createTarget", json!({ "url": url }))?;
@@ -227,47 +237,86 @@ impl Conversation {
     }
 }
 
-/// A browser started with its debugging pipe.
+/// A browser started with its debugging pipe, which has not been given the extension yet.
+pub(super) struct Starting {
+    process: Child,
+    pub(super) loader: ExtensionLoader,
+    /// The pages to open once the extension is loaded.
+    pages: oneshot::Sender<Vec<String>>,
+    outcome: oneshot::Receiver<Result<LoadOutcome>>,
+}
+
+/// A browser whose extension has been loaded, or refused.
 pub(super) struct Launched {
     pub(super) process: Child,
     /// The extension's id, or why the first load was refused.
     pub(super) outcome: LoadOutcome,
-    pub(super) loader: ExtensionLoader,
 }
 
-/// Starts the browser and loads the extension into it. The thread holding the pipe serves every
-/// later load, and lasts as long as the browser does.
-pub(super) async fn launch(
-    command: Command,
-    extension_directory: &Path,
-    pages: &[String],
-) -> Result<Launched> {
+/// What the pipe thread answers, given as long as a browser may take to start.
+async fn answer_of<T>(answered: oneshot::Receiver<Result<T>>) -> Result<T> {
+    timeout(STARTUP_TIMEOUT, answered)
+        .await
+        .map_err(|_elapsed| Error::Browser("it never answered over its pipe".to_owned()))?
+        .map_err(|_closed| Error::Browser("the pipe thread stopped".to_owned()))?
+}
+
+impl Starting {
+    /// Loads the extension and opens `pages`.
+    pub(super) async fn load(self, pages: &[String]) -> Result<Launched> {
+        let Self {
+            process,
+            pages: sender,
+            outcome,
+            ..
+        } = self;
+        // A thread that stopped is told apart by its missing answer
+        sender.send(pages.to_vec()).ok();
+        let outcome = answer_of(outcome).await?;
+        Ok(Launched { process, outcome })
+    }
+}
+
+/// Starts the browser, returning once it answers over its pipe. The thread holding the pipe loads
+/// the extension when asked, serves every later load, and lasts as long as the browser does.
+pub(super) async fn launch(command: Command, extension_directory: &Path) -> Result<Starting> {
     let mut command = command;
     command.args(PIPE_ARGUMENTS);
     let (child, pipe) = spawn(command)?;
     let directory = extension_directory.to_path_buf();
-    let pages = pages.to_vec();
     let (loader, requests) = ExtensionLoader::channel();
-    let (sender, receiver) = oneshot::channel();
+    let (ready_sender, ready) = oneshot::channel();
+    let (pages, asked) = oneshot::channel::<Vec<String>>();
+    let (outcome_sender, outcome) = oneshot::channel();
     std::thread::spawn(move || {
         let mut conversation = Conversation {
             commands: pipe.commands,
             replies: BufReader::new(pipe.replies),
             last_id: 0,
         };
-        sender.send(conversation.start(&directory, &pages)).ok();
-        conversation.serve(&directory, requests);
+        match conversation.prepare() {
+            Ok(extensions_page) => {
+                ready_sender.send(Ok(())).ok();
+                // Dropped unasked when the launch is given up
+                if let Ok(pages) = asked.blocking_recv() {
+                    let started = conversation.start(&directory, &pages, &extensions_page);
+                    outcome_sender.send(started).ok();
+                    conversation.serve(&directory, requests);
+                }
+            }
+            Err(error) => {
+                ready_sender.send(Err(error)).ok();
+            }
+        }
         // An unread reply would fill the pipe and stall the browser
         std::io::copy(&mut conversation.replies, &mut std::io::sink()).ok();
     });
-    let outcome = timeout(STARTUP_TIMEOUT, receiver)
-        .await
-        .map_err(|_elapsed| Error::Browser("it never answered over its pipe".to_owned()))?
-        .map_err(|_closed| Error::Browser("the pipe thread stopped".to_owned()))??;
-    Ok(Launched {
+    answer_of(ready).await?;
+    Ok(Starting {
         process: child,
-        outcome,
         loader,
+        pages,
+        outcome,
     })
 }
 
