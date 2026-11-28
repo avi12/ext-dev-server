@@ -150,7 +150,11 @@ impl CdpClient {
 
     async fn is_new_worker_started(&self, previous: &[TargetId]) -> bool {
         let deadline = Instant::now() + BACKGROUND_START_TIMEOUT;
-        while Instant::now() < deadline {
+        loop {
+            let is_out_of_time = Instant::now() >= deadline;
+            if is_out_of_time {
+                break;
+            }
             let ids = self.background_worker_ids().await;
             if ids.iter().any(|id| !previous.contains(id)) {
                 return true;
@@ -298,7 +302,7 @@ impl BrowserDriver for CdpClient {
     async fn reload_extension(&self, loaded: &PageRefresh) -> Result<usize> {
         let new_tabs = self.overridden_new_tabs(loaded).await;
         let jobs = self.save_jobs().await;
-        for attempt in 1..=BACKGROUND_START_ATTEMPTS {
+        for i_attempt in 1..=BACKGROUND_START_ATTEMPTS {
             let previous = self.background_worker_ids().await;
             self.loader.load().await?;
             if self.is_new_worker_started(&previous).await {
@@ -309,7 +313,7 @@ impl BrowserDriver for CdpClient {
                 return Ok(0);
             }
             tracing::info!(
-                "The extension's background didn't start (attempt {attempt}/{BACKGROUND_START_ATTEMPTS})"
+                "The extension's background didn't start (attempt {i_attempt}/{BACKGROUND_START_ATTEMPTS})"
             );
         }
         Ok(0)

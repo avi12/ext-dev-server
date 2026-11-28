@@ -50,7 +50,7 @@ impl CdpClient {
             .and_then(|target| target.debugger_url())
             .ok_or_else(|| Error::Protocol("the colors page can't be reached".to_owned()))?;
         let mut page = Session::open(url).await?;
-        for _attempt in 0..READ_ATTEMPTS {
+        for _ in 0..READ_ATTEMPTS {
             let text = page
                 .evaluated(&EvaluateParams::by_value(COLORS_TEXT))
                 .await?

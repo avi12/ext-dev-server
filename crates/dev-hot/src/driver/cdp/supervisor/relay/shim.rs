@@ -6,7 +6,7 @@ use std::fmt::Write;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::REGISTRATION_EVENT;
+use crate::driver::cdp::supervisor::relay::REGISTRATION_EVENT;
 use crate::error::Result;
 
 /// Defines the calls the dev server makes into the background, called with the event a change of

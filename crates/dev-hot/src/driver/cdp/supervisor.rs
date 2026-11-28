@@ -33,7 +33,7 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
 
 use self::connection::{Connection, Event};
-use self::events::{auto_attach_params, on_event};
+use self::events::{auto_attach_parameters, on_event};
 use self::protocol::Paused;
 use crate::content_scripts::{ContentScriptEntry, HostAccess};
 use crate::driver::cdp::http;
@@ -140,12 +140,14 @@ impl Shared {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn notify(&self, session: &str, method: &str, params: &Value) {
-        self.connection.notify(Some(session), method, params);
+    fn notify(&self, session: &str, method: &str, parameters: &Value) {
+        self.connection.notify(Some(session), method, parameters);
     }
 
-    async fn call(&self, session: &str, method: &str, params: Value) -> Result<Value> {
-        self.connection.call(Some(session), method, params).await
+    async fn call(&self, session: &str, method: &str, parameters: Value) -> Result<Value> {
+        self.connection
+            .call(Some(session), method, parameters)
+            .await
     }
 
     fn resume(&self, session: &str) {
@@ -183,7 +185,8 @@ fn on_command(shared: &Arc<Shared>, command: Command) {
                 let mut state = shared.state();
                 state.swapped = swapped;
                 // A newer swapped build is read as each script pauses, so only a switch matters
-                if state.is_instrumented == is_on {
+                let is_same_switch = state.is_instrumented == is_on;
+                if is_same_switch {
                     return;
                 }
                 state.is_instrumented = is_on;
@@ -230,7 +233,7 @@ async fn run(
 ) {
     let attach = shared
         .connection
-        .call(None, "Target.setAutoAttach", auto_attach_params())
+        .call(None, "Target.setAutoAttach", auto_attach_parameters())
         .await;
     if let Err(error) = attach {
         tracing::warn!("the load supervisor could not attach to the browser: {error}");

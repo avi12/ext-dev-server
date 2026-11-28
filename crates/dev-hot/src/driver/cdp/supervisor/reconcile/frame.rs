@@ -4,13 +4,13 @@ use std::path::Path;
 
 use serde_json::json;
 
-use super::worlds::Worlds;
-use super::{Tab, Wanted};
 use crate::content_scripts::World;
 use crate::driver::cdp::session::frames::{FrameWorlds, WorldKind};
 use crate::driver::cdp::session::tracking::isolated_ledger;
 use crate::driver::cdp::session::Session;
 use crate::driver::cdp::supervisor::protocol::{CreatedWorld, EvaluationReply};
+use crate::driver::cdp::supervisor::reconcile::worlds::Worlds;
+use crate::driver::cdp::supervisor::reconcile::{Tab, Wanted};
 use crate::driver::cdp::supervisor::relay::{self, PAGE_BINDING};
 use crate::driver::cdp::supervisor::{Relay, Shared};
 use crate::error::Result;
@@ -51,8 +51,8 @@ fn all_scripts(loaded: &PageRefresh, world: World) -> impl Iterator<Item = &str>
 
 /// Evaluates in one context of a session of the browser-wide connection.
 async fn evaluate(shared: &Shared, session: &str, context_id: u64, expression: &str) -> Result<()> {
-    let params = json!({ "expression": expression, "contextId": context_id });
-    let reply = shared.call(session, "Runtime.evaluate", params).await?;
+    let parameters = json!({ "expression": expression, "contextId": context_id });
+    let reply = shared.call(session, "Runtime.evaluate", parameters).await?;
     let reply: EvaluationReply = serde_json::from_value(reply)?;
     if let Err(thrown) = reply.outcome() {
         tracing::warn!("a relayed content script threw as it started: {thrown}");
@@ -68,9 +68,9 @@ async fn start_relayed(
     loaded: &PageRefresh,
     wanted: &Wanted<'_>,
 ) -> Result<()> {
-    let params = json!({ "frameId": frame.frame_id, "worldName": shared.extension.name });
+    let parameters = json!({ "frameId": frame.frame_id, "worldName": shared.extension.name });
     let reply = shared
-        .call(session, "Page.createIsolatedWorld", params)
+        .call(session, "Page.createIsolatedWorld", parameters)
         .await?;
     let CreatedWorld {
         execution_context_id: context_id,

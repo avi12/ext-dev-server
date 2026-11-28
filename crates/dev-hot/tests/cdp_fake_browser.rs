@@ -20,6 +20,17 @@ type CallLog = Arc<Mutex<Vec<String>>>;
 
 /// Longer than any client waits for the socket to close.
 const LINGER: std::time::Duration = std::time::Duration::from_secs(30);
+/// Enough of a request to tell its method and path.
+const REQUEST_LINE_PEEK: usize = 32;
+/// Enough of a WebSocket handshake to name its tab.
+const HANDSHAKE_PEEK: usize = 128;
+/// Enough of a request to tell the target list from a socket.
+const ROUTE_PEEK: usize = 16;
+/// The execution contexts of the frames the fake browser reports.
+const TOP_CONTEXT: u64 = 1;
+const EXTENSION_CONTEXT: u64 = 2;
+const CHILD_CONTEXT: u64 = 3;
+const OTHER_EXTENSION_CONTEXT: u64 = 4;
 
 struct Fake {
     client: CdpClient,
@@ -74,7 +85,7 @@ async fn peek_request(stream: &TcpStream, length: usize) -> FakeResult<String> {
 }
 
 async fn serve_http(mut stream: TcpStream, list: &str) -> FakeResult<()> {
-    let request = peek_request(&stream, 32).await?;
+    let request = peek_request(&stream, REQUEST_LINE_PEEK).await?;
     assert!(request.starts_with("GET /json/list"));
     let body = list.to_owned();
     let response = format!(
@@ -90,7 +101,7 @@ async fn serve_http(mut stream: TcpStream, list: &str) -> FakeResult<()> {
 }
 
 async fn serve_websocket(stream: TcpStream, calls: CallLog) -> FakeResult<()> {
-    let tab = requested_tab(&peek_request(&stream, 128).await?)?;
+    let tab = requested_tab(&peek_request(&stream, HANDSHAKE_PEEK).await?)?;
     let mut socket = tokio_tungstenite::accept_async(stream).await?;
     while let Some(Ok(Message::Text(text))) = socket.next().await {
         let command: Value = serde_json::from_str(text.as_str())?;
@@ -114,10 +125,10 @@ async fn serve_websocket(stream: TcpStream, calls: CallLog) -> FakeResult<()> {
             } }),
             "Runtime.enable" => {
                 for (id, frame, kind, name) in [
-                    (1, "top", "default", ""),
-                    (2, "top", "isolated", "Extension"),
-                    (3, "ad", "default", ""),
-                    (4, "top", "isolated", "Another"),
+                    (TOP_CONTEXT, "top", "default", ""),
+                    (EXTENSION_CONTEXT, "top", "isolated", "Extension"),
+                    (CHILD_CONTEXT, "ad", "default", ""),
+                    (OTHER_EXTENSION_CONTEXT, "top", "isolated", "Another"),
                 ] {
                     let event = json!({ "method": "Runtime.executionContextCreated", "params": {
                         "context": { "id": id, "name": name, "auxData": {
@@ -148,7 +159,7 @@ async fn start_fake(targets: impl FnOnce(u16) -> Vec<Value>) -> Result<Fake> {
     let served = Arc::clone(&calls);
     tokio::spawn(async move {
         while let Ok((stream, _peer)) = listener.accept().await {
-            let Ok(request) = peek_request(&stream, 16).await else {
+            let Ok(request) = peek_request(&stream, ROUTE_PEEK).await else {
                 continue;
             };
             let is_list = request.starts_with("GET /json");

@@ -13,7 +13,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 
-use super::protocol::command;
+use crate::driver::cdp::supervisor::protocol::command;
 use crate::driver::net::within;
 use crate::error::{Error, Result};
 
@@ -26,7 +26,7 @@ const REPLY_TIMEOUT: Duration = Duration::from_secs(15);
 pub(super) struct Event {
     pub(super) session: Option<String>,
     pub(super) method: String,
-    pub(super) params: Value,
+    pub(super) parameters: Value,
 }
 
 #[derive(Deserialize)]
@@ -36,8 +36,8 @@ struct Frame {
     result: Option<Value>,
     error: Option<Value>,
     method: Option<String>,
-    #[serde(default)]
-    params: Value,
+    #[serde(default, rename = "params")]
+    parameters: Value,
     session_id: Option<String>,
 }
 
@@ -75,7 +75,7 @@ fn route(text: &str, waiters: &Waiters, events: &mpsc::UnboundedSender<Event>) -
         let event = Event {
             session: frame.session_id,
             method,
-            params: frame.params,
+            parameters: frame.parameters,
         };
         events.send(event).ok();
     }
@@ -124,8 +124,8 @@ impl Connection {
         Ok((Arc::new(connection), received))
     }
 
-    fn post(&self, id: u64, session: Option<&str>, method: &str, params: &Value) -> Result<()> {
-        let text = command(id, method, params, session)?;
+    fn post(&self, id: u64, session: Option<&str>, method: &str, parameters: &Value) -> Result<()> {
+        let text = command(id, method, parameters, session)?;
         self.outgoing
             .send(Message::text(text))
             .map_err(|_closed| Error::Protocol("the browser connection is closed".to_owned()))
@@ -136,13 +136,13 @@ impl Connection {
         &self,
         session: Option<&str>,
         method: &str,
-        params: Value,
+        parameters: Value,
     ) -> Result<Value> {
         let (waiter, reply) = oneshot::channel();
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         // Registered before sending, so a fast reply always finds its waiter
         lock(&self.waiters).insert(id, waiter);
-        if let Err(error) = self.post(id, session, method, &params) {
+        if let Err(error) = self.post(id, session, method, &parameters) {
             lock(&self.waiters).remove(&id);
             return Err(error);
         }
@@ -154,9 +154,9 @@ impl Connection {
     }
 
     /// Sends a command whose result nobody reads.
-    pub(super) fn notify(&self, session: Option<&str>, method: &str, params: &Value) {
+    pub(super) fn notify(&self, session: Option<&str>, method: &str, parameters: &Value) {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        if let Err(error) = self.post(id, session, method, params) {
+        if let Err(error) = self.post(id, session, method, parameters) {
             tracing::debug!("{method} was not sent: {error}");
         }
     }

@@ -270,7 +270,8 @@ pub struct Incoming {
     /// The event's name.
     pub method: Option<String>,
     /// The event's parameters.
-    pub params: Option<Value>,
+    #[serde(rename = "params")]
+    pub parameters: Option<Value>,
 }
 
 /// What `Page.getFrameTree` returns.
@@ -351,7 +352,8 @@ mod tests {
 
     #[test]
     fn commands_keep_their_wire_shape() -> Result<()> {
-        let parameters = EvaluateParams::in_context("1", 3);
+        const CONTEXT: u64 = 3;
+        let parameters = EvaluateParams::in_context("1", CONTEXT);
         let sent = encode_command(2, Method::RuntimeEvaluate, &parameters)?;
         let expected = json!({"id":2,"method":"Runtime.evaluate",
             "params":{"expression":"1","awaitPromise":false,"returnByValue":true,"contextId":3}});

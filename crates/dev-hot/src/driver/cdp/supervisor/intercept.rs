@@ -41,8 +41,8 @@ pub(super) fn enable(shared: &Shared) {
     if patterns.is_empty() {
         return;
     }
-    let params = json!({ "patterns": patterns });
-    shared.connection.notify(None, "Fetch.enable", &params);
+    let parameters = json!({ "patterns": patterns });
+    shared.connection.notify(None, "Fetch.enable", &parameters);
 }
 
 /// Lets a held request go on to the network.

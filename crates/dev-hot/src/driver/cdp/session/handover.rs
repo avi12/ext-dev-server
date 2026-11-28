@@ -51,7 +51,8 @@ impl Session {
             .value_in(&refresh.is_stale_expression(), frame.page)
             .await?;
         let is_stale = is_true(stale.as_ref());
-        if !is_stale && refresh.rerun_files.is_empty() {
+        let is_untouched = !is_stale && refresh.rerun_files.is_empty();
+        if is_untouched {
             return Ok(false);
         }
         // Only what this frame's entries run, besides the scripts the extension injects itself
@@ -76,7 +77,8 @@ impl Session {
             || isolated
                 .as_ref()
                 .is_some_and(|world| !world.scripts.is_empty());
-        if !is_stale && !is_anything_run {
+        let is_idle = !is_stale && !is_anything_run;
+        if is_idle {
             return Ok(false);
         }
         if is_stale {

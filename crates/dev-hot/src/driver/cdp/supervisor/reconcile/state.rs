@@ -27,7 +27,8 @@ pub(super) fn merge_registered(
         (Arc::clone(&state.loaded), state.swapped.clone())
     };
     let merge = |refresh: &Arc<PageRefresh>| -> Result<Arc<PageRefresh>> {
-        if refresh.registered() == registered.as_slice() {
+        let is_unchanged = refresh.registered() == registered.as_slice();
+        if is_unchanged {
             return Ok(Arc::clone(refresh));
         }
         Ok(Arc::new(refresh.with_registered(registered.clone())?))
