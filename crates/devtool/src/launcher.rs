@@ -2,6 +2,7 @@
 //! rebuild on every save until the browser closes or Ctrl+C.
 
 pub(crate) mod build;
+mod desktop;
 mod log;
 mod sidecar;
 
@@ -68,6 +69,10 @@ pub struct DevArgs {
     /// for `packages/dark`).
     #[arg(long)]
     package: Option<String>,
+    /// On Windows, run on a private desktop: the browser is headed, yet none of its windows can
+    /// show or take the foreground.
+    #[arg(long = "hidden-desktop", conflicts_with = "is_android")]
+    is_desktop_hidden: bool,
 }
 
 impl DevArgs {
@@ -180,6 +185,9 @@ fn ensure_theme_support(browser: Browser) -> Result<()> {
 
 /// Runs the dev server until the browser closes or Ctrl+C.
 pub async fn run(args: DevArgs) -> Result<()> {
+    if args.is_desktop_hidden {
+        return desktop::run_hidden().await;
+    }
     let browser = args.browser();
     let workspace_root = std::path::absolute(&args.project_root)?;
     let project_root = match &args.package {

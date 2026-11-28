@@ -181,6 +181,8 @@ Scripts the extension registers itself (`scripting.registerContentScripts`, WXT'
 
 `devtool dev --start-url <url>` opens another page for one run (an embed test page, `about:blank`). `<BROWSER>_PATH` (e.g. `EDGE_PATH`) points at a browser installed somewhere unusual, `LANG` sets the browser's language, and each session logs to `.dev-logs/<browser>.log`. Add `user-profiles/` and `.dev-logs/` to the project's `.gitignore`.
 
+On Windows, `devtool dev --hidden-desktop` runs the whole session on a private desktop that is never switched to: the browser is headed, yet none of its windows can show or take the foreground. For automated checks of what only a headed window does, such as a theme repaint; drive and end the browser over its debugging port. Ending the command ends everything it started.
+
 ### Packing a `.crx`
 
 `devtool crx` packs the Chrome production build into `<name>-<version>-chrome.crx`, signed with a key it creates on the first run (keep it: it fixes the extension ID, and gitignore it). The folders are settings:
