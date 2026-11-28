@@ -10,6 +10,7 @@ mod packet;
 mod page_world;
 mod prefs;
 mod process_script;
+mod reinstall;
 mod restart;
 mod resume;
 
@@ -24,9 +25,7 @@ use tokio::time::{sleep, timeout};
 use self::addon::{background_console, evaluate_in_addon, extension_origin};
 use self::connection::Connection;
 pub use self::packet::{encode_packet, PacketDecoder};
-use self::page_world::{
-    hand_over, mark_installed, matching_tabs, prepare_install, tab_console, top_frame,
-};
+use self::page_world::{hand_over, matching_tabs, tab_console, top_frame};
 pub use self::prefs::PrefValue;
 use self::resume::Resume;
 use crate::content_scripts::ContentScriptEntry;
@@ -252,32 +251,12 @@ impl BrowserDriver for RdpClient {
         ready(Ok(false))
     }
 
-    /// Installing an installed temporary add-on again is how Firefox reloads it. Firefox then
-    /// starts the content scripts in every open tab itself, the page's own world included, so the
-    /// copies already there are released first and the tabs are marked as handed the build.
+    /// Installing an installed temporary add-on again is how Firefox reloads it.
     async fn reload_extension(&self, loaded: &PageRefresh) -> Result<usize> {
         self.write_hot_scripts()?;
-        if let Err(error) = self.carry_downloads().await {
-            tracing::warn!("resume: downloads are left to the browser: {error}");
-        }
-        let mut connection = Connection::open(self.port).await?;
-        prepare_install(&mut connection, loaded).await?;
-        let saved = self
-            .save_jobs(&mut connection)
-            .await
-            .unwrap_or_else(|error| {
-                tracing::warn!("resume: the running jobs could not be read: {error}");
-                None
-            });
         let directory = self.extension_directory.to_string_lossy();
-        self.install_temporary_addon(&directory).await?;
-        let marked = mark_installed(&mut connection, loaded).await?;
-        if let Some(saved) = saved {
-            if let Err(error) = self.restore_jobs(&saved).await {
-                tracing::warn!("resume: the jobs were not started again: {error}");
-            }
-        }
-        Ok(marked)
+        let install = self.install_temporary_addon(&directory);
+        self.reinstall(loaded, install).await
     }
 
     fn publish_build(&self) -> impl Future<Output = Result<()>> + Send {
