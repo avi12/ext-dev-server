@@ -4,12 +4,14 @@
 //! evaluates them with no `scripting` permission, and each new copy of a script retires the one
 //! already running.
 
+mod manifest;
+mod marks;
+mod script;
+
 use std::collections::BTreeSet;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use serde::Deserialize;
 use serde_json::Value;
 
 use crate::content_scripts::{is_pattern_match, ContentScriptEntry, FrameUrl, HostAccess, World};
@@ -17,69 +19,11 @@ use crate::error::Result;
 use crate::pages::{read_pages, ExtensionPage};
 use crate::swap::SwapSettings;
 
-/// The manifest in a build output.
-pub const MANIFEST_FILE: &str = "manifest.json";
-
-const DEV_STYLE_ATTRIBUTE: &str = "data-ext-dev-style";
-/// Tags the file name of a copy the dev server hands a page with the build it came from, so each
-/// copy's code is told apart by its script URL.
-pub const BUILD_QUERY: &str = "ext-dev-build";
-/// On `<html>`, so every world of a document reads the one mark.
-const DEV_BUILD_ATTRIBUTE: &str = "data-ext-dev-build";
-/// Manifest keys a running extension never reads, so changing them takes no reload.
-const DESCRIPTIVE_MANIFEST_KEYS: [&str; 6] = [
-    "version",
-    "version_name",
-    "description",
-    "homepage_url",
-    "author",
-    "developer",
-];
-
-#[derive(Deserialize)]
-struct Manifest {
-    #[serde(default)]
-    content_scripts: Vec<ContentScriptEntry>,
-    background: Option<BackgroundEntry>,
-    #[serde(default)]
-    icons: Value,
-    #[serde(default)]
-    action: Value,
-    theme: Option<Value>,
-}
-
-#[derive(Deserialize)]
-struct BackgroundEntry {
-    /// Chromium's alone: Firefox's background page links the open tabs again on a reload.
-    service_worker: Option<String>,
-}
-
-/// One built script and the source it is evaluated as.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Script {
-    /// The output file, as the manifest names it.
-    pub file: String,
-    /// Its text, named after the copy for the debugger.
-    pub source: String,
-    /// The script URL this copy's code runs from: the file tagged with the build.
-    pub copy: String,
-}
-
-impl Script {
-    fn read(output_directory: &Path, file: &str) -> Result<Self> {
-        Ok(Self {
-            file: file.to_owned(),
-            source: std::fs::read_to_string(output_directory.join(file))?,
-            copy: String::new(),
-        })
-    }
-
-    /// Names the copy after the build `tag`.
-    fn tag(&mut self, tag: u64) {
-        self.copy = format!("{}?{BUILD_QUERY}={tag:x}", self.file);
-        self.source = format!("{}\n//# sourceURL={}", self.source, self.copy);
-    }
-}
+pub use manifest::MANIFEST_FILE;
+use manifest::{icon_paths, manifest_stamp, Manifest};
+use marks::style_expression;
+use script::Known;
+pub use script::{Script, BUILD_QUERY};
 
 /// What the running browser is handed, and the files it came from.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -134,71 +78,6 @@ pub struct FrameScripts<'refresh> {
     pub page: Vec<&'refresh str>,
     /// The stylesheets.
     pub style_sheets: Vec<&'refresh str>,
-}
-
-/// What an earlier refresh already read, reused when its entries are collected again.
-#[derive(Default)]
-struct Known {
-    scripts: Vec<Script>,
-    style_sheets: Vec<(String, String)>,
-}
-
-impl Known {
-    fn take_script(&mut self, file: &str) -> Option<Script> {
-        let i_script = self.scripts.iter().position(|script| script.file == file)?;
-        Some(self.scripts.swap_remove(i_script))
-    }
-
-    fn take_style_sheet(&mut self, file: &str) -> Option<(String, String)> {
-        let i_sheet = self
-            .style_sheets
-            .iter()
-            .position(|(known, _)| known == file)?;
-        Some(self.style_sheets.swap_remove(i_sheet))
-    }
-}
-
-fn hash_of(value: &impl Hash) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    value.hash(&mut hasher);
-    hasher.finish()
-}
-
-/// The extension's own stylesheets stay as loaded, so each rebuilt one comes as a `<style>` tagged
-/// with its file and replaced in place on the next rebuild.
-fn style_expression(style_sheets: &[&(String, String)]) -> Result<String> {
-    let sheets = serde_json::to_string(style_sheets)?;
-    Ok(format!(
-        r#"(() => {{
-  for (const [file, text] of {sheets}) {{
-    const selector = 'style[{DEV_STYLE_ATTRIBUTE}="' + CSS.escape(file) + '"]';
-    const elStyle = document.querySelector(selector) ?? document.documentElement.appendChild(document.createElement("style"));
-    elStyle.setAttribute("{DEV_STYLE_ATTRIBUTE}", file);
-    elStyle.textContent = text;
-  }}
-}})()"#
-    ))
-}
-
-/// An icon entry is one path or a map of sizes to paths.
-fn icon_paths(entry: &Value) -> impl Iterator<Item = String> + '_ {
-    let paths: Box<dyn Iterator<Item = &Value>> = match entry {
-        Value::Object(sizes) => Box::new(sizes.values()),
-        single => Box::new(std::iter::once(single)),
-    };
-    paths.filter_map(Value::as_str).map(str::to_owned)
-}
-
-/// Hashes the manifest without the keys a running extension never reads. `serde_json` keeps
-/// object keys sorted, so equal manifests always hash alike.
-fn manifest_stamp(text: &str) -> Result<u64> {
-    let mut manifest: Value = serde_json::from_str(text)?;
-    if let Value::Object(keys) = &mut manifest {
-        for key in DESCRIPTIVE_MANIFEST_KEYS {
-            keys.remove(key);
-        }
-    }
-    Ok(hash_of(&manifest.to_string()))
 }
 
 impl PageRefresh {
@@ -354,47 +233,12 @@ impl PageRefresh {
         scripts
     }
 
-    fn scripts_mut(&mut self) -> impl Iterator<Item = &mut Script> {
-        self.page_scripts
-            .iter_mut()
-            .chain(&mut self.isolated_scripts)
-            .chain(&mut self.injected_scripts)
-            .chain(&mut self.background)
-    }
-
-    /// Names every copy after the build, which the same files always give the same tag.
-    fn tag_copies(&mut self) {
-        let texts: Vec<&str> = self
-            .page_scripts
-            .iter()
-            .chain(&self.isolated_scripts)
-            .chain(&self.injected_scripts)
-            .chain(&self.background)
-            .map(|script| script.source.as_str())
-            .collect();
-        let tag = hash_of(&(&self.style_sheets, texts));
-        self.build_tag = tag;
-        for script in self.scripts_mut() {
-            script.tag(tag);
-        }
-    }
-
     /// Every content script, in the page's own context first, and those the extension injects.
     pub fn content_scripts(&self) -> impl Iterator<Item = &Script> {
         self.page_scripts
             .iter()
             .chain(&self.injected_scripts)
             .chain(&self.isolated_scripts)
-    }
-
-    /// Puts the stylesheets of `files` in place.
-    pub fn style_expression_for(&self, files: &[&str]) -> Result<String> {
-        let chosen: Vec<_> = self
-            .style_sheets
-            .iter()
-            .filter(|(file, _)| files.contains(&file.as_str()))
-            .collect();
-        style_expression(&chosen)
     }
 
     /// The source of the content script or background built as `file`.
@@ -453,44 +297,6 @@ impl PageRefresh {
             isolated_scripts: Vec::new(),
             ..self
         }
-    }
-
-    /// Identifies what a document was handed.
-    fn stamp(&self) -> u64 {
-        self.stamp_with(&self.isolated_scripts)
-    }
-
-    /// The stamp of this refresh handed with `isolated_scripts` as its isolated scripts.
-    fn stamp_with(&self, isolated_scripts: &[Script]) -> u64 {
-        hash_of(&(
-            &self.style_expression,
-            &self.page_scripts,
-            isolated_scripts,
-            &self.injected_scripts,
-        ))
-    }
-
-    /// Marks a document as handed `without_isolated()` of this refresh, which is what a browser
-    /// that starts every content script in the open tabs as it installs the extension (Firefox)
-    /// did for it.
-    pub fn installed_mark_expression(&self) -> String {
-        let stamp = self.stamp_with(&[]);
-        format!(r#"document.documentElement.setAttribute("{DEV_BUILD_ATTRIBUTE}", "{stamp}")"#)
-    }
-
-    /// True in a document that has run its own content scripts and was not handed this refresh: one
-    /// swapped earlier would otherwise be retired by the older script still to start.
-    pub fn is_stale_expression(&self) -> String {
-        let stamp = self.stamp();
-        format!(
-            r#"document.readyState !== "loading" && document.documentElement.getAttribute("{DEV_BUILD_ATTRIBUTE}") !== "{stamp}""#
-        )
-    }
-
-    /// Marks a document as handed this refresh.
-    pub fn mark_expression(&self) -> String {
-        let stamp = self.stamp();
-        format!(r#"document.documentElement.setAttribute("{DEV_BUILD_ATTRIBUTE}", "{stamp}")"#)
     }
 
     /// Whether a tab whose top frame is at `url` runs a script that is never swapped, so the tab is

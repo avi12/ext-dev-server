@@ -1,0 +1,94 @@
+//! The built scripts, each copy named after the build it came from so its code is told apart by
+//! its script URL.
+
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::Path;
+
+use crate::error::Result;
+use crate::refresh::PageRefresh;
+
+/// Tags the file name of a copy the dev server hands a page with the build it came from, so each
+/// copy's code is told apart by its script URL.
+pub const BUILD_QUERY: &str = "ext-dev-build";
+
+/// One built script and the source it is evaluated as.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Script {
+    /// The output file, as the manifest names it.
+    pub file: String,
+    /// Its text, named after the copy for the debugger.
+    pub source: String,
+    /// The script URL this copy's code runs from: the file tagged with the build.
+    pub copy: String,
+}
+
+impl Script {
+    pub(super) fn read(output_directory: &Path, file: &str) -> Result<Self> {
+        Ok(Self {
+            file: file.to_owned(),
+            source: std::fs::read_to_string(output_directory.join(file))?,
+            copy: String::new(),
+        })
+    }
+
+    /// Names the copy after the build `tag`.
+    pub(super) fn tag(&mut self, tag: u64) {
+        self.copy = format!("{}?{BUILD_QUERY}={tag:x}", self.file);
+        self.source = format!("{}\n//# sourceURL={}", self.source, self.copy);
+    }
+}
+
+/// What an earlier refresh already read, reused when its entries are collected again.
+#[derive(Default)]
+pub(super) struct Known {
+    pub(super) scripts: Vec<Script>,
+    pub(super) style_sheets: Vec<(String, String)>,
+}
+
+impl Known {
+    pub(super) fn take_script(&mut self, file: &str) -> Option<Script> {
+        let i_script = self.scripts.iter().position(|script| script.file == file)?;
+        Some(self.scripts.swap_remove(i_script))
+    }
+
+    pub(super) fn take_style_sheet(&mut self, file: &str) -> Option<(String, String)> {
+        let i_sheet = self
+            .style_sheets
+            .iter()
+            .position(|(known, _)| known == file)?;
+        Some(self.style_sheets.swap_remove(i_sheet))
+    }
+}
+
+pub(super) fn hash_of(value: &impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
+impl PageRefresh {
+    fn scripts_mut(&mut self) -> impl Iterator<Item = &mut Script> {
+        self.page_scripts
+            .iter_mut()
+            .chain(&mut self.isolated_scripts)
+            .chain(&mut self.injected_scripts)
+            .chain(&mut self.background)
+    }
+
+    /// Names every copy after the build, which the same files always give the same tag.
+    pub(super) fn tag_copies(&mut self) {
+        let texts: Vec<&str> = self
+            .page_scripts
+            .iter()
+            .chain(&self.isolated_scripts)
+            .chain(&self.injected_scripts)
+            .chain(&self.background)
+            .map(|script| script.source.as_str())
+            .collect();
+        let tag = hash_of(&(&self.style_sheets, texts));
+        self.build_tag = tag;
+        for script in self.scripts_mut() {
+            script.tag(tag);
+        }
+    }
+}
