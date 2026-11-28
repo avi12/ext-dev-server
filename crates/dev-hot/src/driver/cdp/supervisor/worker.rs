@@ -2,20 +2,48 @@
 //! worker of the extension at once (Opera keeps a redundant one beside the live one, and a reload
 //! leaves the old one until the new one activates), and a redundant worker has no `chrome` left, so
 //! the background is the worker that starts while the dev server watches, or a running one that is
-//! still active - never simply the last one attached.
+//! active - never simply the last one attached. A worker that was already starting when the dev
+//! server joined has no `chrome` yet either, so it is asked again until it says which it is.
 
 use std::sync::Arc;
+use std::time::Duration;
 
+use serde::Deserialize;
 use serde_json::{json, Value};
+use tokio::time::{sleep, timeout};
 
 use crate::driver::cdp::supervisor::{relay, Shared};
+use crate::error::Result;
 
-/// True in a running worker that is still the extension's background.
-const ACTIVE_CHECK: &str =
-    r#"globalThis.serviceWorker?.state !== "redundant" && Boolean(globalThis.chrome?.runtime?.id)"#;
+/// Which [`Phase`] a running worker is in.
+const PHASE_CHECK: &str = r#"globalThis.serviceWorker?.state === "redundant" ? "redundant"
+    : globalThis.chrome?.runtime?.id ? "active" : "starting""#;
+/// How often a worker that is still starting is asked again.
+const PHASE_RETRY: Duration = Duration::from_millis(50);
+/// How long a starting worker may take to become active.
+const PHASE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// What a running worker of the extension is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Phase {
+    Starting,
+    Active,
+    Redundant,
+}
+
+impl Phase {
+    /// The phase in the reply to [`PHASE_CHECK`]; a worker that can't tell yet is starting.
+    fn from_reply(reply: &Value) -> Self {
+        reply
+            .pointer("/result/value")
+            .and_then(|value| Self::deserialize(value).ok())
+            .unwrap_or(Self::Starting)
+    }
+}
 
 /// Follows one of the extension's workers as it attaches: a starting one is the background, ready
-/// once its first pause is handled; a running one becomes the background only while it is active.
+/// once its first pause is handled; a running one becomes the background only once it is active.
 pub(super) fn on_attached(shared: &Arc<Shared>, session: &str, is_starting: bool) {
     // A starting worker pauses as it starts, so the relayed events are followed in its first turn
     // and it wakes for them
@@ -32,17 +60,29 @@ pub(super) fn on_attached(shared: &Arc<Shared>, session: &str, is_starting: bool
     tokio::spawn(adopt_if_active(Arc::clone(shared), session.to_owned()));
 }
 
-/// Makes a running worker the background when it is still active.
+/// Asks a running worker what it is until it is no longer starting; fails once it is gone.
+async fn settled_phase(shared: &Shared, session: &str) -> Result<Phase> {
+    loop {
+        let params = json!({ "expression": PHASE_CHECK, "returnByValue": true });
+        let reply = shared.call(session, "Runtime.evaluate", params).await?;
+        let phase = Phase::from_reply(&reply);
+        if phase != Phase::Starting {
+            return Ok(phase);
+        }
+        sleep(PHASE_RETRY).await;
+    }
+}
+
+/// Makes a running worker the background once it is active.
 async fn adopt_if_active(shared: Arc<Shared>, session: String) {
-    let params = json!({ "expression": ACTIVE_CHECK, "returnByValue": true });
-    let reply = shared.call(&session, "Runtime.evaluate", params).await;
-    let is_active =
-        reply.is_ok_and(|reply| reply.pointer("/result/value") == Some(&Value::Bool(true)));
+    let phase = timeout(PHASE_TIMEOUT, settled_phase(&shared, &session)).await;
+    let is_active = matches!(phase, Ok(Ok(Phase::Active)));
     if !is_active {
-        tracing::debug!("a redundant worker of the extension is left alone");
+        tracing::debug!("a worker of the extension that is not its background is left alone");
         return;
     }
-    shared.state().worker = Some(session.clone());
+    // One that started while this one was being asked is the newer background
+    shared.state().worker.get_or_insert_with(|| session.clone());
     ready(&shared, &session);
 }
 
@@ -58,5 +98,21 @@ pub(super) fn ready(shared: &Shared, session: &str) {
     };
     for waiter in waiters {
         waiter.send(session.to_owned()).ok();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::Phase;
+
+    #[test]
+    fn a_worker_that_cannot_tell_yet_is_starting() {
+        let answered = |value: &str| Phase::from_reply(&json!({ "result": { "value": value } }));
+        assert_eq!(answered("active"), Phase::Active);
+        assert_eq!(answered("redundant"), Phase::Redundant);
+        assert_eq!(answered("starting"), Phase::Starting);
+        assert_eq!(Phase::from_reply(&json!({ "result": {} })), Phase::Starting);
     }
 }
