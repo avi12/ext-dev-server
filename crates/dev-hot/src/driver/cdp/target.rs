@@ -6,6 +6,7 @@ use serde::Deserialize;
 
 const EXTENSION_URL_PREFIX: &str = "chrome-extension://";
 const BACKGROUND_SCRIPT_PATH: &str = "/background.js";
+const NEW_TAB_URL_SUFFIX: &str = "://newtab/";
 
 /// The id of a CDP target, as `/json/list` reports it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
@@ -63,6 +64,12 @@ impl CdpTarget {
     pub fn debugger_url(&self) -> Option<&str> {
         self.web_socket_debugger_url.as_deref()
     }
+
+    /// Whether the target is a new tab, which keeps the browser's address (`chrome://newtab/`,
+    /// `edge://newtab/`) while showing the page of an extension that overrides it.
+    pub fn is_new_tab(&self) -> bool {
+        self.url.ends_with(NEW_TAB_URL_SUFFIX)
+    }
 }
 
 /// Whether a target is an extension's background service worker.
@@ -81,6 +88,17 @@ pub fn is_extension_target(target: &CdpTarget) -> bool {
 mod tests {
     use crate::driver::cdp::target::*;
     use crate::error::Result;
+
+    #[test]
+    fn a_new_tab_is_told_by_its_address() -> Result<()> {
+        let list: Vec<CdpTarget> = serde_json::from_str(
+            r#"[{"id":"1","type":"page","url":"chrome://newtab/"},
+            {"id":"2","type":"page","url":"chrome://new-tab-page/"}]"#,
+        )?;
+        let flags: Vec<bool> = list.iter().map(CdpTarget::is_new_tab).collect();
+        assert_eq!(flags, [true, false]);
+        Ok(())
+    }
 
     #[test]
     fn only_an_extension_service_worker_is_a_background_worker() -> Result<()> {

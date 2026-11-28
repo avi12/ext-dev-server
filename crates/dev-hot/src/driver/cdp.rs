@@ -324,7 +324,8 @@ impl BrowserDriver for CdpClient {
             return Ok(0);
         };
         let pages = self.list_targets().await?.into_iter().filter(|target| {
-            target.kind != TargetKind::ServiceWorker && target.url.starts_with(origin.as_str())
+            let is_extension_url = target.url.starts_with(origin.as_str());
+            target.kind != TargetKind::ServiceWorker && (is_extension_url || target.is_new_tab())
         });
         let mut updated = 0;
         for target in pages {
