@@ -12,6 +12,8 @@ use crate::profile::{clone_files, Environment};
 
 pub(crate) const CHROMIUM_PROFILE_NAME: &str = "Default";
 const SEEDED_SENTINEL: &str = ".seeded";
+/// Where a browser keeps the windows it restores on its next launch.
+const SESSIONS_DIRECTORY: &str = "Sessions";
 /// Names the real Chrome profile to seed from, when it is not the default one.
 const SOURCE_PROFILE_VARIABLE: &str = "DEV_CHROME_SOURCE_PROFILE";
 /// Holds the key that decrypts the cookies.
@@ -90,6 +92,13 @@ fn source_profile_name(browser: Browser, environment: &Environment) -> &str {
         .unwrap_or(CHROMIUM_PROFILE_NAME)
 }
 
+fn forget_last_session(profile: &Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(profile.join(SESSIONS_DIRECTORY)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
 pub(crate) fn setup(profile: &Path, browser: Browser, environment: &Environment) -> Result<()> {
     let default = profile.join(CHROMIUM_PROFILE_NAME);
     let sentinel = default.join(SEEDED_SENTINEL);
@@ -106,6 +115,11 @@ pub(crate) fn setup(profile: &Path, browser: Browser, environment: &Environment)
         clone_files(&source_profile, &default, &PROFILE_FILES)?;
     }
     std::fs::create_dir_all(&default)?;
+    // Opera opens its own first window, restoring the last session's tabs beside one more start
+    // page each time. The others start with no window and so restore nothing
+    if browser == Browser::Opera {
+        forget_last_session(&default)?;
+    }
     let preferences = default.join("Preferences");
     let stored = std::fs::read_to_string(&preferences).unwrap_or_default();
     std::fs::write(preferences, with_developer_mode(&stored).to_string())?;
