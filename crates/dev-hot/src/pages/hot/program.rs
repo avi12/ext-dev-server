@@ -172,8 +172,22 @@ function hotPlugin(modules) {
   };
 }
 
-function environment(browser) {
-  const variables = Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(WXT|VITE)_/.test(name)));
+// What WXT's build reads right now: the dotenv files, expanded by the dotenv-expand WXT itself uses,
+// under the non-empty variables of this process, which Bun is told to leave as it got them
+function dotenv(envFiles) {
+  const { parseEnv } = require("node:util");
+  const files = envFiles.toReversed().map(file => path.join(root, file)).filter(file => fs.existsSync(file));
+  const parsed = Object.assign({}, ...files.map(file => parseEnv(fs.readFileSync(file, "utf8"))));
+  const set = Object.fromEntries(Object.entries(process.env).filter(([, value]) => value));
+  try {
+    const wxt = path.dirname(Bun.resolveSync("wxt", root));
+    require(Bun.resolveSync("dotenv-expand", wxt)).expand({ parsed, processEnv: { ...set } });
+  } catch {}
+  return { ...parsed, ...set };
+}
+
+function environment(browser, envFiles) {
+  const variables = Object.fromEntries(Object.entries(dotenv(envFiles)).filter(([name]) => /^(WXT|VITE)_/.test(name)));
   return {
     ...variables,
     MODE: "development",
@@ -192,9 +206,9 @@ function environment(browser) {
 
 let bundledEnvironment;
 
-async function bundle({ entry, browser }) {
+async function bundle({ entry, browser, envFiles }) {
   const modules = [];
-  bundledEnvironment = environment(browser);
+  bundledEnvironment = environment(browser, envFiles);
   const built = await Bun.build({
     entrypoints: [entry],
     root,

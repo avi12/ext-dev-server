@@ -22,7 +22,7 @@ fn scratch_directory(name: &str) -> PathBuf {
 fn config(root: &Path) -> WatchConfig {
     WatchConfig {
         root: root.to_path_buf(),
-        paths: vec![RelPath::new("src"), RelPath::new(".env.local")],
+        paths: ["src", ".env", ".env.local"].map(RelPath::new).to_vec(),
         poll_interval: POLL_INTERVAL,
         debounce: DEBOUNCE,
     }
@@ -44,6 +44,7 @@ async fn reports_edits_and_late_files_relative_to_the_root() -> Result<()> {
     let root = scratch_directory("fs");
     std::fs::create_dir_all(root.join("src"))?;
     std::fs::write(root.join("src").join("a.ts"), b"1")?;
+    std::fs::write(root.join(".env"), b"KEY=1")?;
     let shutdown = CancellationToken::new();
     let mut batches = spawn(config(&root), shutdown.clone())?;
     // Polling compares modified times: let the baseline age past the filesystem clock tick
@@ -54,6 +55,23 @@ async fn reports_edits_and_late_files_relative_to_the_root() -> Result<()> {
 
     std::fs::write(root.join(".env.local"), b"KEY=1")?;
     assert_eq!(next_paths(&mut batches).await, [".env.local"]);
+
+    // A dotenv file present at the start and one created later are both followed through
+    // deletion and re-creation
+    for file in [".env", ".env.local"] {
+        let path = root.join(file);
+        for content in ["KEY=2", "KEY=3"] {
+            tokio::time::sleep(BASELINE_AGE).await;
+            std::fs::remove_file(&path)?;
+            assert_eq!(next_paths(&mut batches).await, [file], "deleted");
+            tokio::time::sleep(BASELINE_AGE).await;
+            std::fs::write(&path, content)?;
+            assert_eq!(next_paths(&mut batches).await, [file], "created");
+            tokio::time::sleep(BASELINE_AGE).await;
+            std::fs::write(&path, format!("{content} edited"))?;
+            assert_eq!(next_paths(&mut batches).await, [file], "edited");
+        }
+    }
 
     shutdown.cancel();
     assert!(timeout(WAIT, batches.recv())

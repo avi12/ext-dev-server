@@ -145,6 +145,20 @@ impl CdpClient {
         }
     }
 
+    /// What an extension context evaluates to `true` when it is the server's: its origin once
+    /// known, which holds across a rebuild that renames the extension, else its name.
+    fn ownership_check(&self) -> Result<String> {
+        if let Some(origin) = &self.origin {
+            let origin = serde_json::to_string(origin.trim_end_matches('/'))?;
+            return Ok(format!("globalThis.location?.origin === {origin}"));
+        }
+        let name = serde_json::to_string(&self.extension_name)?;
+        // A browser's own workers can lack `chrome` altogether
+        Ok(format!(
+            "globalThis.chrome?.runtime?.getManifest?.().name === {name}"
+        ))
+    }
+
     /// The extension's own background worker; until its origin is known, every extension's.
     fn is_own_background(&self, target: &CdpTarget) -> bool {
         is_background_worker(target) && target.is_at(self.origin.as_deref())
@@ -218,10 +232,10 @@ impl BrowserDriver for CdpClient {
     }
 
     async fn swap_background(&self, background: &Script, swap: &SwapSettings) -> Result<bool> {
-        let name = &self.extension_name;
+        let ownership = &self.ownership_check()?;
         let is_installed_fired = !swap.is_installed_event_skipped;
         self.on_workers(|url| async move {
-            Session::swap_background(&url, background, name, is_installed_fired).await
+            Session::swap_background(&url, background, ownership, is_installed_fired).await
         })
         .await
     }
@@ -240,9 +254,10 @@ impl BrowserDriver for CdpClient {
             .filter(is_ours)
             .collect();
         targets.sort_by_key(|target| !is_background_worker(target));
+        let ownership = self.ownership_check()?;
         let mut failure = None;
         for url in targets.iter().filter_map(CdpTarget::debugger_url) {
-            let asking = Session::probe(url, &self.extension_name, probe);
+            let asking = Session::probe(url, &ownership, probe);
             match timeout(PAGE_REFRESH_TIMEOUT, asking).await {
                 Ok(Ok(Some(is_busy))) => return Ok(is_busy),
                 Ok(Ok(None)) => {}
@@ -255,8 +270,8 @@ impl BrowserDriver for CdpClient {
     }
 
     async fn redraw_icon(&self) -> Result<bool> {
-        let name = &self.extension_name;
-        self.on_workers(|url| async move { Session::redraw_icon(&url, name).await })
+        let ownership = &self.ownership_check()?;
+        self.on_workers(|url| async move { Session::redraw_icon(&url, ownership).await })
             .await
     }
 

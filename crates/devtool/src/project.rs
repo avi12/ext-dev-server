@@ -153,7 +153,7 @@ impl Project {
             keep_alive: self.pages.keep_alive.clone(),
             project_root: root.to_path_buf(),
             entrypoints_directory: root.join(&self.entrypoints_directory),
-            browser: browser.slug().to_owned(),
+            browser: browser.build_target().to_owned(),
         }
     }
 

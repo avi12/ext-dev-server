@@ -4,12 +4,13 @@ pub(crate) mod chromium;
 pub(crate) mod firefox;
 mod processes;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
-use dev_hot::changes::ENV_FILES_MOST_SPECIFIC_FIRST;
+use dev_hot::changes::env_files;
 use dev_hot::stage::Stages;
 
 pub(crate) use self::chromium::CHROMIUM_PROFILE_NAME;
@@ -21,36 +22,86 @@ use crate::launcher::log_event;
 /// Windows error codes of a file another process holds open.
 const WINDOWS_SHARING_ERRORS: [i32; 2] = [32, 33];
 
-/// The variables the profiles read: the process environment first, then the dotenv cascade. The
-/// process environment is never written, so the build keeps reading edited files.
+/// The variables the dev server reads: a non-empty variable of the process environment first, then
+/// the build's dotenv cascade. The process environment is never written, so the build keeps reading
+/// edited files.
 #[derive(Debug, Default)]
-pub(crate) struct Environment(BTreeMap<String, String>);
+pub(crate) struct Environment {
+    /// The project whose dotenv files were read.
+    pub(crate) root: PathBuf,
+    variables: BTreeMap<String, String>,
+    /// The names the dotenv files give another value than the process environment, which wins.
+    overridden: BTreeSet<String>,
+    /// The names asked for, which are the settings in use.
+    asked: Mutex<BTreeSet<String>>,
+}
 
 impl Environment {
-    pub(crate) fn read(project_root: &Path) -> Self {
-        let mut variables: BTreeMap<String, String> = env::vars().collect();
-        let files = ENV_FILES_MOST_SPECIFIC_FIRST
+    pub(crate) fn read(project_root: &Path, browser: Browser) -> Self {
+        let process = env::vars().filter(|(_name, value)| !value.is_empty());
+        Self::layered(project_root, browser, process.collect())
+    }
+
+    fn layered(root: &Path, browser: Browser, process: BTreeMap<String, String>) -> Self {
+        let mut files = BTreeMap::new();
+        let paths = env_files(browser.build_target());
+        let read = paths
             .iter()
-            .filter_map(|file| dotenvy::from_path_iter(project_root.join(file)).ok());
-        for (name, value) in files.flatten().flatten() {
-            variables.entry(name).or_insert(value);
+            .filter_map(|file| dotenvy::from_path_iter(root.join(file)).ok());
+        for (name, value) in read.flatten().flatten() {
+            files.entry(name).or_insert(value);
         }
-        Self(variables)
+        let overridden = files
+            .iter()
+            .filter(|(name, value)| process.get(*name).is_some_and(|set| set != *value))
+            .map(|(name, _value)| name.clone())
+            .collect();
+        files.extend(process);
+        Self {
+            root: root.to_path_buf(),
+            variables: files,
+            overridden,
+            asked: Mutex::default(),
+        }
     }
 
     pub(crate) fn get(&self, name: &str) -> Option<&str> {
+        if let Ok(mut asked) = self.asked.lock() {
+            asked.insert(name.to_owned());
+        }
+        self.value(name)
+    }
+
+    fn value(&self, name: &str) -> Option<&str> {
         // Windows names are case-insensitive, and some shells hand them over upper-cased
         let folded = || {
-            self.0
+            self.variables
                 .iter()
                 .find(|(key, _)| cfg!(windows) && key.eq_ignore_ascii_case(name))
                 .map(|(_, value)| value)
         };
-        self.0
+        self.variables
             .get(name)
             .or_else(folded)
             .map(String::as_str)
             .filter(|value| !value.is_empty())
+    }
+
+    /// The names asked of this environment whose value `latest` reads differently.
+    pub(crate) fn changed_settings(&self, latest: &Self) -> Vec<String> {
+        let Ok(asked) = self.asked.lock() else {
+            return Vec::new();
+        };
+        asked
+            .iter()
+            .filter(|name| self.value(name) != latest.value(name))
+            .cloned()
+            .collect()
+    }
+
+    /// The names whose dotenv value the process environment overrides.
+    pub(crate) fn overridden_by_process(&self) -> Vec<String> {
+        self.overridden.iter().cloned().collect()
     }
 
     pub(crate) fn directory(&self, name: &str) -> PathBuf {
@@ -108,6 +159,26 @@ fn is_locked(error: &std::io::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use crate::profile::*;
+
+    #[test]
+    fn settings_follow_the_cascade_and_tell_what_changed() -> Result<()> {
+        let root = env::temp_dir().join(format!("dev-environment-{}", std::process::id()));
+        std::fs::create_dir_all(&root)?;
+        std::fs::write(root.join(".env"), "A=base\nB=base\nC=file")?;
+        std::fs::write(root.join(".env.chrome"), "A=chrome")?;
+        std::fs::write(root.join(".env.firefox"), "B=firefox")?;
+        let process = BTreeMap::from([("C".to_owned(), "process".to_owned())]);
+        let read = || Environment::layered(&root, Browser::Chrome, process.clone());
+        let launched = read();
+        let values = [launched.get("A"), launched.get("B"), launched.get("C")];
+        assert_eq!(values, [Some("chrome"), Some("base"), Some("process")]);
+        assert_eq!(launched.overridden_by_process(), ["C"]);
+        std::fs::write(root.join(".env.development.chrome.local"), "A=local\nD=new")?;
+        let changed = launched.changed_settings(&read());
+        std::fs::remove_dir_all(&root)?;
+        assert_eq!(changed, ["A"]);
+        Ok(())
+    }
 
     #[test]
     fn only_existing_files_are_cloned() -> Result<()> {
