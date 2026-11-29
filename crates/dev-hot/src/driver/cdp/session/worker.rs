@@ -20,8 +20,9 @@ pub(super) const REMOVE_LISTENERS_FUNCTION: &str = r#"function () {
       return fallback;
     }
   };
-  const api = globalThis.chrome ?? {};
-  const namespaces = safely(() => Object.values(api).concat(Object.values(api.storage ?? {})), []);
+  // Opera's own APIs, such as its sidebar, live under `opr`
+  const namespaces = [globalThis.chrome, globalThis.opr].flatMap(api =>
+    safely(() => Object.values(api).concat(Object.values(api.storage ?? {})), []));
   const events = namespaces
     .flatMap(namespace => safely(() => Object.entries(namespace ?? {}), []))
     .filter(([name, event]) => name.startsWith("on") && safely(() => typeof event?.hasListener === "function", false))
