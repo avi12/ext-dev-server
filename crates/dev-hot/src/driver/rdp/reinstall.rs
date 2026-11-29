@@ -5,7 +5,7 @@ use std::future::Future;
 
 use crate::driver::rdp::connection::Connection;
 use crate::driver::rdp::page_world::{mark_installed, prepare_install};
-use crate::driver::rdp::{extension_tabs, host_access, RdpClient};
+use crate::driver::rdp::{extension_tabs, host_access, menus, RdpClient};
 use crate::error::Result;
 use crate::refresh::PageRefresh;
 
@@ -41,12 +41,22 @@ impl RdpClient {
         if let Err(error) = host_access::grant_added(&mut connection, &loaded.manifest).await {
             tracing::warn!("the added host permissions were not granted: {error}");
         }
+        let cleared_menus = menus::clear(&mut connection)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!("the stale menus were not cleared: {error}");
+                Vec::new()
+            });
         let installed = install.await;
         // Even after a failed install, so no blank tab stays behind
         if let Some(listed) = own_tabs {
             if let Err(error) = extension_tabs::reopen(&mut connection, &listed).await {
                 tracing::warn!("the extension's tabs were not opened again: {error}");
             }
+        }
+        // Even after a failed install, so the running add-on keeps its menus
+        if let Err(error) = self.restore_menus(cleared_menus).await {
+            tracing::warn!("the menus were not given back: {error}");
         }
         installed?;
         let marked = mark_installed(&mut connection, loaded).await?;

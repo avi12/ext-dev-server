@@ -130,8 +130,9 @@ async fn the_extension_is_installed_as_a_temporary_add_on() -> Result<()> {
     let (client, calls) = start_fake().await?;
     client.reload_extension(&PageRefresh::default()).await?;
     let install = ["root getRoot", "addons installTemporaryAddon"];
-    // The page worlds' hook, then the added host permissions
-    let expected = [&PARENT_EVALUATION[..], &PARENT_EVALUATION, &install].concat();
+    // The page worlds' hook, the added host permissions, then the persisted menus
+    let before = PARENT_EVALUATION.repeat(3);
+    let expected = [&before[..], &install].concat();
     assert_eq!(logged(&calls), expected);
     Ok(())
 }
@@ -258,6 +259,10 @@ async fn a_reinstall_releases_the_page_world_copies_first_and_marks_the_tabs_aft
             "root getProcess",
             "process getTarget",
             "parent evaluateJSAsync",
+            // The persisted menus
+            "root getProcess",
+            "process getTarget",
+            "parent evaluateJSAsync",
             "root getRoot",
             "addons installTemporaryAddon",
             // The mark that keeps the refresh after the reload from adding a second copy
@@ -279,6 +284,7 @@ async fn the_add_ons_tabs_are_listed_before_an_install_and_opened_again_after() 
     let install = ["root getRoot", "addons installTemporaryAddon"];
     let expected = [
         &[HAS_OWN_TABS][..],
+        &PARENT_EVALUATION,
         &PARENT_EVALUATION,
         &PARENT_EVALUATION,
         &install,

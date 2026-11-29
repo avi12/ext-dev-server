@@ -214,6 +214,7 @@ The app's own profile is used, nothing is cloned. For the session the server set
 Quitting the dev Firefox keeps the add-on's storage, and the desktop dev profile also keeps it, and the `moz-extension://` UUID, when the add-on is removed (`about:addons`). Around each reinstall:
 
 - A host permission or content script match the manifest gained is granted before the install, since Firefox grants a manifest's origins on a first install alone. One the manifest already asked for is left as it is, revoked or not
+- An event page's persisted menus are cleared before the install, so a removed one goes and a changed one takes its new title. A build that makes none within a moment (menus made on a first install only) gets the old ones back; one that makes only some of them that way loses the rest, and one that stops making menus keeps the old ones
 
 ## Themes
 

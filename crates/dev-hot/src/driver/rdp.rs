@@ -3,12 +3,14 @@
 //! One connection serves one operation and is dropped afterwards.
 
 mod addon;
+mod background;
 mod carry;
 mod connection;
 mod content_sheets;
 mod extension_tabs;
 mod host_access;
 mod hot;
+mod menus;
 mod packet;
 mod page_world;
 mod prefs;
