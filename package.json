@@ -1,6 +1,6 @@
 {
   "name": "ext-dev-server",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "private": true,
   "description": "A Rust dev server for browser extensions that hot swaps every rebuild into a running browser, never reloading the page you work on",
   "license": "GPL-3.0-or-later",
