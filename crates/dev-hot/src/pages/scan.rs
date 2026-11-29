@@ -157,6 +157,16 @@ fn literal(text: &str) -> Option<&str> {
     inner.get(..inner.find(quote)?)
 }
 
+/// The files of the build that the script at `file` imports.
+pub(crate) fn imported_files<'source>(
+    file: &'source str,
+    source: &'source str,
+) -> impl Iterator<Item = String> + 'source {
+    module_imports(source)
+        .into_iter()
+        .filter_map(move |specifier| resolve(file, specifier))
+}
+
 /// The relative and root-relative modules a built script imports, statically or dynamically.
 pub(super) fn module_imports(source: &str) -> Vec<&str> {
     let mut found = Vec::new();

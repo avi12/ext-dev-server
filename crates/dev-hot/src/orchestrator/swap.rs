@@ -106,9 +106,23 @@ pub(super) async fn swap_build<D: BrowserDriver>(
         .changed_files
         .iter()
         .filter(|file| !pass.build.removed_files.contains(file))
-        .any(|file| !pass.build.refresh.is_extension_page_file(file));
+        .any(|file| {
+            let refresh = &pass.build.refresh;
+            !refresh.is_extension_page_file(file) && !refresh.is_asset(file)
+        });
+    let is_asset_change = pass
+        .build
+        .changed_files
+        .iter()
+        .filter(|file| !pass.build.removed_files.contains(file))
+        .any(|file| pass.build.refresh.is_asset(file));
     let (build, plan) = hold_for_jobs(running, pass, plan);
     driver.publish_build().await?;
+    if is_asset_change {
+        if let Err(error) = driver.forget_cached_files(&build.refresh).await {
+            tracing::warn!("open pages may show the cached copy of a changed file: {error}");
+        }
+    }
     let mut pages = 0;
     if is_content_change {
         let refresh_for_polling = (!driver.is_load_intercepted()).then(|| build.refresh.clone());

@@ -4,6 +4,7 @@
 //! evaluates them with no `scripting` permission, and each new copy of a script retires the one
 //! already running.
 
+mod assets;
 mod manifest;
 mod marks;
 mod script;
@@ -50,6 +51,9 @@ pub struct PageRefresh {
     pub background: Option<Script>,
     /// The toolbar and extension icons.
     pub icon_files: BTreeSet<String>,
+    /// What the manifest names and the scripts import, which the browser takes in as it loads
+    /// them rather than on each request.
+    pub loaded_files: BTreeSet<String>,
     /// Identifies the manifest's keys a running extension reads.
     pub manifest_stamp: u64,
     /// The manifest's content script entries, which decide which frame runs which script.
@@ -112,6 +116,11 @@ impl PageRefresh {
             .chain(icon_paths(action_icon))
             .collect();
         refresh.manifest = serde_json::from_str(&manifest_text)?;
+        let scripts = refresh
+            .content_scripts()
+            .chain(&refresh.background)
+            .map(|script| script.file.as_str());
+        refresh.loaded_files = assets::loaded_files(output_directory, &refresh.manifest, scripts);
         refresh.tag_copies();
         refresh.pages = read_pages(output_directory)?;
         Ok(refresh)
@@ -286,9 +295,17 @@ impl PageRefresh {
             return false;
         }
         is_page_file
+            || self.is_asset(file)
             || self.is_extension_page_file(file)
             || is_descriptive_manifest_change
             || (is_extension_reachable && is_extension_file)
+    }
+
+    /// Whether the browser reads `file` off disk each time it is asked for, so a new copy needs
+    /// neither a swap nor a reload.
+    pub fn is_asset(&self, file: &str) -> bool {
+        let is_handed_over = self.style_files.contains(file) || self.is_extension_page_file(file);
+        !is_handed_over && assets::is_asset(file, &self.loaded_files)
     }
 
     /// Whether `file` is a content script whose tabs are reloaded instead of swapped.

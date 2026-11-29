@@ -3,6 +3,7 @@
 //! One connection serves one operation and is dropped afterwards.
 
 mod addon;
+mod caches;
 mod carry;
 mod connection;
 mod content_sheets;
@@ -304,6 +305,11 @@ impl BrowserDriver for RdpClient {
             .await?
             .unwrap_or_default();
         Ok(serde_json::from_value(registered).unwrap_or_default())
+    }
+
+    async fn forget_cached_files(&self, _refresh: &PageRefresh) -> Result<()> {
+        let mut connection = Connection::open(self.port).await?;
+        caches::forget_images(&mut connection).await
     }
 
     /// Written into the build as it is published, rather than served as a page asks.

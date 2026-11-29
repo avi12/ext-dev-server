@@ -170,6 +170,40 @@ fn injected_scripts_are_read_and_swap_like_page_scripts() -> Result<()> {
 }
 
 #[test]
+fn only_files_the_browser_reads_on_request_are_assets() -> Result<()> {
+    let mut manifest = fixture_manifest("1", &["storage"]);
+    if let Value::Object(keys) = &mut manifest {
+        keys.insert(
+            "declarative_net_request".to_owned(),
+            json!({"rule_resources": [{"id": "a", "enabled": true, "path": "/rules.json"}]}),
+        );
+        keys.insert(
+            "web_accessible_resources".to_owned(),
+            json!([{"resources": ["photo.png"], "matches": ["<all_urls>"]}]),
+        );
+    }
+    let main = r#"import data from "./imported.json";"#;
+    let refresh = read_fixture_with(&manifest, main, SwapSettings::default())?;
+    let loaded = refresh.manifest_stamp;
+    for asset in ["photo.png", "data.json", "font.woff2", "add.wasm"] {
+        assert!(refresh.is_swappable(asset, false, loaded), "{asset}");
+    }
+    let taken_at_load = [
+        "rules.json",
+        "icons/16.png",
+        "_locales/en/messages.json",
+        "imported.json",
+        "chunk.mjs",
+    ];
+    for file in taken_at_load {
+        assert!(!refresh.is_swappable(file, false, loaded), "{file}");
+    }
+    // A content script's stylesheet is handed to the open pages
+    assert!(!refresh.is_asset("a.css"));
+    Ok(())
+}
+
+#[test]
 fn a_tab_is_reloaded_only_for_a_rebuilt_script_that_runs_in_it() -> Result<()> {
     let swap = SwapSettings {
         reload_tabs_for: vec!["main.js".to_owned()],

@@ -75,6 +75,7 @@ fn refresh(manifest_stamp: u64) -> PageRefresh {
         isolated_scripts: vec![script(ISOLATED_SCRIPT)],
         background: Some(script(BACKGROUND_SCRIPT)),
         icon_files: [ICON.to_owned()].into(),
+        loaded_files: [ICON.to_owned()].into(),
         manifest_stamp,
         pages: vec![ExtensionPage {
             file: POPUP_PAGE.to_owned(),
@@ -201,6 +202,14 @@ impl BrowserDriver for FakeDriver {
         self.log
             .push(format!("swap pages, {isolated} isolated{rerun}"));
         ready(Ok(1))
+    }
+
+    fn forget_cached_files(
+        &self,
+        _refresh: &PageRefresh,
+    ) -> impl Future<Output = Result<()>> + Send {
+        self.log.push("forget cached files");
+        ready(Ok(()))
     }
 
     fn serve_hot_scripts(&self, _scripts: ServedScripts) -> bool {
@@ -345,6 +354,15 @@ async fn only_what_is_out_of_reach_reloads_the_extension() {
     }
     let page_only = ["build", "intercept on", "swap pages, 1 isolated"];
     assert_eq!(run_one(changed(&[PAGE_SCRIPT]), false).await, page_only);
+}
+
+#[tokio::test]
+async fn a_change_to_files_read_from_disk_neither_reloads_nor_reruns_anything() {
+    for is_extension_reachable in [true, false] {
+        let assets = changed(&["images/photo.png", "data.json"]);
+        let forgotten = ["build", "forget cached files"];
+        assert_eq!(run_one(assets, is_extension_reachable).await, forgotten);
+    }
 }
 
 #[tokio::test]

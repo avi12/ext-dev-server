@@ -72,6 +72,15 @@ pub trait BrowserDriver: Send + Sync {
     /// had them yet, without reloading it; returns how many pages were handed them.
     fn refresh_pages(&self, refresh: &PageRefresh) -> impl Future<Output = Result<usize>> + Send;
 
+    /// Has the open documents read the extension's files off disk again, which they would
+    /// otherwise answer from their caches; nothing to do where none are kept.
+    fn forget_cached_files(
+        &self,
+        _refresh: &PageRefresh,
+    ) -> impl Future<Output = Result<()>> + Send {
+        ready(Ok(()))
+    }
+
     /// Puts the rebuilt theme on the browser's frame, which repaints without a restart or a tab
     /// closing.
     fn repaint_theme(&self, theme: &PageRefresh) -> impl Future<Output = Result<()>> + Send;
