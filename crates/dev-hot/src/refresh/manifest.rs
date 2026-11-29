@@ -28,15 +28,34 @@ pub(super) struct Manifest {
     pub(super) background: Option<BackgroundEntry>,
     #[serde(default)]
     pub(super) icons: Value,
+    /// The toolbar button: `action` in Manifest V3, one of the two others in V2.
     #[serde(default)]
     pub(super) action: Value,
+    #[serde(default)]
+    pub(super) browser_action: Value,
+    #[serde(default)]
+    pub(super) page_action: Value,
     pub(super) theme: Option<Value>,
+}
+
+impl Manifest {
+    /// The images of the toolbar button, whichever key declares it.
+    pub(super) fn action_icons(&self) -> impl Iterator<Item = String> + '_ {
+        [&self.action, &self.browser_action, &self.page_action]
+            .into_iter()
+            .flat_map(|action| icon_paths(action.get("default_icon").unwrap_or(&Value::Null)))
+    }
 }
 
 #[derive(Deserialize)]
 pub(super) struct BackgroundEntry {
     /// Chromium's alone: Firefox's background page links the open tabs again on a reload.
     pub(super) service_worker: Option<String>,
+    /// Firefox's background, in either manifest version.
+    #[serde(default)]
+    pub(super) scripts: Vec<String>,
+    /// A background written as a page of its own.
+    pub(super) page: Option<String>,
 }
 
 /// An icon entry is one path or a map of sizes to paths.

@@ -53,9 +53,10 @@ pub(super) fn merge_registered(
         .unwrap_or_else(|| Arc::clone(&state.loaded)))
 }
 
-/// The host access the extension holds and the content scripts it registered at runtime. An
-/// extension with no background has nothing to ask and can register nothing, so it is taken to
-/// hold what its content scripts match.
+/// The host access the extension holds and the content scripts it registered at runtime. Only a
+/// service worker can be asked: an extension without one (no background at all, or a Manifest V2
+/// background page, which this driver doesn't reach) is taken to hold what its content scripts
+/// match.
 pub(super) async fn extension_state(
     shared: &Shared,
 ) -> Result<(HostAccess, Vec<ContentScriptEntry>)> {
