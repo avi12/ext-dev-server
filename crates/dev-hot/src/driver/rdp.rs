@@ -5,6 +5,7 @@
 mod addon;
 mod carry;
 mod connection;
+mod extension_tabs;
 mod hot;
 mod packet;
 mod page_world;
