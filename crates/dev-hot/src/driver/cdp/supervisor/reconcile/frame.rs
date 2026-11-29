@@ -5,6 +5,7 @@ use std::path::Path;
 use serde_json::json;
 
 use crate::content_scripts::World;
+use crate::driver::cdp::protocol::relayed_world_name;
 use crate::driver::cdp::session::frames::{FrameWorlds, WorldKind};
 use crate::driver::cdp::session::tracking::isolated_ledger;
 use crate::driver::cdp::session::Session;
@@ -68,7 +69,8 @@ async fn start_relayed(
     loaded: &PageRefresh,
     wanted: &Wanted<'_>,
 ) -> Result<()> {
-    let parameters = json!({ "frameId": frame.frame_id, "worldName": shared.extension.name });
+    let world_name = relayed_world_name(&shared.extension.origin);
+    let parameters = json!({ "frameId": frame.frame_id, "worldName": world_name });
     let reply = shared
         .call(session, "Page.createIsolatedWorld", parameters)
         .await?;

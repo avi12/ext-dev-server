@@ -326,14 +326,23 @@ pub struct ExecutionContext {
     pub aux_data: AuxData,
 }
 
+/// The name of the relayed world the dev server makes for the extension served from `origin`. The
+/// world has its page's origin, so only its name can tell whose it is.
+pub fn relayed_world_name(origin: &str) -> String {
+    format!("dev-relay {}", origin.trim_end_matches('/'))
+}
+
 impl ExecutionContext {
-    /// Whether this is the isolated world the named extension's content scripts run in. A copy
-    /// the profile installed itself shares the name, so `origin` tells them apart when known.
+    /// Whether this is an isolated world the named extension's content scripts run in: the
+    /// browser's own, or the one relayed to it after a reload. A copy the profile installed itself
+    /// shares the name, so `origin` tells them apart when known.
     pub fn is_content_script_of(&self, extension_name: &str, origin: Option<&str>) -> bool {
         let is_isolated = self.aux_data.kind.as_deref() == Some(ISOLATED_CONTEXT_KIND);
         let is_at_origin = origin
             .is_none_or(|origin| origin.trim_end_matches('/') == self.origin.trim_end_matches('/'));
-        is_isolated && self.name == extension_name && is_at_origin
+        let is_own = self.name == extension_name && is_at_origin;
+        let is_relayed = origin.is_some_and(|origin| self.name == relayed_world_name(origin));
+        is_isolated && (is_own || is_relayed)
     }
 }
 
@@ -355,6 +364,24 @@ mod tests {
     use serde_json::json;
 
     use crate::driver::cdp::protocol::*;
+
+    #[test]
+    fn a_relayed_world_is_the_extensions_by_its_name_alone() {
+        let origin = "chrome-extension://dev/";
+        let context = |name: &str| ExecutionContext {
+            id: 1,
+            name: name.to_owned(),
+            origin: "https://a.b".to_owned(),
+            aux_data: AuxData {
+                kind: Some(ISOLATED_CONTEXT_KIND.to_owned()),
+                ..AuxData::default()
+            },
+        };
+        let relayed = context(&relayed_world_name(origin));
+        assert!(relayed.is_content_script_of("Name", Some(origin)));
+        assert!(!relayed.is_content_script_of("Name", Some("chrome-extension://other/")));
+        assert!(!context("Name").is_content_script_of("Name", Some(origin)));
+    }
 
     #[test]
     fn commands_keep_their_wire_shape() -> Result<()> {
