@@ -154,6 +154,19 @@ impl Session {
         self.shutdown.cancel();
     }
 
+    /// Serves Firefox for Android, then puts the device back as it was.
+    async fn serve_android(self, launch: Launch<'_>, serial: Option<&str>) -> Result<()> {
+        let browser = launch.browser;
+        // A start changes the device, so Ctrl+C has to be caught from here on
+        let interrupted = interrupt_token();
+        if let Some((device, driver)) = android::launch(launch, serial, &interrupted).await? {
+            Box::pin(self.serve(browser, device.wait_closed(), driver)).await;
+            device.release().await;
+        }
+        log_event("Dev server stopped - Firefox keeps running on the device");
+        Ok(())
+    }
+
     /// Serves a Chromium theme, whose browser may be replaced while the session lasts.
     async fn serve_theme(self, launch: ThemeLaunch) -> Result<()> {
         let browser = launch.browser;
@@ -169,6 +182,18 @@ impl Session {
 /// Resolves once the browser the server started exits; the process lives as long as the wait.
 async fn exited(mut process: Child) {
     process.wait().await.ok();
+}
+
+/// A token cancelled by Ctrl+C, which no longer ends the process once this is listening.
+fn interrupt_token() -> CancellationToken {
+    let interrupted = CancellationToken::new();
+    let token = interrupted.clone();
+    tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            token.cancel();
+        }
+    });
+    interrupted
 }
 
 /// Fails for a browser that has no way to apply an extension theme.
@@ -257,12 +282,7 @@ pub async fn run(args: DevArgs) -> Result<()> {
     };
     match browser {
         Browser::FirefoxAndroid => {
-            let serial = args.android_serial.as_deref();
-            let (device, driver) = android::launch(launch, serial).await?;
-            Box::pin(session.serve(browser, device.wait_closed(), driver)).await;
-            device.release().await;
-            log_event("Dev server stopped - Firefox keeps running on the device");
-            return Ok(());
+            return Box::pin(session.serve_android(launch, args.android_serial.as_deref())).await;
         }
         Browser::Firefox => {
             let (process, driver) = firefox::launch(launch, !args.is_marionette_disabled).await?;

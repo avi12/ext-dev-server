@@ -22,6 +22,7 @@ use dev_hot::swap::SwapSettings;
 use dev_hot::types::Port;
 use serde_json::Value;
 use tokio::time::{sleep, Instant};
+use tokio_util::sync::CancellationToken;
 
 use self::adb::Adb;
 use self::mirror::DeviceMirror;
@@ -188,11 +189,12 @@ fn previous_to_restore(previous: Option<PrefValue>, session: &PrefValue) -> Opti
 }
 
 /// Sets the session prefs, once the debugger answers: Firefox opens it some time after it starts.
+/// Each one set is recorded in `replaced` at once, so a start cut short puts it back.
 async fn replace_prefs_when_ready(
     client: &RdpClient,
-) -> Result<Vec<(&'static str, Option<PrefValue>)>> {
+    replaced: &mut Vec<(&'static str, Option<PrefValue>)>,
+) -> Result<()> {
     let deadline = Instant::now() + STARTUP_TIMEOUT;
-    let mut replaced = Vec::new();
     for (name, value) in session_prefs() {
         loop {
             match client.replace_pref(name, &value).await {
@@ -205,15 +207,17 @@ async fn replace_prefs_when_ready(
             }
         }
     }
-    Ok(replaced)
+    Ok(())
 }
 
 /// Opens Firefox on the device `serial` names, or the only one connected, mutes it and installs
-/// the extension from a device folder.
+/// the extension from a device folder. `None` when `interrupted` cuts the start short, after
+/// what it had changed on the device is put back.
 pub(crate) async fn launch(
     launch: Launch<'_>,
     serial: Option<&str>,
-) -> Result<(DeviceSession, AndroidDriver)> {
+    interrupted: &CancellationToken,
+) -> Result<Option<(DeviceSession, AndroidDriver)>> {
     let Launch {
         project,
         extension_directory,
@@ -228,24 +232,27 @@ pub(crate) async fn launch(
     let port = adb.forward_debugger(package).await?;
     let client = RdpClient::new(Port::new(port)?, extension_directory.to_path_buf())
         .resuming(project.resume.settings());
-    let replaced = match replace_prefs_when_ready(&client).await {
-        Ok(replaced) => replaced,
-        Err(error) => {
-            adb.remove_forward(port).await;
-            return Err(error);
-        }
-    };
-    let session = DeviceSession {
+    let mut session = DeviceSession {
         adb: adb.clone(),
         client: client.clone(),
         port,
-        replaced,
+        replaced: Vec::new(),
     };
-    match install_first(adb, client, extension_directory, loaded).await {
-        Ok(driver) => Ok((session, driver)),
-        Err(error) => {
+    let starting = async {
+        replace_prefs_when_ready(&client, &mut session.replaced).await?;
+        install_first(adb, client.clone(), extension_directory, loaded).await
+    };
+    let started = interrupted.run_until_cancelled(starting).await;
+    match started {
+        Some(Ok(driver)) => Ok(Some((session, driver))),
+        Some(Err(error)) => {
             session.release().await;
             Err(error)
+        }
+        None => {
+            log_event("Interrupted");
+            session.release().await;
+            Ok(None)
         }
     }
 }
