@@ -327,13 +327,16 @@ pub struct ExecutionContext {
 }
 
 impl ExecutionContext {
-    /// Whether this is the isolated world the named extension's content scripts run in. A copy
-    /// the profile installed itself shares the name, so `origin` tells them apart when known.
+    /// Whether this is the isolated world the extension's content scripts run in: told by
+    /// `origin` when known, which also sets apart a copy the profile installed itself and holds
+    /// across a rebuild that renames the extension, else by `extension_name`.
     pub fn is_content_script_of(&self, extension_name: &str, origin: Option<&str>) -> bool {
         let is_isolated = self.aux_data.kind.as_deref() == Some(ISOLATED_CONTEXT_KIND);
-        let is_at_origin = origin
-            .is_none_or(|origin| origin.trim_end_matches('/') == self.origin.trim_end_matches('/'));
-        is_isolated && self.name == extension_name && is_at_origin
+        let is_ours = origin.map_or_else(
+            || self.name == extension_name,
+            |origin| origin.trim_end_matches('/') == self.origin.trim_end_matches('/'),
+        );
+        is_isolated && is_ours
     }
 }
 

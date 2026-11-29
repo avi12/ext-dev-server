@@ -62,14 +62,11 @@ const REDRAW_ICON: &str = r"(() => {
 })()";
 
 impl Session {
-    /// Whether the worker at `url` runs the named extension, on an open session.
-    async fn open_extension_worker(url: &str, extension_name: &str) -> Result<Option<Self>> {
-        let name = serde_json::to_string(extension_name)?;
-        // A browser's own workers can lack `chrome` altogether
-        let is_ours = format!("globalThis.chrome?.runtime?.getManifest?.().name === {name}");
+    /// An open session on the context at `url`, if `ownership` is true there.
+    async fn open_extension_worker(url: &str, ownership: &str) -> Result<Option<Self>> {
         let mut session = Self::open(url).await?;
         let reply = session
-            .evaluated(&EvaluateParams::by_value(&is_ours))
+            .evaluated(&EvaluateParams::by_value(ownership))
             .await?;
         let is_extension = reply.value == Some(true.into());
         if is_extension {
@@ -79,15 +76,14 @@ impl Session {
         Ok(None)
     }
 
-    /// Swaps `background` into the worker at `url` if it is the named extension's; tells whether it
-    /// was.
+    /// Swaps `background` into the worker at `url` if it is the extension's; tells whether it was.
     pub(in crate::driver::cdp) async fn swap_background(
         url: &str,
         background: &Script,
-        extension_name: &str,
+        ownership: &str,
         is_installed_fired: bool,
     ) -> Result<bool> {
-        let Some(mut session) = Self::open_extension_worker(url, extension_name).await? else {
+        let Some(mut session) = Self::open_extension_worker(url, ownership).await? else {
             return Ok(false);
         };
         let removed = session
@@ -110,13 +106,13 @@ impl Session {
         Ok(true)
     }
 
-    /// What the awaited `probe` answers in the context at `url`, if it is the named extension's.
+    /// What the awaited `probe` answers in the context at `url`, if it is the extension's.
     pub(in crate::driver::cdp) async fn probe(
         url: &str,
-        extension_name: &str,
+        ownership: &str,
         probe: &str,
     ) -> Result<Option<bool>> {
-        let Some(mut session) = Self::open_extension_worker(url, extension_name).await? else {
+        let Some(mut session) = Self::open_extension_worker(url, ownership).await? else {
             return Ok(None);
         };
         let reply = session.evaluated(&EvaluateParams::awaited(probe)).await;
@@ -124,13 +120,10 @@ impl Session {
         Ok(Some(reply?.value == Some(true.into())))
     }
 
-    /// Draws the rebuilt icons on the toolbar from the worker at `url`, if it is the named
+    /// Draws the rebuilt icons on the toolbar from the worker at `url`, if it is the
     /// extension's; tells whether it was.
-    pub(in crate::driver::cdp) async fn redraw_icon(
-        url: &str,
-        extension_name: &str,
-    ) -> Result<bool> {
-        let Some(mut session) = Self::open_extension_worker(url, extension_name).await? else {
+    pub(in crate::driver::cdp) async fn redraw_icon(url: &str, ownership: &str) -> Result<bool> {
+        let Some(mut session) = Self::open_extension_worker(url, ownership).await? else {
             return Ok(false);
         };
         session
