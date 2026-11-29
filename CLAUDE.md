@@ -25,6 +25,9 @@ A reusable Rust dev server for browser extensions (Chrome, Edge, Opera, Firefox 
 # Code style
 House Rust rules, generated into `Cargo.toml`, `clippy.toml`, `rustfmt.toml` and `deny.toml` by `bun run lint:config`; exemptions go in `avi12-rust.local.toml` with a reason. Idiomatic Rust, early returns and `let-else`, no `unwrap`/`expect`/`panic`/indexing/`as` outside tests, `#[expect(..., reason)]` never `allow`, narrowest visibility, public items documented, named constants, files under about 400 lines. Digestible commits on `main`.
 
+# Parallel work
+Never work in a copy or sibling directory of the repository. Parallel work happens in git worktrees under `.claude/worktrees/<name>` (`git worktree add .claude/worktrees/<name> -b <branch> main`). Once its branch is merged, remove the worktree and delete the branch (`git worktree remove`, `git branch -d`).
+
 # Checks
 - `bun install`, then `bun run lint` and `bun run test` after every change
 - From a shell started by another Cargo run, prefix both with `env -u CARGO_PKG_NAME`: leaked `CARGO_PKG_*` variables break them
@@ -44,8 +47,8 @@ House Rust rules, generated into `Cargo.toml`, `clippy.toml`, `rustfmt.toml` and
 # In progress
 Remove an item once done.
 - 0.4.0 is next, approved by the owner: `main` is ahead of `origin/main`, nothing pushed
-- Merge before releasing: `fix/retest-desktop` (reload race; Edge and Opera pass) and `fix/retest-android` (deleted env file warnings, root-owned device folders; may hold uncommitted work, emulator retest unfinished), each in a sibling `ext-dev-server.<name>` worktree
-- Chrome and Firefox desktop passed on the merged `main`
+- Merge before releasing: `fix/retest-android` (deleted env file warnings, root-owned device folders; emulator retest unfinished)
+- Chrome, Edge, Opera and Firefox desktop passed
 
 # Known gaps
 - Chromium loses `storage.session` and alarms when the manifest forces an extension reload (Firefox carries them)
