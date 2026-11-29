@@ -14,6 +14,7 @@ use crate::content_scripts::FrameUrl;
 use crate::driver::ledger::{self, LEDGER_URL};
 use crate::driver::rdp::connection::Connection;
 use crate::driver::rdp::process_script::{self, Hook, Moment};
+use crate::driver::rdp::DROP_STYLE_COPIES;
 use crate::driver::rdp::{evaluate, field, text_at, ROOT_ACTOR};
 use crate::driver::PAGE_REFRESH_TIMEOUT;
 use crate::error::Result;
@@ -143,7 +144,11 @@ pub(super) async fn mark_installed(
     if loaded.matches.is_empty() {
         return Ok(0);
     }
-    let mark = loaded.installed_mark_expression();
+    // The install brought the extension's own sheets up to date, so the older copies go
+    let mark = format!(
+        "{}; {DROP_STYLE_COPIES}",
+        loaded.installed_mark_expression()
+    );
     let mut marked = 0;
     for (tab, url) in matching_tabs(connection, loaded).await? {
         let marking = async {

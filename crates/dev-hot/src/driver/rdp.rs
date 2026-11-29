@@ -5,6 +5,7 @@
 mod addon;
 mod carry;
 mod connection;
+mod content_sheets;
 mod extension_tabs;
 mod hot;
 mod packet;
@@ -41,6 +42,9 @@ use crate::types::Port;
 /// The address of Firefox's new tab page.
 const NEW_TAB_URL: &str = "about:newtab";
 const ROOT_ACTOR: &str = "root";
+/// Removes the stylesheet copies a document was handed.
+const DROP_STYLE_COPIES: &str =
+    r#"for (const copy of document.querySelectorAll("style[data-ext-dev-style]")) copy.remove()"#;
 const EVALUATION_RESULT_TYPE: &str = "evaluationResult";
 /// The content scripts the add-on registered at runtime, or none without `scripting`.
 const REGISTERED_EXPRESSION: &str = "browser.scripting?.getRegisteredContentScripts?.() ?? []";
@@ -279,6 +283,12 @@ impl BrowserDriver for RdpClient {
                 Ok(Ok(is_swapped)) => reached += usize::from(is_swapped),
                 Ok(Err(error)) => tracing::warn!("RDP refresh of a tab skipped: {error}"),
                 Err(_elapsed) => tracing::warn!("a tab stopped answering"),
+            }
+        }
+        let is_restyled = reached > 0 && !refresh.style_sheets.is_empty();
+        if is_restyled {
+            if let Err(error) = content_sheets::remove_replaced(&mut connection).await {
+                tracing::warn!("the older stylesheets still apply: {error}");
             }
         }
         Ok(reached)

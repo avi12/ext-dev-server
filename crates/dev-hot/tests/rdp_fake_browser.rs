@@ -282,3 +282,20 @@ async fn the_add_ons_tabs_are_listed_before_an_install_and_opened_again_after() 
     assert_eq!(logged(&calls), expected);
     Ok(())
 }
+
+#[tokio::test]
+async fn a_restyled_tab_loses_the_add_ons_older_sheet() -> Result<()> {
+    let (client, calls) = start_fake().await?;
+    let refresh = PageRefresh {
+        matches: vec!["https://www.youtube.com/*".to_owned()],
+        style_sheets: vec![("youtube.css".to_owned(), "html {}".to_owned())],
+        entries: serde_json::from_value(json!([{
+            "matches": ["https://www.youtube.com/*"],
+            "css": ["youtube.css"],
+        }]))?,
+        ..PageRefresh::default()
+    };
+    assert_eq!(client.refresh_pages(&refresh).await?, 1);
+    assert!(logged(&calls).ends_with(&PARENT_EVALUATION.map(str::to_owned)));
+    Ok(())
+}
