@@ -43,6 +43,7 @@ output-directory = "build"                                 # WXT's outDir
 output-template = "{browser}-mv3-development"              # WXT's outDirTemplate for one browser
 watch = ["src", "wxt.config.ts", "package.json", "bun.lock"] # the .env cascade is always watched
 chromium-args = ["--disable-features=Translate"]
+edge-sign-in = false                                       # true lets the Edge dev browser sign in and sync; by default it can't
 profiles-directory = "user-profiles"                       # the cloned dev profiles; e.g. "node_modules/.cache/ext-dev-server/profiles" keeps their locked files away from the build's watcher
 
 entrypoints-directory = "src/entrypoints"  # where page sources live, as <name>/index.html or <name>.html

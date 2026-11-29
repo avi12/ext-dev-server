@@ -68,6 +68,9 @@ pub struct Project {
     pub ports: Ports,
     /// Extra command-line switches for every Chromium browser.
     pub chromium_args: Vec<String>,
+    /// Lets the Edge dev browser sign in and sync, which it is kept from by default.
+    #[serde(rename = "edge-sign-in")]
+    pub is_edge_sign_in_allowed: bool,
     /// Where the extension's page sources live, as `<name>/index.html` or `<name>.html`, relative
     /// to the project root; a hot page's bundle starts from the script its source names.
     pub entrypoints_directory: PathBuf,
@@ -104,6 +107,7 @@ impl Default for Project {
             build: BuildSettings::default(),
             ports: Ports::default(),
             chromium_args: Vec::new(),
+            is_edge_sign_in_allowed: false,
             theme: ThemeSettings::default(),
             entrypoints_directory: PathBuf::from(DEFAULT_ENTRYPOINTS_DIRECTORY),
             pages: Pages::default(),
