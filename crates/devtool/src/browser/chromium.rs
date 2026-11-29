@@ -2,6 +2,7 @@
 //! browser's debugging pipe and driven over its debugging port.
 
 mod pipe;
+mod switches;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -134,7 +135,11 @@ pub(crate) async fn launch(
         .arg("--no-default-browser-check")
         .arg("--disable-blink-features=AutomationControlled")
         .args(language_argument(environment))
-        .args(&project.chromium_args);
+        .args(switches::with_defaults(
+            browser,
+            project.is_edge_sign_in_allowed,
+            &project.chromium_args,
+        ));
     if theme.is_some() {
         // The profile is seeded from the real one, whose own installed theme the browser would
         // otherwise put back over the developed one moments after each repaint
