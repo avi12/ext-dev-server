@@ -3,10 +3,10 @@
 //! which runs the code through the `Debugger` API, past the document's CSP.
 
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::driver::rdp::connection::Connection;
-use crate::driver::rdp::{evaluate, field, text_at, ROOT_ACTOR};
+use crate::driver::rdp::{evaluate, evaluate_json, field, text_at, ROOT_ACTOR};
 use crate::error::{Error, Result};
 
 /// The parent process, whose console runs with the browser's own privileges.
@@ -111,6 +111,15 @@ pub(super) async fn parent_console(connection: &mut Connection) -> Result<String
         .request(json!({ "to": descriptor, "type": "getTarget" }))
         .await?;
     text_at(&target, "/process/consoleActor")
+}
+
+/// What `expression` resolves to in the parent process.
+pub(super) async fn value_in_parent(
+    connection: &mut Connection,
+    expression: &str,
+) -> Result<Value> {
+    let console = parent_console(connection).await?;
+    evaluate_json(connection, &console, expression).await
 }
 
 /// Has every content process run `hook` from now on.

@@ -221,6 +221,13 @@ The app's own profile is used, nothing is cloned. For the session the server set
 
 An element already showing a changed image keeps the old one until its page asks for it again (a reload, or a new element). A script no entry, page or `injected-scripts` names still reloads the extension. Sandbox pages (the manifest's `sandbox` key: Chromium, and Firefox 154 or later) take stylesheet swaps like any extension page.
 
+### What a Firefox reinstall keeps
+
+Quitting the dev Firefox keeps the add-on's storage, and the desktop dev profile also keeps it, and the `moz-extension://` UUID, when the add-on is removed (`about:addons`). Around each reinstall:
+
+- A host permission or content script match the manifest gained is granted before the install, since Firefox grants a manifest's origins on a first install alone. One the manifest already asked for is left as it is, revoked or not
+- An event page's persisted menus are cleared before the install, so a removed one goes and a changed one takes its new title. A build that makes none within a moment (menus made on a first install only) gets the old ones back; one that makes only some of them that way loses the rest, and one that stops making menus keeps the old ones
+- `storage.session` is there before the new build's first script. Alarms (at their next time), `scripting` and `userScripts` registrations and world configurations, `declarativeNetRequest` session rules and the rulesets switched on or off at runtime are put back a second after the new background is up, where it hasn't made them itself. This wakes a sleeping event page just before the install (it then runs the files already rebuilt, or Firefox's cached ones, under the old add-on), and anything the new build removed on purpose comes back until the browser is restarted. `contentScripts.register` handles, ports, notifications and the action's badge are not carried
 ## Themes
 
 A theme (a manifest `theme` key and its images, no code) repaints live on every rebuild, with no restart and no tab closing. An invalid theme is reported and the browser keeps the one it shows:

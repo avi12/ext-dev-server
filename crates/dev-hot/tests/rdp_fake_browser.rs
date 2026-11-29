@@ -40,6 +40,9 @@ const PARENT_EVALUATION: [&str; 3] = [
     "process getTarget",
     "parent evaluateJSAsync",
 ];
+/// The parent process's evaluations before the install of an add-on with no tabs of its own: the
+/// page worlds' hook, the runtime state, the added host permissions and the menus.
+const EVALUATIONS_BEFORE_INSTALL: usize = 4;
 
 fn replies(request: &Value, calls: &[String]) -> Vec<Value> {
     let from = field(request, "to");
@@ -142,7 +145,9 @@ async fn the_extension_is_installed_as_a_temporary_add_on() -> Result<()> {
     let (client, calls) = start_fake().await?;
     client.reload_extension(&PageRefresh::default()).await?;
     let install = ["root getRoot", "addons installTemporaryAddon"];
-    assert_eq!(logged(&calls), [&PARENT_EVALUATION[..], &install].concat());
+    let before = PARENT_EVALUATION.repeat(EVALUATIONS_BEFORE_INSTALL);
+    let expected = [&before[..], &install].concat();
+    assert_eq!(logged(&calls), expected);
     Ok(())
 }
 
@@ -275,7 +280,19 @@ async fn a_reinstall_releases_the_page_world_copies_first_and_marks_the_tabs_aft
             "tab1 getTarget",
             "console evaluateJSAsync",
             "console evaluateJSAsync",
+            // The runtime state to hand over
+            "root getProcess",
+            "process getTarget",
+            "parent evaluateJSAsync",
             // The add-on's own tabs, none here
+            "root getProcess",
+            "process getTarget",
+            "parent evaluateJSAsync",
+            // The added host permissions
+            "root getProcess",
+            "process getTarget",
+            "parent evaluateJSAsync",
+            // The persisted menus
             "root getProcess",
             "process getTarget",
             "parent evaluateJSAsync",
@@ -300,6 +317,9 @@ async fn the_add_ons_tabs_are_listed_before_an_install_and_opened_again_after() 
     let install = ["root getRoot", "addons installTemporaryAddon"];
     let expected = [
         &[HAS_OWN_TABS][..],
+        &PARENT_EVALUATION,
+        &PARENT_EVALUATION,
+        &PARENT_EVALUATION,
         &PARENT_EVALUATION,
         &install,
         &PARENT_EVALUATION,

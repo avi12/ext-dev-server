@@ -35,6 +35,11 @@ pub(crate) const VOLUME_SCALE_PREF: &str = "media.volume_scale";
 pub(crate) const MUTED_VOLUME_SCALE: &str = "0.0";
 /// MV3 treats host permissions as optional; granting them lets the content scripts run.
 pub(crate) const GRANT_HOST_ACCESS_PREF: &str = "extensions.originControls.grantByDefault";
+/// Removing a temporary add-on otherwise erases its storage and its UUID.
+const KEEP_ON_UNINSTALL_PREFS: [&str; 2] = [
+    "extensions.webextensions.keepStorageOnUninstall",
+    "extensions.webextensions.keepUuidOnUninstall",
+];
 /// Both halves of the Remote Agent: CDP and `BiDi`.
 const ACTIVE_REMOTE_PROTOCOLS: u8 = 3;
 
@@ -101,8 +106,11 @@ fn default_profile_path(ini: &str, data_directory: &Path) -> Option<PathBuf> {
 /// `user.js` is merged into the prefs at every startup.
 fn user_prefs(gecko_id: &str, uuid: &str, marionette_port: u16) -> Result<String> {
     let uuids = serde_json::to_string(&BTreeMap::from([(gecko_id, uuid)]))?;
-    let prefs: [(&str, Value); 14] = [
+    let [keep_storage, keep_uuid] = KEEP_ON_UNINSTALL_PREFS;
+    let prefs: [(&str, Value); 16] = [
         ("extensions.webextensions.uuids", Value::String(uuids)),
+        (keep_storage, json!(true)),
+        (keep_uuid, json!(true)),
         (VOLUME_SCALE_PREF, json!(MUTED_VOLUME_SCALE)),
         (GRANT_HOST_ACCESS_PREF, json!(true)),
         ("devtools.debugger.remote-enabled", json!(true)),
@@ -174,6 +182,9 @@ mod tests {
             "user_pref(\"extensions.webextensions.uuids\", \"{\\\"a@b.c\\\":\\\"u\\\"}\");\n"
         ));
         assert!(prefs.contains("user_pref(\"marionette.port\", 2830);\n"));
+        for name in KEEP_ON_UNINSTALL_PREFS {
+            assert!(prefs.contains(&format!("user_pref(\"{name}\", true);\n")));
+        }
         Ok(())
     }
 }

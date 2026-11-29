@@ -6,9 +6,10 @@ use tokio::time::timeout;
 
 use crate::driver::rdp::connection::Connection;
 use crate::driver::rdp::page_world::tab_console;
-use crate::driver::rdp::{evaluate, evaluate_awaited, field, text_at, ROOT_ACTOR};
+use crate::driver::rdp::process_script::value_in_parent;
+use crate::driver::rdp::{evaluate, evaluate_json, field, text_at, ROOT_ACTOR};
 use crate::driver::PAGE_REFRESH_TIMEOUT;
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::pages::expressions::{CLOSE, HOT_APPLIED, RELOAD, RUNS_HOT_BUNDLE};
 use crate::pages::{PageAction, PagePlan, PageUpdate};
 
@@ -17,8 +18,17 @@ const MANIFEST_FILE_NAME: &str = "manifest.json";
 const FRAME_TARGETS: &str = "frame";
 const TARGET_AVAILABLE_TYPE: &str = "target-available-form";
 const EXTENSION_SCHEME: &str = "moz-extension://";
-/// The page Firefox makes for `background.scripts`.
-const GENERATED_BACKGROUND_PAGE: &str = "/_generated_background_page.html";
+/// The address of the temporary add-on's background document while it runs, else `null`. Asked
+/// before its watcher attaches: Firefox counts that as developer tools, and an idle timer that
+/// expires meanwhile is dropped, leaving the event page awake until its next event. Restarting
+/// the timer, as an event does, lets it outlast the connection.
+const BACKGROUND_EXPRESSION: &str = r#"(() => {
+  const extension = WebExtensionPolicy.getActiveExtensions()
+    .find(policy => policy.temporarilyInstalled)?.extension;
+  if (extension?.backgroundState !== "running") return null;
+  extension.emit("background-script-reset-idle", { reason: "event" });
+  return extension.baseURI.resolve(extension.manifest.background?.page ?? "_generated_background_page.html");
+})()"#;
 
 /// One of the add-on's live documents.
 struct Document {
@@ -56,8 +66,7 @@ pub(super) async fn extension_origin(connection: &mut Connection) -> Result<Opti
     Ok(addon.as_ref().and_then(origin_of).map(str::to_owned))
 }
 
-/// The add-on's documents, the background page first. Its watcher announces each of them before it
-/// answers `watchTargets`.
+/// The add-on's documents. Its watcher announces each of them before it answers `watchTargets`.
 async fn documents(connection: &mut Connection, addon: &Value) -> Result<Vec<Document>> {
     let Some(actor) = field(addon, "actor") else {
         return Ok(Vec::new());
@@ -84,25 +93,27 @@ async fn documents(connection: &mut Connection, addon: &Value) -> Result<Vec<Doc
             documents.push(Document { url, console });
         }
     }
-    // An open tab can be announced before the background
-    documents.sort_by_key(|document| !document.url.ends_with(GENERATED_BACKGROUND_PAGE));
     Ok(documents)
 }
 
-/// The console of the temporarily installed add-on's background page, if it is awake.
+/// The console of the temporarily installed add-on's background page, if it is awake: never that
+/// of another of its documents.
 pub(super) async fn background_console(connection: &mut Connection) -> Result<Option<String>> {
     let Some(addon) = temporary_addon(connection).await? else {
+        return Ok(None);
+    };
+    let background = value_in_parent(connection, BACKGROUND_EXPRESSION).await?;
+    let Some(background) = background.as_str() else {
         return Ok(None);
     };
     let documents = documents(connection, &addon).await?;
     Ok(documents
         .into_iter()
-        .next()
+        .find(|document| document.url == background)
         .map(|document| document.console))
 }
 
-/// The value of `expression` in the add-on's background, through its own web console, which
-/// hands a value back as a grip: the value crosses as JSON text instead.
+/// The value of `expression` in the add-on's background, through its own web console.
 pub(super) async fn evaluate_in_addon(
     connection: &mut Connection,
     expression: &str,
@@ -110,13 +121,7 @@ pub(super) async fn evaluate_in_addon(
     let Some(console) = background_console(connection).await? else {
         return Ok(None);
     };
-    let text = format!("(async () => JSON.stringify(await ({expression})) ?? \"null\")()");
-    let evaluated = evaluate_awaited(connection, &console, &text).await?;
-    if let Some(thrown) = field(&evaluated, "exceptionMessage") {
-        return Err(Error::Protocol(thrown.to_owned()));
-    }
-    let json = text_at(&evaluated, "/result")?;
-    Ok(Some(serde_json::from_str(&json)?))
+    Ok(Some(evaluate_json(connection, &console, expression).await?))
 }
 
 /// Swaps the changed components into a page that runs its hot bundle; tells whether each one took.
@@ -185,6 +190,8 @@ pub(super) async fn refresh_extension_pages(
     let Some(origin) = origin_of(&addon) else {
         return Ok(0);
     };
+    // Its answer is of no use here, only its restarting the background's idle timer
+    value_in_parent(connection, BACKGROUND_EXPRESSION).await?;
     let documents = documents(connection, &addon).await?;
     let reply = connection
         .request(json!({ "to": ROOT_ACTOR, "type": "listTabs" }))

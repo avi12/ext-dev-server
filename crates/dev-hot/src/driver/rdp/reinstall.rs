@@ -1,14 +1,32 @@
 //! Installing the add-on again, with what a reinstall would lose carried over it: the page worlds'
-//! ledgers, the ranged downloads and the running jobs.
+//! ledgers, the ranged downloads, the running jobs, the runtime state, the menus, the add-on's own
+//! tabs and the host permissions the new build adds.
 
 use std::future::Future;
 
+use serde_json::Value;
+
 use crate::driver::rdp::connection::Connection;
-use crate::driver::rdp::extension_tabs;
 use crate::driver::rdp::page_world::{mark_installed, prepare_install};
-use crate::driver::rdp::RdpClient;
+use crate::driver::rdp::{extension_tabs, host_access, menus, RdpClient};
 use crate::error::Result;
 use crate::refresh::PageRefresh;
+
+/// What was read from the running add-on, to be given to the one installed over it.
+struct Carried {
+    jobs: Option<Value>,
+    state: Option<Value>,
+    own_tabs: Option<String>,
+    menus: Vec<Value>,
+}
+
+/// What could be read, or nothing after saying what is lost: no step here may stop an install.
+fn or_warn<Read: Default>(read: Result<Read>, loss: &str) -> Read {
+    read.unwrap_or_else(|error| {
+        tracing::warn!("{loss}: {error}");
+        Read::default()
+    })
+}
 
 impl RdpClient {
     /// Runs `install`, which installs the add-on of `loaded` again however the browser gets its
@@ -21,38 +39,71 @@ impl RdpClient {
         loaded: &PageRefresh,
         install: impl Future<Output = Result<()>> + Send,
     ) -> Result<usize> {
-        if let Err(error) = self.carry_downloads().await {
-            tracing::warn!("resume: downloads are left to the browser: {error}");
-        }
+        or_warn(
+            self.carry_downloads().await,
+            "resume: downloads are left to the browser",
+        );
         let mut connection = Connection::open(self.port).await?;
         prepare_install(&mut connection, loaded).await?;
-        let saved = self
-            .save_jobs(&mut connection)
-            .await
-            .unwrap_or_else(|error| {
-                tracing::warn!("resume: the running jobs could not be read: {error}");
-                None
-            });
-        let own_tabs = extension_tabs::list(&mut connection)
-            .await
-            .unwrap_or_else(|error| {
-                tracing::warn!("the extension's open tabs could not be listed: {error}");
-                None
-            });
+        let carried = self.take_over(&mut connection, loaded).await;
         let installed = install.await;
-        // Even after a failed install, so no blank tab stays behind
-        if let Some(listed) = own_tabs {
-            if let Err(error) = extension_tabs::reopen(&mut connection, &listed).await {
-                tracing::warn!("the extension's tabs were not opened again: {error}");
-            }
+        // Even after a failed install, so no blank tab stays behind and the running add-on keeps
+        // its menus
+        if let Some(listed) = &carried.own_tabs {
+            or_warn(
+                extension_tabs::reopen(&mut connection, listed).await,
+                "the extension's tabs were not opened again",
+            );
         }
+        or_warn(
+            self.restore_menus(carried.menus).await,
+            "the menus were not given back",
+        );
         installed?;
         let marked = mark_installed(&mut connection, loaded).await?;
-        if let Some(saved) = saved {
-            if let Err(error) = self.restore_jobs(&saved).await {
-                tracing::warn!("resume: the jobs were not started again: {error}");
-            }
+        // The state first, which the jobs may rely on
+        if let Some(state) = carried.state {
+            or_warn(
+                self.restore_state(&state).await,
+                "the runtime state was not put back",
+            );
+        }
+        if let Some(jobs) = carried.jobs {
+            or_warn(
+                self.restore_jobs(&jobs).await,
+                "resume: the jobs were not started again",
+            );
         }
         Ok(marked)
+    }
+
+    /// Before an install: reads what it would lose, and readies the browser for the new build.
+    async fn take_over(&self, connection: &mut Connection, loaded: &PageRefresh) -> Carried {
+        let jobs = or_warn(
+            self.save_jobs(connection).await,
+            "resume: the running jobs could not be read",
+        );
+        let state = or_warn(
+            self.save_state(connection).await,
+            "the runtime state could not be read",
+        );
+        let own_tabs = or_warn(
+            extension_tabs::list(connection).await,
+            "the extension's open tabs could not be listed",
+        );
+        or_warn(
+            host_access::grant_added(connection, &loaded.manifest).await,
+            "the added host permissions were not granted",
+        );
+        let menus = or_warn(
+            menus::clear(connection).await,
+            "the stale menus were not cleared",
+        );
+        Carried {
+            jobs,
+            state,
+            own_tabs,
+            menus,
+        }
     }
 }
