@@ -1,6 +1,7 @@
 //! Whether the browser really took a theme: it writes the theme pack it built beside the theme's
 //! files, and its colors stylesheet names the theme's colors.
 
+use std::io::ErrorKind;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
@@ -12,6 +13,15 @@ const REPAINT_TIMEOUT: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
 /// File times are coarser than the clock the load is timed with.
 const FILE_TIME_SLACK: Duration = Duration::from_millis(100);
+
+/// Removes the pack an earlier browser left beside the theme: one that starts on it keeps it mapped
+/// and never writes the next one, so no later repaint could be confirmed.
+pub(super) fn discard_pack(directory: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(directory.join(THEME_PACK)) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
 
 fn is_pack_written_since(directory: &Path, since: SystemTime) -> bool {
     let written =

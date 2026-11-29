@@ -15,7 +15,7 @@ use crate::browser::{chromium, Browser, Launch};
 use crate::error::Result;
 use crate::profile::{self, Environment};
 use crate::project::{Project, ThemeRepaint};
-use crate::theme::{start_native_repaint, NativeRepaint};
+use crate::theme::{start_native_repaint, verify, NativeRepaint};
 
 /// How long a browser asked to close may take before its process is ended.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -68,6 +68,7 @@ impl ThemeLaunch {
             environment: &self.environment,
             loaded: &self.loaded,
         };
+        verify::discard_pack(&self.extension_directory)?;
         let (process, client) = chromium::launch(launch, reopened).await?;
         let native = match process.id() {
             Some(pid) if self.project.theme.repaint == ThemeRepaint::Native => {
