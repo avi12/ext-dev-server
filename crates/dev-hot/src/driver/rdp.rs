@@ -31,7 +31,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use tokio::time::{sleep, timeout};
 
-use self::addon::{background_console, evaluate_in_addon, extension_origin};
+use self::addon::{any_console, evaluate_in_addon, extension_origin};
 use self::connection::Connection;
 pub use self::packet::{encode_packet, PacketDecoder};
 use self::page_world::{hand_over, matching_tabs, tab_console, top_frame};
@@ -258,10 +258,11 @@ impl BrowserDriver for RdpClient {
         ready(Ok(false))
     }
 
-    /// Asks the add-on's background page, which a reinstall would end.
+    /// Asks the add-on's background page, which a reinstall would end, or another of its pages
+    /// while that one sleeps.
     async fn is_busy(&self, probe: &str) -> Result<bool> {
         let mut connection = Connection::open(self.port).await?;
-        let Some(console) = background_console(&mut connection).await? else {
+        let Some(console) = any_console(&mut connection).await? else {
             return Ok(false);
         };
         let reply = evaluate_awaited(&mut connection, &console, probe).await?;

@@ -94,16 +94,21 @@ fn is_searched_folder(name: &str) -> bool {
     !SKIPPED_FOLDERS.contains(&name)
 }
 
+/// When `file` was last written, if it was since `since`.
+fn written_since(file: &Path, since: SystemTime) -> Option<SystemTime> {
+    std::fs::metadata(file)
+        .and_then(|metadata| metadata.modified())
+        .ok()
+        .filter(|written| *written >= since)
+}
+
 /// The newest folder under `project_root`, a few levels down, holding a manifest written since
 /// `since`.
 fn written_output(project_root: &Path, since: SystemTime) -> Option<PathBuf> {
     let mut newest: Option<(SystemTime, PathBuf)> = None;
     let mut pending = vec![(project_root.to_path_buf(), 0)];
     while let Some((folder, depth)) = pending.pop() {
-        let written = std::fs::metadata(folder.join(MANIFEST_FILE))
-            .and_then(|metadata| metadata.modified())
-            .ok()
-            .filter(|written| *written >= since);
+        let written = written_since(&folder.join(MANIFEST_FILE), since);
         if let Some(written) = written {
             if newest.as_ref().is_none_or(|(time, _)| written > *time) {
                 newest = Some((written, folder.clone()));
@@ -188,11 +193,20 @@ impl ExtensionBuilder {
     pub(super) async fn first_build(&mut self) -> Result<()> {
         let started = SystemTime::now();
         self.build_with_lock_retry().await?;
-        if self.output_directory.join(MANIFEST_FILE).is_file() {
+        let manifest = self.output_directory.join(MANIFEST_FILE);
+        let is_rewritten = written_since(&manifest, started).is_some();
+        let found = if is_rewritten {
+            None
+        } else {
+            written_output(&self.project_root, started)
+        };
+        // An older manifest there may be left over from the other manifest version's build
+        let is_configured = found.is_none() && manifest.is_file();
+        if is_configured {
             self.built = snapshot(&self.output_directory)?;
             return Ok(());
         }
-        let Some(found) = written_output(&self.project_root, started) else {
+        let Some(found) = found else {
             return Err(Error::Build(format!(
                 "the build wrote no {MANIFEST_FILE} in {} - set output-directory and output-template in devserver.toml",
                 self.output_directory.display()
@@ -236,6 +250,9 @@ impl Builder for ExtensionBuilder {
 mod tests {
     use crate::launcher::build::*;
 
+    /// Longer than a file time's resolution.
+    const FILE_TIME_MARGIN: Duration = Duration::from_millis(100);
+
     #[tokio::test]
     async fn a_file_overwritten_after_a_build_is_no_change_of_the_next() -> Result<()> {
         let root = std::env::temp_dir().join(format!("dev-overwritten-{}", std::process::id()));
@@ -269,6 +286,42 @@ mod tests {
         let rebuilt = builder.compared_build().await?;
         std::fs::remove_dir_all(&root)?;
         assert_eq!(rebuilt.changed_files, Vec::<String>::new());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_leftover_manifest_loses_to_the_folder_the_build_wrote() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("dev-leftover-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("mv3"))?;
+        std::fs::create_dir_all(root.join("mv2"))?;
+        std::fs::write(root.join("mv3").join(MANIFEST_FILE), "{}")?;
+        // The leftover has to be older than the build by more than a file time's resolution
+        sleep(FILE_TIME_MARGIN).await;
+        let command = [
+            "git",
+            "-c",
+            "alias.rebuild=!sleep 1; printf {} > mv2/manifest.json; true",
+            "rebuild",
+        ];
+        let mut builder = ExtensionBuilder {
+            project_root: root.clone(),
+            browser: Browser::Firefox,
+            settings: BuildSettings {
+                command: command.map(str::to_owned).to_vec(),
+                ..BuildSettings::default()
+            },
+            output_directory: root.join("mv3"),
+            swap: Arc::default(),
+            built: Snapshot::default(),
+            launched: LaunchSettings::new(Arc::default()),
+        };
+        std::process::Command::new("git")
+            .args(["init", "--quiet"])
+            .current_dir(&root)
+            .status()?;
+        builder.first_build().await?;
+        std::fs::remove_dir_all(&root)?;
+        assert_eq!(builder.output_directory, root.join("mv2"));
         Ok(())
     }
 

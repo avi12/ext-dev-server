@@ -73,7 +73,7 @@ fn directory_of(file: &str) -> &str {
 }
 
 /// `reference`, written in `base`, as a path in the build output; nothing for another origin.
-pub(super) fn resolve(base: &str, reference: &str) -> Option<String> {
+fn resolve(base: &str, reference: &str) -> Option<String> {
     let path = reference.split(['?', '#']).next().unwrap_or_default();
     let is_elsewhere = path.is_empty() || path.contains(':') || path.starts_with("//");
     if is_elsewhere {
@@ -158,7 +158,7 @@ fn literal(text: &str) -> Option<&str> {
 }
 
 /// The files of the build that the script at `file` imports.
-pub(crate) fn imported_files<'source>(
+pub(super) fn imported_files<'source>(
     file: &'source str,
     source: &'source str,
 ) -> impl Iterator<Item = String> + 'source {
@@ -168,7 +168,7 @@ pub(crate) fn imported_files<'source>(
 }
 
 /// The relative and root-relative modules a built script imports, statically or dynamically.
-pub(super) fn module_imports(source: &str) -> Vec<&str> {
+fn module_imports(source: &str) -> Vec<&str> {
     let mut found = Vec::new();
     for keyword in IMPORT_KEYWORDS {
         for (start, _) in source.match_indices(keyword) {

@@ -186,7 +186,7 @@ function dotenv(envFiles) {
   return { ...parsed, ...set };
 }
 
-function environment(browser, envFiles) {
+function environment({ browser, manifestVersion, envFiles }) {
   const variables = Object.fromEntries(Object.entries(dotenv(envFiles)).filter(([name]) => /^(WXT|VITE)_/.test(name)));
   return {
     ...variables,
@@ -195,7 +195,7 @@ function environment(browser, envFiles) {
     PROD: false,
     SSR: false,
     BROWSER: browser,
-    MANIFEST_VERSION: 3,
+    MANIFEST_VERSION: manifestVersion,
     CHROME: browser === "chrome",
     FIREFOX: browser === "firefox",
     EDGE: browser === "edge",
@@ -206,9 +206,9 @@ function environment(browser, envFiles) {
 
 let bundledEnvironment;
 
-async function bundle({ entry, browser, envFiles }) {
+async function bundle({ entry, ...target }) {
   const modules = [];
-  bundledEnvironment = environment(browser, envFiles);
+  bundledEnvironment = environment(target);
   const built = await Bun.build({
     entrypoints: [entry],
     root,

@@ -37,8 +37,9 @@ pub const CONFIG_FILE: &str = "devserver.toml";
 const DEFAULT_START_URL: &str = "about:blank";
 const DEFAULT_PROFILES_DIRECTORY: &str = "user-profiles";
 const DEFAULT_OUTPUT_DIRECTORY: &str = "build";
-const DEFAULT_OUTPUT_TEMPLATE: &str = "{browser}-mv3-development";
+const DEFAULT_OUTPUT_TEMPLATE: &str = "{browser}-mv{manifest-version}-development";
 const BROWSER_PLACEHOLDER: &str = "{browser}";
+const MANIFEST_VERSION_PLACEHOLDER: &str = "{manifest-version}";
 const DEFAULT_WATCHED: [&str; 6] = [
     "src",
     "entrypoints",
@@ -56,7 +57,8 @@ pub struct Project {
     pub start_url: String,
     /// Where the build writes, relative to the project root.
     pub output_directory: PathBuf,
-    /// The build's folder for one browser inside `output_directory`; `{browser}` is its name.
+    /// The build's folder for one browser inside `output_directory`; `{browser}` is its name and
+    /// `{manifest-version}` the one the build command builds for it.
     pub output_template: String,
     /// Files and folders whose edits trigger a rebuild; the `.env` cascade is always watched.
     pub watch: Vec<String>,
@@ -140,9 +142,11 @@ impl Project {
 
     /// The build's folder for `browser`.
     pub fn output_directory(&self, root: &Path, browser: Browser) -> PathBuf {
+        let manifest_version = self.build.manifest_version(browser).to_string();
         let folder = self
             .output_template
-            .replace(BROWSER_PLACEHOLDER, browser.build_target());
+            .replace(BROWSER_PLACEHOLDER, browser.build_target())
+            .replace(MANIFEST_VERSION_PLACEHOLDER, &manifest_version);
         root.join(&self.output_directory).join(folder)
     }
 
@@ -231,6 +235,31 @@ mod tests {
             own.output_directory(Path::new("/p"), Browser::FirefoxAndroid),
             Path::new("/p/build/firefox-mv3-development")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn the_output_folder_follows_the_manifest_version_the_command_builds() -> Result<()> {
+        let second = r#"["bun", "run", "wxt", "build", "--mv2"]"#;
+        let unflagged = r#"["bun", "run", "wxt", "build"]"#;
+        let own = r#"["bun", "run", "build"]"#;
+        for (command, browser, expected) in [
+            (second, Browser::Firefox, "firefox-mv2-development"),
+            (unflagged, Browser::Firefox, "firefox-mv2-development"),
+            (
+                unflagged,
+                Browser::FirefoxAndroid,
+                "firefox-mv2-development",
+            ),
+            (unflagged, Browser::Chrome, "chrome-mv3-development"),
+            (own, Browser::Firefox, "firefox-mv3-development"),
+        ] {
+            let text = format!("[build]\ncommand = {command}");
+            let project: Project =
+                toml::from_str(&text).map_err(|error| Error::Config(error.to_string()))?;
+            let folder = project.output_directory(Path::new("/p"), browser);
+            assert_eq!(folder, Path::new("/p/build").join(expected));
+        }
         Ok(())
     }
 

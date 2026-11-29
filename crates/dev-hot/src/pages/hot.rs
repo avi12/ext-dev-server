@@ -121,8 +121,18 @@ impl HotCompiler {
     }
 
     /// The page whose module script is `entry`, bundled with Svelte HMR.
-    pub(super) async fn bundle(&mut self, entry: &Path, browser: &str) -> Result<Bundle> {
-        let request = json!({ "entry": entry, "browser": browser, "envFiles": env_files(browser) });
+    pub(super) async fn bundle(
+        &mut self,
+        entry: &Path,
+        browser: &str,
+        manifest_version: Option<&Value>,
+    ) -> Result<Bundle> {
+        let request = json!({
+            "entry": entry,
+            "browser": browser,
+            "manifestVersion": manifest_version,
+            "envFiles": env_files(browser),
+        });
         self.request("bundle", request).await
     }
 

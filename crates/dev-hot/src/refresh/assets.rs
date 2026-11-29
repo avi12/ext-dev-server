@@ -6,7 +6,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::pages::imported_files;
+use crate::pages::walk_scripts;
 use crate::refresh::MANIFEST_FILE;
 
 /// The folder of the messages, which the browser reads as it loads the extension.
@@ -37,8 +37,8 @@ fn named_files(value: &Value, named: &mut BTreeSet<String>) {
     }
 }
 
-/// The files the browser or a script takes in once: those `manifest` names and those the
-/// `scripts` (paths in the build), or what they import, import.
+/// The files the browser or a script takes in once: those `manifest` names, the `scripts` (paths
+/// in the build) and what they import.
 pub(super) fn loaded_files<'script>(
     output_directory: &Path,
     manifest: &Value,
@@ -46,18 +46,11 @@ pub(super) fn loaded_files<'script>(
 ) -> BTreeSet<String> {
     let mut loaded = BTreeSet::new();
     named_files(manifest, &mut loaded);
-    let mut pending: Vec<String> = scripts.map(str::to_owned).collect();
-    let mut followed = BTreeSet::new();
-    while let Some(script) = pending.pop() {
-        if !followed.insert(script.clone()) {
-            continue;
-        }
-        let source = std::fs::read_to_string(output_directory.join(&script)).unwrap_or_default();
-        for imported in imported_files(&script, &source) {
-            loaded.insert(imported.clone());
-            pending.push(imported);
-        }
-    }
+    // Walked on their own: a script the manifest names is still followed into its imports
+    let mut walked = BTreeSet::new();
+    let started = scripts.map(str::to_owned).collect();
+    walk_scripts(output_directory, started, &mut walked, |_| {});
+    loaded.extend(walked);
     loaded
 }
 

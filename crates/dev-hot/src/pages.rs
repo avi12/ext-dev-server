@@ -15,7 +15,6 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-pub(crate) use self::scan::imported_files;
 pub use self::swapper::PageSwapper;
 use crate::error::Result;
 
@@ -116,20 +115,10 @@ impl ExtensionPage {
         scan::without_file_references(&html).hash(&mut scripts);
         let mut files: BTreeSet<String> = links.stylesheets.iter().cloned().collect();
         files.insert(file.to_owned());
-        let mut pending: Vec<String> = links
-            .scripts
-            .iter()
-            .chain(&links.preloads)
-            .cloned()
-            .collect();
-        while let Some(script) = pending.pop() {
-            if !files.insert(script.clone()) {
-                continue;
-            }
-            let source = read_text(output_directory, &script);
-            pending.extend(imported_files(&script, &source));
-            scan::without_source_map(&source).hash(&mut scripts);
-        }
+        let started = links.scripts.iter().chain(&links.preloads).cloned();
+        walk_scripts(output_directory, started.collect(), &mut files, |source| {
+            scan::without_source_map(source).hash(&mut scripts);
+        });
         let mut styles = DefaultHasher::new();
         for stylesheet in &links.stylesheets {
             (stylesheet, read_text(output_directory, stylesheet)).hash(&mut styles);
@@ -142,6 +131,24 @@ impl ExtensionPage {
             script_stamp: scripts.finish(),
             style_stamp: styles.finish(),
         }
+    }
+}
+
+/// Adds the `pending` scripts and the modules they import to `files`, handing `visit` the source
+/// of each one not listed yet.
+pub(crate) fn walk_scripts(
+    output_directory: &Path,
+    mut pending: Vec<String>,
+    files: &mut BTreeSet<String>,
+    mut visit: impl FnMut(&str),
+) {
+    while let Some(script) = pending.pop() {
+        if !files.insert(script.clone()) {
+            continue;
+        }
+        let source = read_text(output_directory, &script);
+        pending.extend(scan::imported_files(&script, &source));
+        visit(&source);
     }
 }
 

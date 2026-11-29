@@ -48,7 +48,8 @@ const SAVE: &str = r"(async (isRunning, fields) => {
     running.set(id, { message: request.message, sender });
   }
   const keys = fields.map(({ key }) => key);
-  const progress = keys.length ? await chrome.storage.local.get(keys) : {};
+  const storage = (globalThis.browser ?? globalThis.chrome)?.storage?.local;
+  const progress = keys.length ? await storage.get(keys) : {};
   return { requests: [...running.values()], progress };
 })";
 
@@ -61,19 +62,21 @@ const RESTORE: &str = r#"(async ({ requests, progress }, fields) => {
   const jobs = globalThis.__devJobs;
   if (!jobs?.listeners.size) throw new Error("the background listens to no message");
   await pause();
+  // Firefox's Manifest V2 answers with promises under `browser` alone
+  const storage = (globalThis.browser ?? globalThis.chrome)?.storage?.local;
   const floors = [];
   for (const { key, field } of fields) {
     const saved = progress[key];
     if (!saved) continue;
-    const stored = (await chrome.storage.local.get(key))[key] ?? {};
+    const stored = (await storage.get(key))[key] ?? {};
     for (const [id, entry] of Object.entries(saved)) {
       if (typeof entry?.[field] !== "number") continue;
       stored[id] = entry;
       floors.push({ key, field, id, value: entry[field] });
     }
-    await chrome.storage.local.set({ [key]: stored });
+    await storage.set({ [key]: stored });
   }
-  chrome.storage.local.onChanged.addListener(changes => {
+  storage?.onChanged.addListener(changes => {
     for (const { key, field, id, value } of [...floors]) {
       const entries = changes[key]?.newValue;
       const current = entries?.[id]?.[field];
@@ -84,7 +87,7 @@ const RESTORE: &str = r#"(async ({ requests, progress }, fields) => {
         continue;
       }
       entries[id][field] = value;
-      chrome.storage.local.set({ [key]: entries });
+      storage.set({ [key]: entries });
     }
   });
   for (const { message, sender } of requests) {

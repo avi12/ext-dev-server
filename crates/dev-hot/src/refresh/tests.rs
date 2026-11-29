@@ -63,6 +63,67 @@ fn fixture_manifest(version: &str, permissions: &[&str]) -> Value {
 }
 
 #[test]
+fn a_manifest_v2_background_page_and_what_it_runs_take_a_reload() -> Result<()> {
+    let fixture = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
+    let root = std::env::temp_dir().join(format!("dev-refresh-{}-{fixture}", std::process::id()));
+    std::fs::create_dir_all(&root)?;
+    let manifest = json!({
+        "manifest_version": 2,
+        "browser_action": {"default_icon": "action.png", "default_popup": "popup.html"},
+        "background": {"page": "/background.html", "persistent": false},
+    });
+    for (file, text) in [
+        (MANIFEST_FILE, manifest.to_string().as_str()),
+        (
+            "background.html",
+            r#"<script src="background.js"></script>"#,
+        ),
+        ("background.js", r#"import "./shared.js""#),
+        ("shared.js", "share()"),
+        ("popup.html", r#"<script src="popup.js"></script>"#),
+        ("popup.js", r#"import "./shared.js""#),
+    ] {
+        std::fs::write(root.join(file), text)?;
+    }
+    let refresh = PageRefresh::read(&root, Arc::default());
+    std::fs::remove_dir_all(&root)?;
+    let refresh = refresh?;
+    let loaded = refresh.manifest_stamp;
+    for file in ["background.html", "background.js", "shared.js"] {
+        assert!(!refresh.is_swappable(file, false, loaded), "{file}");
+    }
+    assert!(refresh.is_swappable("popup.js", false, loaded));
+    let pages: Vec<&str> = refresh
+        .pages
+        .iter()
+        .map(|page| page.file.as_str())
+        .collect();
+    assert_eq!(pages, ["popup.html"]);
+    assert!(refresh.icon_files.contains("action.png"));
+    Ok(())
+}
+
+#[test]
+fn a_background_scripts_list_takes_a_reload_in_either_version() -> Result<()> {
+    let refresh = read_fixture(&json!({
+        "background": {"scripts": ["worker.js"], "persistent": true},
+    }))?;
+    assert!(refresh.background.is_none());
+    assert!(!refresh.is_swappable("worker.js", false, refresh.manifest_stamp));
+    Ok(())
+}
+
+#[test]
+fn a_service_worker_also_listed_for_firefox_still_swaps_in_chromium() -> Result<()> {
+    let refresh = read_fixture(&json!({
+        "background": {"service_worker": "worker.js", "scripts": ["worker.js"]},
+    }))?;
+    assert!(refresh.is_swappable("worker.js", true, refresh.manifest_stamp));
+    assert!(!refresh.is_swappable("worker.js", false, refresh.manifest_stamp));
+    Ok(())
+}
+
+#[test]
 fn a_build_is_source_mapped_only_when_every_script_is() -> Result<()> {
     let refresh = read_fixture(&fixture_manifest("1", &["storage"]))?;
     assert!(!refresh.is_source_mapped());

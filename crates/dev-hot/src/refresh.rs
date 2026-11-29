@@ -5,6 +5,7 @@
 //! already running.
 
 mod assets;
+mod background;
 mod manifest;
 mod marks;
 mod script;
@@ -49,6 +50,8 @@ pub struct PageRefresh {
     pub swap: Arc<SwapSettings>,
     /// The service worker, when the build has one.
     pub background: Option<Script>,
+    /// What a background without a service worker runs, by file.
+    pub background_files: BTreeSet<String>,
     /// The toolbar and extension icons.
     pub icon_files: BTreeSet<String>,
     /// What the manifest names and the scripts import, which the browser takes in as it loads
@@ -105,16 +108,16 @@ impl PageRefresh {
         refresh.swap = swap;
 
         refresh.output_directory = output_directory.to_path_buf();
+        refresh.icon_files = icon_paths(&manifest.icons)
+            .chain(manifest.action_icons())
+            .collect();
         refresh.manifest_entry_count = manifest.content_scripts.len();
         refresh.entries = manifest.content_scripts;
         refresh.collect_entries(Known::default(), None)?;
-        if let Some(file) = manifest.background.and_then(|entry| entry.service_worker) {
-            refresh.background = Some(Script::read(output_directory, &file)?);
+        let service_worker = manifest.background.as_ref();
+        if let Some(file) = service_worker.and_then(|entry| entry.service_worker.as_deref()) {
+            refresh.background = Some(Script::read(output_directory, file)?);
         }
-        let action_icon = manifest.action.get("default_icon").unwrap_or(&Value::Null);
-        refresh.icon_files = icon_paths(&manifest.icons)
-            .chain(icon_paths(action_icon))
-            .collect();
         refresh.manifest = serde_json::from_str(&manifest_text)?;
         let scripts = refresh
             .content_scripts()
@@ -123,6 +126,9 @@ impl PageRefresh {
         refresh.loaded_files = assets::loaded_files(output_directory, &refresh.manifest, scripts);
         refresh.tag_copies();
         refresh.pages = read_pages(output_directory)?;
+        if let Some(entry) = &manifest.background {
+            refresh.read_background_document(entry);
+        }
         Ok(refresh)
     }
 
@@ -290,8 +296,12 @@ impl PageRefresh {
                 .any(|script| script.file == file);
         let is_descriptive_manifest_change =
             file == MANIFEST_FILE && self.manifest_stamp == loaded_stamp;
-        // The browser runs the copy it loaded in a reloaded tab until the extension is reloaded
-        if self.is_tab_reloading_script(file) {
+        // The browser runs the copy it loaded in a reloaded tab until the extension is reloaded,
+        // and a background document until then too
+        // Chromium, whose contexts are in reach, ignores a document beside its service worker
+        let is_document_file = !is_extension_reachable && self.background_files.contains(file);
+        let is_loaded_copy_kept = self.is_tab_reloading_script(file) || is_document_file;
+        if is_loaded_copy_kept {
             return false;
         }
         is_page_file

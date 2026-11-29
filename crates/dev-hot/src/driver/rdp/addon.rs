@@ -96,20 +96,41 @@ async fn documents(connection: &mut Connection, addon: &Value) -> Result<Vec<Doc
     Ok(documents)
 }
 
+/// The address of the running background document, restarting its idle timer; `None` while an
+/// event page sleeps.
+async fn running_background(connection: &mut Connection) -> Result<Option<String>> {
+    let address = value_in_parent(connection, BACKGROUND_EXPRESSION).await?;
+    Ok(address.as_str().map(str::to_owned))
+}
+
 /// The console of the temporarily installed add-on's background page, if it is awake: never that
-/// of another of its documents.
+/// of another of its documents, and a sleeping one is not attached to.
 pub(super) async fn background_console(connection: &mut Connection) -> Result<Option<String>> {
     let Some(addon) = temporary_addon(connection).await? else {
         return Ok(None);
     };
-    let background = value_in_parent(connection, BACKGROUND_EXPRESSION).await?;
-    let Some(background) = background.as_str() else {
+    let Some(background) = running_background(connection).await? else {
         return Ok(None);
     };
     let documents = documents(connection, &addon).await?;
     Ok(documents
         .into_iter()
         .find(|document| document.url == background)
+        .map(|document| document.console))
+}
+
+/// The console of the background page, or, while it sleeps, of another of the add-on's pages.
+pub(super) async fn any_console(connection: &mut Connection) -> Result<Option<String>> {
+    let Some(addon) = temporary_addon(connection).await? else {
+        return Ok(None);
+    };
+    let background = running_background(connection).await?;
+    let mut documents = documents(connection, &addon).await?;
+    // The background goes first; the sort keeps the others in the order they were announced
+    documents.sort_by_key(|document| background.as_deref() != Some(document.url.as_str()));
+    Ok(documents
+        .into_iter()
+        .next()
         .map(|document| document.console))
 }
 
@@ -191,7 +212,7 @@ pub(super) async fn refresh_extension_pages(
         return Ok(0);
     };
     // Its answer is of no use here, only its restarting the background's idle timer
-    value_in_parent(connection, BACKGROUND_EXPRESSION).await?;
+    running_background(connection).await?;
     let documents = documents(connection, &addon).await?;
     let reply = connection
         .request(json!({ "to": ROOT_ACTOR, "type": "listTabs" }))
