@@ -11,6 +11,7 @@ mod restart;
 mod session;
 pub mod supervisor;
 mod target;
+mod worker_hooks;
 
 use std::future::Future;
 use std::sync::Arc;

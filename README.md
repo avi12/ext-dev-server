@@ -209,6 +209,13 @@ The app's own profile is used, nothing is cloned. For the session the server set
 | Manifest keys the browser never reads (version, description...) | Nothing to do | Nothing to do |
 | Any other manifest change | Reloads the extension; open tabs are relinked | Reinstalls the add-on |
 
+### What a Chromium background swap releases
+
+Before the new script runs, what the old one holds is shut down, as a stopping worker's would be:
+
+- Extension API listeners (`chrome.*`, and Opera's `opr.*`) and timers
+- Ports, both opened and accepted, native messaging ones included: the other end (a page, an offscreen document, another extension, a native host) gets `onDisconnect` and connects to the new copy. Offscreen documents are not reloaded. A port opened before the dev server joined a background that was already running is not known to it
+
 ## Themes
 
 A theme (a manifest `theme` key and its images, no code) repaints live on every rebuild, with no restart and no tab closing. An invalid theme is reported and the browser keeps the one it shows:

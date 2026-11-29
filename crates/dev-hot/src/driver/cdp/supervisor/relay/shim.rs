@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::driver::cdp::supervisor::relay::REGISTRATION_EVENT;
+use crate::driver::cdp::worker_hooks::WORKER_HOOKS;
 use crate::error::Result;
 
 /// Defines the calls the dev server makes into the background, called with the event a change of
@@ -138,7 +139,9 @@ pub(in crate::driver::cdp::supervisor) fn worker_prelude<'path>(
     events: impl IntoIterator<Item = &'path str>,
 ) -> Result<String> {
     let registration = serde_json::to_string(REGISTRATION_EVENT)?;
-    let mut prelude = format!("{WORKER_HELPERS}({registration});");
+    // The hooks come before the events are followed, so the dev server's listeners pass through
+    // them like the extension's
+    let mut prelude = format!("{WORKER_HELPERS}({registration});{WORKER_HOOKS}");
     for path in events {
         // Writing into a String cannot fail
         write!(
@@ -160,6 +163,7 @@ mod tests {
     fn the_prelude_follows_each_event_once() -> Result<()> {
         let prelude = worker_prelude(PERMISSION_EVENTS)?;
         assert!(prelude.starts_with(WORKER_HELPERS));
+        assert!(prelude.contains(WORKER_HOOKS));
         assert!(prelude.ends_with(r#"__devRelayListen("permissions.onRemoved");"#));
         Ok(())
     }

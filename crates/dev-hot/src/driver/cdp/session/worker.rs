@@ -96,6 +96,7 @@ impl Session {
             .await?;
         let removed = removed.as_ref().and_then(Value::as_u64).unwrap_or_default();
         tracing::debug!("removed {removed} listener(s) from the background");
+        session.release_background().await?;
         session
             .evaluated(&EvaluateParams::by_value(CLEAR_TIMERS))
             .await?;
