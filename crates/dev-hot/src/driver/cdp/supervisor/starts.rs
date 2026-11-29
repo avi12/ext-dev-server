@@ -23,8 +23,6 @@ use crate::error::{Error, Result};
 use crate::refresh::{PageRefresh, Script};
 use crate::swap::SwapOrder;
 
-/// The background's script, as WXT builds it.
-pub(super) const BACKGROUND_PATH: &str = "/background.js";
 const INSTRUMENTATION_REASON: &str = "instrumentation";
 /// How long a script may take from its pause to its first statement.
 const FIRST_STATEMENT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -92,9 +90,9 @@ fn plan(shared: &Shared, session: &str, paused: &Paused) -> Result<Option<(Start
     let Some(file) = script.url.strip_prefix(&shared.extension.origin) else {
         return Ok(None);
     };
+    let is_background_script = shared.is_background_url(&script.url);
     let state = shared.state();
-    let is_background =
-        state.worker.as_deref() == Some(session) && script.url.ends_with(BACKGROUND_PATH);
+    let is_background = state.worker.as_deref() == Some(session) && is_background_script;
     let start = if is_background {
         let events = state
             .events

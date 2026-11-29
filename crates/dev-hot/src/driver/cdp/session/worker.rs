@@ -41,6 +41,12 @@ pub(super) const REMOVE_LISTENERS_FUNCTION: &str = r#"function () {
   }
   return removed;
 }"#;
+/// Whether the worker runs the manifest's background script, rather than being another of the
+/// extension's workers.
+const IS_BACKGROUND: &str = r"(() => {
+  const script = chrome.runtime.getManifest().background?.service_worker;
+  return Boolean(script) && new URL(script, `${location.origin}/`).href === location.href;
+})()";
 /// A worker's timer ids count up from one, and only its scripts set them.
 const CLEAR_TIMERS: &str = r"(() => {
   const last = setTimeout(() => {}, 0);
@@ -80,6 +86,22 @@ impl Session {
         Ok(None)
     }
 
+    /// The same as [`Self::open_extension_worker`], on the extension's background alone.
+    async fn open_background(url: &str, extension_name: &str) -> Result<Option<Self>> {
+        let Some(mut session) = Self::open_extension_worker(url, extension_name).await? else {
+            return Ok(None);
+        };
+        let reply = session
+            .evaluated(&EvaluateParams::by_value(IS_BACKGROUND))
+            .await?;
+        let is_background = reply.value == Some(true.into());
+        if is_background {
+            return Ok(Some(session));
+        }
+        session.close().await;
+        Ok(None)
+    }
+
     /// Swaps `background` into the worker at `url` if it is the named extension's; tells whether it
     /// was.
     pub(in crate::driver::cdp) async fn swap_background(
@@ -88,7 +110,7 @@ impl Session {
         extension_name: &str,
         is_installed_fired: bool,
     ) -> Result<bool> {
-        let Some(mut session) = Self::open_extension_worker(url, extension_name).await? else {
+        let Some(mut session) = Self::open_background(url, extension_name).await? else {
             return Ok(false);
         };
         let removed = session
@@ -132,7 +154,7 @@ impl Session {
         url: &str,
         extension_name: &str,
     ) -> Result<bool> {
-        let Some(mut session) = Self::open_extension_worker(url, extension_name).await? else {
+        let Some(mut session) = Self::open_background(url, extension_name).await? else {
             return Ok(false);
         };
         session
