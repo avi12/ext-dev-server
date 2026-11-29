@@ -35,6 +35,7 @@ use crate::error::{Error, Result};
 use crate::pages::hot::ServedScripts;
 use crate::pages::PagePlan;
 use crate::refresh::{PageRefresh, Script};
+use crate::stage::Stages;
 use crate::swap::SwapSettings;
 use crate::types::Port;
 
@@ -57,6 +58,8 @@ pub struct RdpClient {
     /// The hot bundles, once the hot compiler serves them.
     hot: Arc<OnceLock<ServedScripts>>,
     resume: Arc<Resume>,
+    /// Where a theme's copies go, when the extension is one.
+    themes: Option<Arc<Stages>>,
 }
 
 /// The string at `pointer`, or a protocol error naming what is missing.
@@ -157,12 +160,21 @@ impl RdpClient {
             extension_directory,
             hot: Arc::default(),
             resume: Arc::default(),
+            themes: None,
         }
     }
 
+    /// Takes every rebuild of this theme as a theme of its own, copied into `stages`.
+    #[must_use]
+    pub fn switching_themes(mut self, stages: Stages) -> Self {
+        self.themes = Some(Arc::new(stages));
+        self
+    }
+
     /// Installs the unpacked extension at `addon_path`, a path as the browser's own file system
-    /// names it, as a temporary add-on; an installed one with the same id is replaced.
-    pub async fn install_temporary_addon(&self, addon_path: &str) -> Result<()> {
+    /// names it, as a temporary add-on; an installed one with the same id is replaced. Returns its
+    /// id.
+    pub async fn install_temporary_addon(&self, addon_path: &str) -> Result<String> {
         let mut connection = Connection::open(self.port).await?;
         let root = connection
             .request(json!({ "to": ROOT_ACTOR, "type": "getRoot" }))
@@ -174,8 +186,7 @@ impl RdpClient {
             "addonPath": addon_path,
         });
         let reply = connection.request(install).await?;
-        text_at(&reply, "/addon/id")?;
-        Ok(())
+        text_at(&reply, "/addon/id")
     }
 
     /// Takes the browser's first tab to `url`. Firefox shows its own page at `about:newtab`
@@ -256,7 +267,7 @@ impl BrowserDriver for RdpClient {
     async fn reload_extension(&self, loaded: &PageRefresh) -> Result<usize> {
         self.write_hot_scripts()?;
         let directory = self.extension_directory.to_string_lossy();
-        let install = self.install_temporary_addon(&directory);
+        let install = async { self.install_temporary_addon(&directory).await.map(drop) };
         self.reinstall(loaded, install).await
     }
 
@@ -264,15 +275,12 @@ impl BrowserDriver for RdpClient {
         ready(self.write_hot_scripts())
     }
 
-    /// Firefox applies a static theme as it installs it, and installing it again replaces the
-    /// running one in place, all but pictures a window already decoded.
+    /// Firefox applies a static theme as it installs it.
     async fn repaint_theme(&self, theme: &PageRefresh) -> Result<()> {
-        self.reload_extension(theme).await?;
-        // The theme is in place either way
-        if let Err(error) = self.redraw_theme_pictures().await {
-            tracing::warn!("windows may keep the previous theme pictures: {error}");
+        match &self.themes {
+            Some(stages) => self.switch_theme(stages).await,
+            None => self.reload_extension(theme).await.map(drop),
         }
-        Ok(())
     }
 
     async fn refresh_pages(&self, refresh: &PageRefresh) -> Result<usize> {

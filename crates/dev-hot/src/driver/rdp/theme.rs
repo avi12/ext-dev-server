@@ -1,41 +1,44 @@
-//! What installing a theme again leaves as it was: its pictures keep their addresses from one
-//! build to the next, so a window can go on drawing the one it decoded earlier.
+//! A rebuilt theme as Firefox takes it: installed as a different add-on, which Firefox switches to
+//! as a whole, after which the one it replaces is uninstalled. Installing the same add-on again
+//! would keep the pictures its windows already drew.
 
 use crate::driver::rdp::connection::Connection;
 use crate::driver::rdp::process_script::parent_console;
 use crate::driver::rdp::{evaluate_awaited, field, RdpClient};
 use crate::error::{Error, Result};
+use crate::stage::{Stages, ThemeIdentity};
 
-/// Runs in the parent process. Every browser window lets go of the theme's pictures for a frame,
-/// drops them from its image cache and takes them back, which fetches them again.
-const REDRAW_PICTURES: &str = r#"(async () => {
-  const PICTURES = ["--lwt-header-image", "--lwt-additional-images"];
-  const tools = Cc["@mozilla.org/image/tools;1"].getService(Ci.imgITools);
-  await Promise.all([...Services.wm.getEnumerator("navigator:browser")].map(async window => {
-    const { style } = window.document.documentElement;
-    const shown = PICTURES
-      .map(name => [name, style.getPropertyValue(name)])
-      .filter(([, value]) => value);
-    if (!shown.length) return;
-    for (const [name] of shown) style.setProperty(name, "none");
-    // A minimized window draws no frames, so the wait is bounded
-    await new Promise(drawn => {
-      window.setTimeout(drawn, 500);
-      window.requestAnimationFrame(() => window.requestAnimationFrame(drawn));
-    });
-    for (const owner of [null, window.document]) {
-      tools.getImgCacheForDocument(owner).clearCache(false);
-    }
-    for (const [name, value] of shown) style.setProperty(name, value);
-  }));
+const KEPT_PLACEHOLDER: &str = "__KEPT__";
+/// Runs in the parent process. The dev profile's only temporary themes are the server's.
+const UNINSTALL_OTHERS: &str = r#"(async () => {
+  const { AddonManager } =
+    ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
+  const themes = await AddonManager.getAddonsByTypes(["theme"]);
+  await Promise.all(themes
+    .filter(theme => theme.temporarilyInstalled && theme.id !== __KEPT__)
+    .map(theme => theme.uninstall()));
 })()"#;
 
 impl RdpClient {
-    /// Has every browser window draw the pictures of the theme just installed.
-    pub(super) async fn redraw_theme_pictures(&self) -> Result<()> {
+    /// Installs the theme built in the extension's folder as a copy of its own in `stages`.
+    pub(super) async fn switch_theme(&self, stages: &Stages) -> Result<()> {
+        let copy = stages.stage(&self.extension_directory, ThemeIdentity::GeckoId)?;
+        let id = self
+            .install_temporary_addon(&copy.to_string_lossy())
+            .await?;
+        // The theme is in place either way
+        match self.uninstall_other_themes(&id).await {
+            Ok(()) => stages.discard_all_but(&copy),
+            Err(error) => tracing::warn!("replaced themes stay installed for now: {error}"),
+        }
+        Ok(())
+    }
+
+    async fn uninstall_other_themes(&self, kept: &str) -> Result<()> {
         let mut connection = Connection::open(self.port).await?;
         let console = parent_console(&mut connection).await?;
-        let reply = evaluate_awaited(&mut connection, &console, REDRAW_PICTURES).await?;
+        let script = UNINSTALL_OTHERS.replace(KEPT_PLACEHOLDER, &serde_json::to_string(kept)?);
+        let reply = evaluate_awaited(&mut connection, &console, &script).await?;
         if let Some(thrown) = field(&reply, "exceptionMessage") {
             return Err(Error::Protocol(thrown.to_owned()));
         }
