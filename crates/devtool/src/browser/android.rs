@@ -109,6 +109,13 @@ impl BrowserDriver for AndroidDriver {
         published.map_err(|error| host_error(&error))
     }
 
+    fn forget_cached_files(
+        &self,
+        refresh: &PageRefresh,
+    ) -> impl Future<Output = dev_hot::Result<()>> + Send {
+        self.client.forget_cached_files(refresh)
+    }
+
     async fn reload_extension(&self, loaded: &PageRefresh) -> dev_hot::Result<usize> {
         // The install copies the build, so the hot bundles go into it first
         self.client.publish_build().await?;

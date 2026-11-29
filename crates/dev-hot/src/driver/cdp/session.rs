@@ -1,6 +1,7 @@
 //! One CDP session: a WebSocket to one target, request/reply correlation by command id, and the
 //! evaluations the reloads run in it.
 
+mod caches;
 pub(in crate::driver::cdp) mod frames;
 pub(in crate::driver::cdp) mod handover;
 mod pages;

@@ -22,7 +22,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::{sleep, timeout, Instant};
 
 pub use self::loader::{ExtensionLoader, LoadRequest, PipeCommand};
-use self::refreshing::{refresh_target, update_extension_target};
+use self::refreshing::{forget_cached_files, refresh_target, update_extension_target};
 use self::session::handover::Handover;
 use self::session::Session;
 use self::supervisor::Command;
@@ -303,6 +303,17 @@ impl BrowserDriver for CdpClient {
         let refreshing = pages.map(|target| refresh_target(target, handover, &self.extension_name));
         let outcomes = join_all(refreshing).await;
         Ok(outcomes.into_iter().filter(|reached| *reached).count())
+    }
+
+    /// In the pages that can reach the extension's files: its own and those its scripts run on.
+    async fn forget_cached_files(&self, refresh: &PageRefresh) -> Result<()> {
+        let origin = self.origin.as_deref();
+        let pages = self.list_targets().await?.into_iter().filter(|target| {
+            let is_extension_url = origin.is_some_and(|origin| target.url.starts_with(origin));
+            target.kind.is_frame_host() && (is_extension_url || refresh.is_matching(&target.url))
+        });
+        join_all(pages.map(forget_cached_files)).await;
+        Ok(())
     }
 
     fn serve_hot_scripts(&self, scripts: ServedScripts) -> bool {

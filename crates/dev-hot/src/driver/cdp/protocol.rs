@@ -50,6 +50,12 @@ pub enum Method {
     /// Opens a page.
     #[serde(rename = "Target.createTarget")]
     TargetCreateTarget,
+    /// Reports the page's network activity, which the cache is switched through.
+    #[serde(rename = "Network.enable")]
+    NetworkEnable,
+    /// Turns the target's caches off or back on.
+    #[serde(rename = "Network.setCacheDisabled")]
+    NetworkSetCacheDisabled,
     /// Closes the browser.
     #[serde(rename = "Browser.close")]
     BrowserClose,

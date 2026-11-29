@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+pub(crate) use self::scan::imported_files;
 pub use self::swapper::PageSwapper;
 use crate::error::Result;
 
@@ -126,12 +127,7 @@ impl ExtensionPage {
                 continue;
             }
             let source = read_text(output_directory, &script);
-            let imports = scan::module_imports(&source);
-            pending.extend(
-                imports
-                    .into_iter()
-                    .filter_map(|specifier| scan::resolve(&script, specifier)),
-            );
+            pending.extend(imported_files(&script, &source));
             scan::without_source_map(&source).hash(&mut scripts);
         }
         let mut styles = DefaultHasher::new();

@@ -39,6 +39,19 @@ pub(super) async fn refresh_target(
     }
 }
 
+/// Has one target's documents read their files again.
+pub(super) async fn forget_cached_files(target: CdpTarget) {
+    let Some(url) = target.debugger_url() else {
+        return;
+    };
+    let forgetting = Session::forget_cached_files(url);
+    match timeout(PAGE_REFRESH_TIMEOUT, forgetting).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => tracing::warn!("{} keeps its cached files: {error}", target.id),
+        Err(_elapsed) => tracing::warn!("{} stopped answering", target.id),
+    }
+}
+
 /// How many of an extension page's parts of `plan` were handed to it.
 pub(super) async fn update_extension_target(
     target: &CdpTarget,
