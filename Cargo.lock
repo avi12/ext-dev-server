@@ -307,9 +307,9 @@ dependencies = [
  "dotenvy",
  "interprocess",
  "jiff",
+ "private-desktop",
  "serde",
  "serde_json",
- "theme-inject",
  "thiserror",
  "tokio",
  "tokio-util",
@@ -1084,6 +1084,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "private-desktop"
+version = "0.3.1"
+dependencies = [
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "proc-macro2"
 version = "1.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1594,21 +1601,6 @@ checksum = "8e1d1b10ced5ca923a1fcb8d03e96b8d3268065d724548c0211415ff6ac6bac4"
 dependencies = [
  "core-foundation-sys",
  "libc",
-]
-
-[[package]]
-name = "theme-inject"
-version = "0.3.1"
-dependencies = [
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "theme-native"
-version = "0.3.1"
-dependencies = [
- "theme-inject",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

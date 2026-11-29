@@ -8,7 +8,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::Command;
 
-use dev_hot::driver::cdp::{ExtensionLoader, LoadRequest};
+use dev_hot::driver::cdp::{ExtensionLoader, LoadRequest, PipeCommand};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::process::Child;
@@ -240,13 +240,25 @@ impl Conversation {
     }
 
     fn serve(&mut self, extension_directory: &Path, mut requests: mpsc::Receiver<LoadRequest>) {
-        while let Some(answer) = requests.blocking_recv() {
+        while let Some(LoadRequest { command, answer }) = requests.blocking_recv() {
+            let outcome = match command {
+                PipeCommand::Load(directory) => {
+                    self.load(directory.as_deref().unwrap_or(extension_directory))
+                }
+                PipeCommand::Uninstall(id) => self.uninstall(id),
+            };
             // A conversation that failed drops the answer, which reads as a closed pipe and
-            // never as the browser refusing the extension
-            if let Ok(outcome) = self.load(extension_directory) {
-                answer.send(outcome.map(|_id| ())).ok();
+            // never as the browser refusing
+            if let Ok(outcome) = outcome {
+                answer.send(outcome).ok();
             }
         }
+    }
+
+    fn uninstall(&mut self, id: String) -> Result<LoadOutcome> {
+        let sent = self.send_to(None, "Extensions.uninstall", json!({ "id": &id }))?;
+        let reply = reply_to(&mut self.replies, sent)?;
+        Ok(reply.error.map_or(Ok(id), |error| Err(error.message)))
     }
 }
 

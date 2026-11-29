@@ -183,6 +183,16 @@ fn ensure_theme_support(browser: Browser) -> Result<()> {
     Ok(())
 }
 
+/// The first of `roots` with settings, opening `start_url` instead when this run names one.
+fn read_project(roots: &[&Path], start_url: Option<&String>) -> Result<Project> {
+    let mut project = Project::read_first(roots)?;
+    if let Some(start_url) = start_url {
+        project.start_url.clone_from(start_url);
+        project.android.start_url = Some(start_url.clone());
+    }
+    Ok(project)
+}
+
 /// Runs the dev server until the browser closes or Ctrl+C.
 pub async fn run(args: DevArgs) -> Result<()> {
     if args.is_desktop_hidden {
@@ -197,11 +207,7 @@ pub async fn run(args: DevArgs) -> Result<()> {
     open_dev_log(&project_root, browser.slug())?;
     install_log_layer()?;
 
-    let mut project = Project::read_first(&[&project_root, &workspace_root])?;
-    if let Some(start_url) = &args.start_url {
-        project.start_url.clone_from(start_url);
-        project.android.start_url = Some(start_url.clone());
-    }
+    let project = read_project(&[&project_root, &workspace_root], args.start_url.as_ref())?;
     let workspace_paths = if args.package.is_some() {
         shared_workspace_paths(&workspace_root, &project_root)?
     } else {
@@ -270,6 +276,7 @@ pub async fn run(args: DevArgs) -> Result<()> {
         }
         Browser::Chrome | Browser::Edge if is_theme => {
             let theme_launch = ThemeLaunch {
+                stages: profile::theme_stages(&profile_directory, browser)?,
                 browser,
                 loaded,
                 project,
@@ -280,8 +287,9 @@ pub async fn run(args: DevArgs) -> Result<()> {
             Box::pin(session.serve_theme(theme_launch)).await?;
         }
         Browser::Chrome | Browser::Edge | Browser::Opera => {
-            let (process, driver) = chromium::launch(launch, None).await?;
-            Box::pin(session.serve(browser, exited(process), driver)).await;
+            let started = chromium::launch(launch, None).await?;
+            let closed = exited(started.process);
+            Box::pin(session.serve(browser, closed, started.client)).await;
         }
     }
     profile::stop_leftover_instances(&profile_directory).await?;

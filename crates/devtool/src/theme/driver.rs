@@ -1,9 +1,8 @@
-//! A theme's driver: loads each rebuild into the running browser, checks that it repainted, and
-//! relaunches the browser on the new theme when it didn't. An invalid theme leaves the browser as
-//! it is.
+//! A theme's driver: loads each rebuild into the running browser as a theme of its own, checks that
+//! it is painted, and relaunches the browser on it when it isn't. An invalid theme leaves the
+//! browser as it is.
 
 use std::sync::{Arc, MutexGuard, PoisonError};
-use std::time::SystemTime;
 
 use dev_hot::content_scripts::ContentScriptEntry;
 use dev_hot::driver::cdp::CdpClient;
@@ -11,6 +10,7 @@ use dev_hot::driver::BrowserDriver;
 use dev_hot::pages::hot::ServedScripts;
 use dev_hot::pages::PagePlan;
 use dev_hot::refresh::{PageRefresh, Script};
+use dev_hot::stage::ThemeIdentity;
 use dev_hot::swap::SwapSettings;
 use dev_hot::Error;
 use serde_json::Value;
@@ -58,56 +58,51 @@ impl ThemeDriver {
     }
 
     /// Replaces `running` with a new browser, which loads the theme as it starts; tells whether
-    /// that one shows the new theme, built `since` this rebuild: a pack the old browser already
-    /// built from it is not written again.
-    async fn relaunch(
-        &self,
-        running: Running,
-        declarations: &[String],
-        since: SystemTime,
-    ) -> Result<(Running, bool)> {
+    /// that one shows the new theme.
+    async fn relaunch(&self, running: Running, declarations: &[String]) -> Result<(Running, bool)> {
         let Shared { launch, closed, .. } = &*self.0;
         let tabs = launch.stop(running).await?;
         let running = launch.start(Some(&tabs), closed.clone()).await?;
         running.client.clone_into(&mut self.current());
-        let directory = &launch.extension_directory;
         let is_repainted =
-            verify::is_repainted(&running.client, directory, declarations, since).await;
+            verify::is_repainted(&running.client, &running.theme, declarations).await;
         Ok((running, is_repainted))
     }
 
     /// Loads the theme into the running browser, relaunching it when that doesn't repaint it.
-    async fn apply(&self, theme: &PageRefresh) -> dev_hot::Result<()> {
-        let directory = &self.0.launch.extension_directory;
-        let declarations = manifest::read(directory).map_err(Error::Refused)?;
+    async fn apply(&self) -> dev_hot::Result<()> {
+        let Shared { launch, .. } = &*self.0;
+        let build = &launch.extension_directory;
+        let declarations = manifest::read(build).map_err(Error::Refused)?;
         let mut slot = self.0.running.lock().await;
-        let Some(running) = slot.take() else {
+        let Some(mut running) = slot.take() else {
             return Ok(());
         };
-        let since = SystemTime::now();
-        let loading = running.client.repaint_theme(theme).await;
+        let staged = match launch.stages.stage(build, ThemeIdentity::Folder) {
+            Ok(staged) => staged,
+            Err(error) => {
+                *slot = Some(running);
+                return Err(error.into());
+            }
+        };
+        let loading = running.client.load_theme(&staged).await;
         if let Err(Error::Refused(reason)) = loading {
+            launch.stages.discard_all_but(&running.theme);
             *slot = Some(running);
             return Err(Error::Refused(reason));
         }
-        if let Some(native) = &running.native {
-            native.repaint();
-        }
-        let is_repainted = loading.is_ok()
-            && verify::is_repainted(&running.client, directory, &declarations, since).await;
-        if is_repainted {
-            // The theme is in place either way, so a missed picture is no reason to relaunch
-            if let Err(error) = running.client.refresh_theme_pictures().await {
-                log_event(&format!(
-                    "Open new tab pages keep the previous background picture: {error}"
-                ));
+        if let Ok(theme_id) = loading {
+            if verify::is_repainted(&running.client, &staged, &declarations).await {
+                running.replace_theme(staged, theme_id).await;
+                launch.stages.discard_all_but(&running.theme);
+                *slot = Some(running);
+                return Ok(());
             }
-            *slot = Some(running);
-            return Ok(());
         }
         log_event("Relaunching the browser to show the new theme");
-        match self.relaunch(running, &declarations, since).await {
+        match self.relaunch(running, &declarations).await {
             Ok((running, is_repainted)) => {
+                launch.stages.discard_all_but(&running.theme);
                 // The browser stays up either way, so the next edit can still repaint it
                 *slot = Some(running);
                 if is_repainted {
@@ -186,7 +181,7 @@ impl BrowserDriver for ThemeDriver {
         self.client().registered_content_scripts().await
     }
 
-    async fn repaint_theme(&self, theme: &PageRefresh) -> dev_hot::Result<()> {
-        self.apply(theme).await
+    async fn repaint_theme(&self, _theme: &PageRefresh) -> dev_hot::Result<()> {
+        self.apply().await
     }
 }

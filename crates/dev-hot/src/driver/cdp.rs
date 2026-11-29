@@ -21,7 +21,7 @@ use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{sleep, timeout, Instant};
 
-pub use self::loader::{ExtensionLoader, LoadRequest};
+pub use self::loader::{ExtensionLoader, LoadRequest, PipeCommand};
 use self::refreshing::{refresh_target, update_extension_target};
 use self::session::handover::Handover;
 use self::session::Session;

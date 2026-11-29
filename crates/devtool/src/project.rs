@@ -10,7 +10,6 @@ mod ports;
 mod resume;
 mod sidecar;
 mod swap;
-mod theme;
 mod workspace;
 
 pub use self::android::AndroidSettings;
@@ -22,7 +21,6 @@ pub use self::ports::Ports;
 pub use self::resume::ResumeConfig;
 pub use self::sidecar::SidecarSettings;
 pub use self::swap::SwapConfig;
-pub use self::theme::{ThemeRepaint, ThemeSettings};
 
 use std::path::{Path, PathBuf};
 
@@ -81,8 +79,6 @@ pub struct Project {
     pub jobs: JobsConfig,
     /// Ranged downloads whose bytes outlive an extension reload.
     pub resume: ResumeConfig,
-    /// How a theme (a manifest with a `theme` key and no code) is repainted after a rebuild.
-    pub theme: ThemeSettings,
     /// Programs built beside the extension, such as a native messaging host, each rerun when its
     /// own files change.
     pub sidecars: Vec<SidecarSettings>,
@@ -104,7 +100,6 @@ impl Default for Project {
             build: BuildSettings::default(),
             ports: Ports::default(),
             chromium_args: Vec::new(),
-            theme: ThemeSettings::default(),
             entrypoints_directory: PathBuf::from(DEFAULT_ENTRYPOINTS_DIRECTORY),
             pages: Pages::default(),
             android: AndroidSettings::default(),
