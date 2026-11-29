@@ -63,9 +63,15 @@ const FIRE_INSTALLED_FUNCTION: &str = r#"function () {
     }
   }
 }"#;
-const REDRAW_ICON: &str = r"(() => {
+/// Draws the icon the extension last set for every tab, now read from the rebuilt files, or the
+/// manifest's when it set none or its own no longer draws.
+const REDRAW_ICON: &str = r"(async () => {
   const manifest = chrome.runtime.getManifest();
-  return chrome.action.setIcon({ path: manifest.action?.default_icon ?? manifest.icons });
+  const built = { path: manifest.action?.default_icon ?? manifest.icons };
+  const draw = details => (chrome.action.setIcon.ofBrowser ?? chrome.action.setIcon).call(chrome.action, details);
+  const shown = globalThis.__devIcon;
+  if (!shown) return draw(built);
+  await draw(shown).catch(() => draw(built));
 })()";
 
 impl Session {

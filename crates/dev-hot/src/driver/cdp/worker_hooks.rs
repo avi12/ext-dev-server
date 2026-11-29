@@ -22,6 +22,19 @@ pub(in crate::driver::cdp) const WORKER_HOOKS: &str = r#"(() => {
     if (typeof original !== "function") continue;
     owner[name] = (...args) => track(original.apply(owner, args));
   }
+  // The icon last set for every tab is the extension's state, which a redraw must keep
+  const action = api?.action;
+  const setIcon = action?.setIcon;
+  if (setIcon) {
+    action.setIcon = (...args) => {
+      const [details] = args;
+      if (details?.tabId === undefined) {
+        globalThis.__devIcon = details;
+      }
+      return setIcon.apply(action, args);
+    };
+    action.setIcon.ofBrowser = setIcon;
+  }
   // Registered beside the extension's own listeners and removed with them on a swap, so a port is
   // never accepted while only the dev server listens
   const accept = port => {
