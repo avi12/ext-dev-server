@@ -18,6 +18,7 @@ mod process_script;
 mod reinstall;
 mod restart;
 mod resume;
+mod state;
 mod theme;
 
 use std::future::{ready, Future};
