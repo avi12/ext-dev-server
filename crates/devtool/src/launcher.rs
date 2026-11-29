@@ -21,7 +21,7 @@ use tokio::process::Child;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use self::build::ExtensionBuilder;
+use self::build::{ExtensionBuilder, Snapshot};
 pub use self::log::log_event;
 use self::log::{install_log_layer, open_dev_log};
 use crate::browser::{android, chromium, firefox, Browser, Launch, ThemeSupport};
@@ -226,6 +226,7 @@ pub async fn run(args: DevArgs) -> Result<()> {
         settings: project.build.clone(),
         output_directory: project.output_directory(&project_root, browser),
         swap: project.swap.settings(),
+        built: Snapshot::default(),
     };
     builder.first_build().await?;
     let extension_directory = builder.output_directory.clone();

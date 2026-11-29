@@ -45,6 +45,9 @@ pub(super) struct ExtensionBuilder {
     pub(super) settings: BuildSettings,
     pub(super) output_directory: PathBuf,
     pub(super) swap: Arc<SwapSettings>,
+    /// The output as the last successful build wrote it. The folder itself can differ since: on
+    /// Firefox each hot page's bundle is written over its built entry script.
+    pub(super) built: Snapshot,
 }
 
 fn is_retryable(error: &Error, attempt: u32) -> bool {
@@ -184,6 +187,7 @@ impl ExtensionBuilder {
         let started = SystemTime::now();
         self.build_with_lock_retry().await?;
         if self.output_directory.join(MANIFEST_FILE).is_file() {
+            self.built = snapshot(&self.output_directory)?;
             return Ok(());
         }
         let Some(found) = written_output(&self.project_root, started) else {
@@ -197,19 +201,21 @@ impl ExtensionBuilder {
             found.display()
         ));
         self.output_directory = found;
+        self.built = snapshot(&self.output_directory)?;
         Ok(())
     }
 
-    async fn compared_build(&self) -> Result<Build> {
-        let output = &self.output_directory;
-        let before = snapshot(output)?;
+    async fn compared_build(&mut self) -> Result<Build> {
         self.build_with_lock_retry().await?;
+        let output = &self.output_directory;
         let after = snapshot(output)?;
-        Ok(Build {
-            changed_files: changed_files(&before, &after),
-            removed_files: removed_files(&before, &after),
+        let build = Build {
+            changed_files: changed_files(&self.built, &after),
+            removed_files: removed_files(&self.built, &after),
             refresh: PageRefresh::read(output, Arc::clone(&self.swap))?,
-        })
+        };
+        self.built = after;
+        Ok(build)
     }
 }
 
@@ -226,6 +232,41 @@ impl Builder for ExtensionBuilder {
 #[cfg(test)]
 mod tests {
     use crate::launcher::build::*;
+
+    #[tokio::test]
+    async fn a_file_overwritten_after_a_build_is_no_change_of_the_next() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("dev-overwritten-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("out"))?;
+        std::fs::write(root.join("out").join(MANIFEST_FILE), "{}")?;
+        // Git runs the alias in a shell, which takes the appended build arguments for `true`
+        let command = [
+            "git",
+            "-c",
+            "alias.rebuild=!printf built > out/popup.js; true",
+            "rebuild",
+        ];
+        let mut builder = ExtensionBuilder {
+            project_root: root.clone(),
+            browser: Browser::Firefox,
+            settings: BuildSettings {
+                command: command.map(str::to_owned).to_vec(),
+                ..BuildSettings::default()
+            },
+            output_directory: root.join("out"),
+            swap: Arc::default(),
+            built: Snapshot::default(),
+        };
+        std::process::Command::new("git")
+            .args(["init", "--quiet"])
+            .current_dir(&root)
+            .status()?;
+        builder.first_build().await?;
+        std::fs::write(root.join("out").join("popup.js"), "the hot bundle")?;
+        let rebuilt = builder.compared_build().await?;
+        std::fs::remove_dir_all(&root)?;
+        assert_eq!(rebuilt.changed_files, Vec::<String>::new());
+        Ok(())
+    }
 
     #[test]
     fn changes_follow_the_bytes_not_the_rewrite() -> Result<()> {
