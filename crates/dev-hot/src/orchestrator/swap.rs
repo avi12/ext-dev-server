@@ -121,6 +121,7 @@ pub(super) async fn swap_build<D: BrowserDriver>(
         Vec::new()
     };
     let (build, plan) = hold_for_jobs(running, pass, plan, &offscreen);
+    plan.announce();
     driver.publish_build().await?;
     let mut pages = 0;
     if is_content_change {

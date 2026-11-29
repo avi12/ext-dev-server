@@ -219,6 +219,13 @@ impl PagePlan {
     pub fn is_empty(&self) -> bool {
         self.updates.is_empty()
     }
+
+    /// Logs how each touched page takes the change.
+    pub fn announce(&self) {
+        for update in &self.updates {
+            tracing::info!("{}: {}", update.file, update.action.label());
+        }
+    }
 }
 
 /// What part of a page a rebuild changed.
