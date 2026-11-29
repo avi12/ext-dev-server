@@ -305,15 +305,14 @@ impl BrowserDriver for CdpClient {
         let new_tabs = self.overridden_new_tabs(loaded).await;
         let jobs = self.save_jobs().await;
         // Told first: the new worker attaches before the reload is over, maybe under a new name
-        if let Some(background) = &loaded.background {
-            self.tell(Command::Background(background.file.clone()));
-        }
+        let incoming = Arc::new(loaded.clone());
+        self.tell(Command::Reloading(Arc::clone(&incoming)));
         for i_attempt in 1..=BACKGROUND_START_ATTEMPTS {
             let previous = self.background_worker_ids().await;
             self.loader.load().await?;
             if self.is_new_worker_started(&previous).await {
                 // The open tabs are cut off from the reloaded extension until they are relinked
-                self.tell(Command::Reloaded(Arc::new(loaded.clone())));
+                self.tell(Command::Reloaded(incoming));
                 self.reopen_new_tabs(&new_tabs).await;
                 self.restart_jobs(jobs).await;
                 return Ok(0);

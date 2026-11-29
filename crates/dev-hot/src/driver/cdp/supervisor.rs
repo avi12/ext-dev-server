@@ -58,8 +58,8 @@ pub enum Command {
     Swapped(Swapped),
     /// The extension was loaded again with this build.
     Reloaded(Arc<PageRefresh>),
-    /// The background script of the build about to be loaded.
-    Background(String),
+    /// This build is about to be loaded.
+    Reloading(Arc<PageRefresh>),
     /// Serve these scripts in place of the hot pages' built entry scripts.
     ServeHot(ServedScripts),
     /// Answer with the content scripts the extension registered at runtime, as last read.
@@ -229,7 +229,15 @@ fn on_command(shared: &Arc<Shared>, command: Command) {
                 Some(loaded),
             ));
         }
-        Command::Background(file) => shared.state().background = Some(file),
+        Command::Reloading(incoming) => {
+            let mut state = shared.state();
+            if let Some(background) = &incoming.background {
+                state.background = Some(background.file.clone());
+            }
+            // Its background starts before the reload is told as over, and is not a stale one
+            state.loaded = incoming;
+            state.swapped = None;
+        }
         Command::Registered(reply) => {
             reply.send(shared.state().registered.clone()).ok();
         }
