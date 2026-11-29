@@ -38,6 +38,8 @@ const UNNAMED_ADDON_ID: &str = "extension@ext-dev-server";
 
 #[derive(Deserialize)]
 struct Manifest {
+    /// Manifest V2 also takes the older name.
+    #[serde(alias = "applications")]
     browser_specific_settings: Option<BrowserSettings>,
 }
 
