@@ -14,12 +14,25 @@ use tokio::net::{TcpListener, TcpStream};
 
 type CallLog = Arc<Mutex<Vec<String>>>;
 
+/// Seeded into the call log of a fake whose add-on has a page open in a tab.
+const HAS_OWN_TABS: &str = "has own tabs";
+const OWN_TABS: &str = r#"[{"url":"moz-extension://uuid/popup.html"}]"#;
+/// Logged for the evaluation that is handed the listed tabs back.
+const REOPENED: &str = "reopened the listed tabs";
+
 fn field<'request>(request: &'request Value, name: &str) -> &'request str {
     request
         .get(name)
         .and_then(Value::as_str)
         .unwrap_or_default()
 }
+
+/// One evaluation in the parent process's console.
+const PARENT_EVALUATION: [&str; 3] = [
+    "root getProcess",
+    "process getTarget",
+    "parent evaluateJSAsync",
+];
 
 fn replies(request: &Value, calls: &[String]) -> Vec<Value> {
     let from = field(request, "to");
@@ -42,6 +55,15 @@ fn replies(request: &Value, calls: &[String]) -> Vec<Value> {
         "getBoolPref" => vec![json!({ "from": from, "error": "unknownPref" })],
         "setCharPref" | "setBoolPref" | "clearUserPref" => vec![json!({ "from": from })],
         "installTemporaryAddon" => vec![json!({ "from": from, "addon": { "id": "a@b.c" } })],
+        "evaluateJSAsync" if field(request, "text").contains("JSON.stringify(found)") => vec![
+            json!({ "from": from, "resultID": "r" }),
+            json!({
+                "from": from,
+                "type": "evaluationResult",
+                "resultID": "r",
+                "result": calls.iter().any(|call| call == HAS_OWN_TABS).then_some(OWN_TABS),
+            }),
+        ],
         "listTabs" => vec![json!({ "from": from, "tabs": [
             { "actor": "tab1", "url": "https://www.youtube.com/watch" },
             { "actor": "tab2", "url": "https://example.com/" },
@@ -74,8 +96,10 @@ async fn serve(mut stream: TcpStream, calls: CallLog) -> Result<()> {
         let received = chunk.get(..read).unwrap_or_default();
         for request in decoder.push(received)? {
             let call = format!("{} {}", field(&request, "to"), field(&request, "type"));
+            let is_reopening = field(&request, "text").contains(OWN_TABS);
             if let Ok(mut log) = calls.lock() {
                 log.push(call);
+                log.extend(is_reopening.then(|| REOPENED.to_owned()));
             }
             for reply in replies(&request, &logged(&calls)) {
                 stream.write_all(&encode_packet(&reply)?).await?;
@@ -105,10 +129,8 @@ async fn start_fake() -> Result<(RdpClient, CallLog)> {
 async fn the_extension_is_installed_as_a_temporary_add_on() -> Result<()> {
     let (client, calls) = start_fake().await?;
     client.reload_extension(&PageRefresh::default()).await?;
-    assert_eq!(
-        logged(&calls),
-        ["root getRoot", "addons installTemporaryAddon"]
-    );
+    let install = ["root getRoot", "addons installTemporaryAddon"];
+    assert_eq!(logged(&calls), [&PARENT_EVALUATION[..], &install].concat());
     Ok(())
 }
 
@@ -226,6 +248,10 @@ async fn a_reinstall_releases_the_page_world_copies_first_and_marks_the_tabs_aft
             "tab1 getTarget",
             "console evaluateJSAsync",
             "console evaluateJSAsync",
+            // The add-on's own tabs, none here
+            "root getProcess",
+            "process getTarget",
+            "parent evaluateJSAsync",
             "root getRoot",
             "addons installTemporaryAddon",
             // The mark that keeps the refresh after the reload from adding a second copy
@@ -234,5 +260,42 @@ async fn a_reinstall_releases_the_page_world_copies_first_and_marks_the_tabs_aft
             "console evaluateJSAsync",
         ]
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_add_ons_tabs_are_listed_before_an_install_and_opened_again_after() -> Result<()> {
+    let (client, calls) = start_fake().await?;
+    if let Ok(mut log) = calls.lock() {
+        log.push(HAS_OWN_TABS.to_owned());
+    }
+    client.reload_extension(&PageRefresh::default()).await?;
+    let install = ["root getRoot", "addons installTemporaryAddon"];
+    let expected = [
+        &[HAS_OWN_TABS][..],
+        &PARENT_EVALUATION,
+        &install,
+        &PARENT_EVALUATION,
+        &[REOPENED],
+    ]
+    .concat();
+    assert_eq!(logged(&calls), expected);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restyled_tab_loses_the_add_ons_older_sheet() -> Result<()> {
+    let (client, calls) = start_fake().await?;
+    let refresh = PageRefresh {
+        matches: vec!["https://www.youtube.com/*".to_owned()],
+        style_sheets: vec![("youtube.css".to_owned(), "html {}".to_owned())],
+        entries: serde_json::from_value(json!([{
+            "matches": ["https://www.youtube.com/*"],
+            "css": ["youtube.css"],
+        }]))?,
+        ..PageRefresh::default()
+    };
+    assert_eq!(client.refresh_pages(&refresh).await?, 1);
+    assert!(logged(&calls).ends_with(&PARENT_EVALUATION.map(str::to_owned)));
     Ok(())
 }

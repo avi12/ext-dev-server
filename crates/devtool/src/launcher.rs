@@ -21,7 +21,7 @@ use tokio::process::Child;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use self::build::ExtensionBuilder;
+use self::build::{ExtensionBuilder, Snapshot};
 pub use self::log::log_event;
 use self::log::{install_log_layer, open_dev_log};
 use crate::browser::{android, chromium, firefox, Browser, Launch, ThemeSupport};
@@ -208,6 +208,16 @@ fn ensure_theme_support(browser: Browser) -> Result<()> {
     Ok(())
 }
 
+/// The first project settings found under `roots`, opening `start_url` instead when given.
+fn read_project(roots: &[&Path], start_url: Option<&str>) -> Result<Project> {
+    let mut project = Project::read_first(roots)?;
+    if let Some(start_url) = start_url {
+        start_url.clone_into(&mut project.start_url);
+        project.android.start_url = Some(start_url.to_owned());
+    }
+    Ok(project)
+}
+
 /// Runs the dev server until the browser closes or Ctrl+C.
 pub async fn run(args: DevArgs) -> Result<()> {
     if args.is_desktop_hidden {
@@ -222,11 +232,7 @@ pub async fn run(args: DevArgs) -> Result<()> {
     open_dev_log(&project_root, browser.slug())?;
     install_log_layer()?;
 
-    let mut project = Project::read_first(&[&project_root, &workspace_root])?;
-    if let Some(start_url) = &args.start_url {
-        project.start_url.clone_from(start_url);
-        project.android.start_url = Some(start_url.clone());
-    }
+    let project = read_project(&[&project_root, &workspace_root], args.start_url.as_deref())?;
     let workspace_paths = if args.package.is_some() {
         shared_workspace_paths(&workspace_root, &project_root)?
     } else {
@@ -251,6 +257,7 @@ pub async fn run(args: DevArgs) -> Result<()> {
         settings: project.build.clone(),
         output_directory: project.output_directory(&project_root, browser),
         swap: project.swap.settings(),
+        built: Snapshot::default(),
     };
     builder.first_build().await?;
     let extension_directory = builder.output_directory.clone();

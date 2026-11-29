@@ -4,6 +4,7 @@
 use std::future::Future;
 
 use crate::driver::rdp::connection::Connection;
+use crate::driver::rdp::extension_tabs;
 use crate::driver::rdp::page_world::{mark_installed, prepare_install};
 use crate::driver::rdp::RdpClient;
 use crate::error::Result;
@@ -13,7 +14,8 @@ impl RdpClient {
     /// Runs `install`, which installs the add-on of `loaded` again however the browser gets its
     /// files. Firefox then starts the content scripts in every open tab itself, the page's own
     /// world included, so the copies already there are released first and the tabs are marked as
-    /// handed the build. Returns how many were.
+    /// handed the build, and the add-on's own tabs, which the install closes, are opened again.
+    /// Returns how many tabs were marked.
     pub async fn reinstall(
         &self,
         loaded: &PageRefresh,
@@ -31,7 +33,20 @@ impl RdpClient {
                 tracing::warn!("resume: the running jobs could not be read: {error}");
                 None
             });
-        install.await?;
+        let own_tabs = extension_tabs::list(&mut connection)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!("the extension's open tabs could not be listed: {error}");
+                None
+            });
+        let installed = install.await;
+        // Even after a failed install, so no blank tab stays behind
+        if let Some(listed) = own_tabs {
+            if let Err(error) = extension_tabs::reopen(&mut connection, &listed).await {
+                tracing::warn!("the extension's tabs were not opened again: {error}");
+            }
+        }
+        installed?;
         let marked = mark_installed(&mut connection, loaded).await?;
         if let Some(saved) = saved {
             if let Err(error) = self.restore_jobs(&saved).await {

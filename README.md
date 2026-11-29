@@ -205,10 +205,10 @@ The app's own profile is used, nothing is cloned. For the session the server set
 
 | Output | Chrome, Edge, Opera | Firefox, Firefox for Android |
 | --- | --- | --- |
-| Content scripts (main and isolated world), CSS | Swapped into every open frame, and into pages that open later | Main world and CSS swapped (top frame); the isolated world reinstalls the add-on |
+| Content scripts (main and isolated world), CSS | Swapped into every open frame, and into pages that open later | Main world and CSS swapped (top frame; the add-on's older stylesheet is removed, so changed and deleted rules take effect); the isolated world reinstalls the add-on |
 | Background | Swapped inside the running service worker | Reinstalls the add-on |
 | Icons | Redrawn | Reinstalls the add-on |
-| Extension pages (popup, options, side panel...) | Stylesheets swapped in place, otherwise reloaded in place keeping the scroll position, or `hot` | Open tabs and popups: stylesheets swapped, reloaded, or `hot` |
+| Extension pages (popup, options, side panel...) | Stylesheets swapped in place, otherwise reloaded in place keeping the scroll position, or `hot` | Open tabs and popups: stylesheets swapped, reloaded, or `hot`; tabs a reinstall closes are opened again (desktop) |
 | Manifest keys the browser never reads (version, description...) | Nothing to do | Nothing to do |
 | Any other manifest change | Reloads the extension; open tabs are relinked | Reinstalls the add-on |
 
