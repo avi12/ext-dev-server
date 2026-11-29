@@ -96,6 +96,12 @@ impl ThemeDriver {
         let is_repainted = loading.is_ok()
             && verify::is_repainted(&running.client, directory, &declarations, since).await;
         if is_repainted {
+            // The theme is in place either way, so a missed picture is no reason to relaunch
+            if let Err(error) = running.client.refresh_theme_pictures().await {
+                log_event(&format!(
+                    "Open new tab pages keep the previous background picture: {error}"
+                ));
+            }
             *slot = Some(running);
             return Ok(());
         }

@@ -1,6 +1,8 @@
 //! What the dev server asks the browser about a theme: the colors it paints with, and what a
 //! relaunch needs from the browser it replaces.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use serde_json::{json, Value};
 use tokio::time::{sleep, Duration};
 
@@ -19,10 +21,52 @@ const READ_ATTEMPTS: u32 = 20;
 const READ_INTERVAL: Duration = Duration::from_millis(50);
 /// Pages a relaunched browser can't open again, or has no use for.
 const UNRESTORABLE_PREFIXES: [&str; 2] = ["devtools://", "chrome-extension://"];
+/// The frame Chrome's new tab page draws a theme's background picture in.
+const NEW_TAB_BACKGROUND_FRAME: &str = "chrome-untrusted://new-tab-page/custom_background_image";
+const BUILD_PLACEHOLDER: &str = "__BUILD__";
+/// The picture's address is the same for every build of a theme, so a frame that already drew it
+/// keeps the old one in its memory cache; a query naming this build makes it fetch the new one.
+/// Dropping the inline style first reads the address the frame's own stylesheet gives.
+const REFETCH_BACKGROUND: &str = r#"(() => {
+  const picture = document.getElementById("image");
+  if (!picture) return false;
+  picture.style.backgroundImage = "";
+  const { backgroundImage } = getComputedStyle(picture);
+  picture.style.backgroundImage =
+    backgroundImage.replaceAll(/\?([a-p]{32})/g, "?$1&build=__BUILD__");
+  return true;
+})()"#;
 
 impl CdpClient {
     async fn browser_session(&self) -> Result<Session> {
         Session::open(&supervisor::browser_address(self.port).await?).await
+    }
+
+    /// Has every open new tab page draw the theme's background picture of the latest build, which
+    /// the browser's own repaint leaves as it was; returns how many it reached. No page reloads.
+    pub async fn refresh_theme_pictures(&self) -> Result<usize> {
+        let build = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_millis());
+        let expression = REFETCH_BACKGROUND.replace(BUILD_PLACEHOLDER, &build.to_string());
+        let frames = self.list_targets().await?;
+        let mut reached = 0;
+        for frame in frames
+            .iter()
+            .filter(|target| target.url.starts_with(NEW_TAB_BACKGROUND_FRAME))
+        {
+            let Some(address) = frame.debugger_url() else {
+                continue;
+            };
+            let mut session = Session::open(address).await?;
+            let drawn = session
+                .evaluated(&EvaluateParams::by_value(&expression))
+                .await;
+            session.close().await;
+            let is_drawn = drawn?.value.and_then(|value| value.as_bool());
+            reached += usize::from(is_drawn == Some(true));
+        }
+        Ok(reached)
     }
 
     /// The stylesheet of the colors the browser paints its window with, read in a background tab
