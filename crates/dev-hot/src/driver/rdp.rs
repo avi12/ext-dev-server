@@ -8,6 +8,7 @@ mod connection;
 mod content_sheets;
 mod extension_tabs;
 mod hot;
+mod install;
 mod packet;
 mod page_world;
 mod prefs;
@@ -174,24 +175,6 @@ impl RdpClient {
     pub fn switching_themes(mut self, stages: Stages) -> Self {
         self.themes = Some(Arc::new(stages));
         self
-    }
-
-    /// Installs the unpacked extension at `addon_path`, a path as the browser's own file system
-    /// names it, as a temporary add-on; an installed one with the same id is replaced. Returns its
-    /// id.
-    pub async fn install_temporary_addon(&self, addon_path: &str) -> Result<String> {
-        let mut connection = Connection::open(self.port).await?;
-        let root = connection
-            .request(json!({ "to": ROOT_ACTOR, "type": "getRoot" }))
-            .await?;
-        let addons = text_at(&root, "/addonsActor")?;
-        let install = json!({
-            "to": addons,
-            "type": "installTemporaryAddon",
-            "addonPath": addon_path,
-        });
-        let reply = connection.request(install).await?;
-        text_at(&reply, "/addon/id")
     }
 
     /// Takes the browser's first tab to `url`. Firefox shows its own page at `about:newtab`
