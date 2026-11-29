@@ -206,8 +206,12 @@ The app's own profile is used, nothing is cloned. For the session the server set
 | Background | Swapped inside the running service worker | Reinstalls the add-on |
 | Icons | Redrawn | Reinstalls the add-on |
 | Extension pages (popup, options, side panel...) | Stylesheets swapped in place, otherwise reloaded in place keeping the scroll position, or `hot` | Open tabs and popups: stylesheets swapped, reloaded, or `hot`; tabs a reinstall closes are opened again (desktop) |
+| Files read on request: images, fonts, JSON, wasm and other data, `web_accessible_resources` ones included | No reload; the pages' caches are emptied, so the next request reads the new file | No reinstall; the image cache is emptied |
+| Files the browser takes in at load (`_locales`, DNR rulesets and anything else the manifest names outside `web_accessible_resources`) or a script imports | Reloads the extension | Reinstalls the add-on |
 | Manifest keys the browser never reads (version, description...) | Nothing to do | Nothing to do |
 | Any other manifest change | Reloads the extension; open tabs are relinked | Reinstalls the add-on |
+
+An element already showing a changed image keeps the old one until its page asks for it again (a reload, or a new element). A script no entry, page or `injected-scripts` names still reloads the extension. Sandbox pages (the manifest's `sandbox` key: Chromium, and Firefox 154 or later) take stylesheet swaps like any extension page.
 
 ## Themes
 
