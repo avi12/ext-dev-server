@@ -1,8 +1,11 @@
 //! What happens as one of the extension's scripts starts. Chrome pauses before every script with a
 //! source map; before the script runs there is no frame to run code in yet, so a breakpoint goes
 //! on its first top-level statement. There the background first gets the relay's helpers and the
-//! events relayed worlds listen to (so the worker wakes for them), and a swapped script's latest
-//! build runs in place of the loaded one, which is aborted where it paused.
+//! events relayed worlds listen to (so the worker wakes for them), and a swapped content script's
+//! latest build runs in place of the loaded one, which is aborted where it paused. A stale
+//! background has the extension loaded again instead (`stale`).
+
+mod stale;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -23,8 +26,6 @@ use crate::error::{Error, Result};
 use crate::refresh::{PageRefresh, Script};
 use crate::swap::SwapOrder;
 
-/// The background's script, as WXT builds it.
-pub(super) const BACKGROUND_PATH: &str = "/background.js";
 const INSTRUMENTATION_REASON: &str = "instrumentation";
 /// How long a script may take from its pause to its first statement.
 const FIRST_STATEMENT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -92,20 +93,15 @@ fn plan(shared: &Shared, session: &str, paused: &Paused) -> Result<Option<(Start
     let Some(file) = script.url.strip_prefix(&shared.extension.origin) else {
         return Ok(None);
     };
+    let is_background_script = shared.is_background_url(&script.url);
     let state = shared.state();
-    let is_background =
-        state.worker.as_deref() == Some(session) && script.url.ends_with(BACKGROUND_PATH);
+    let is_background = state.worker.as_deref() == Some(session) && is_background_script;
     let start = if is_background {
         let events = state
             .events
             .iter()
             .map(String::as_str)
             .chain(PERMISSION_EVENTS);
-        let replacement = state
-            .swapped
-            .as_ref()
-            .and_then(|refresh| refresh.script_source(file))
-            .map(str::to_owned);
         let mut prelude = relay::worker_prelude(events)?;
         if shared.restart.is_enabled() {
             prelude.push_str(&shared.restart.capture()?);
@@ -113,7 +109,7 @@ fn plan(shared: &Shared, session: &str, paused: &Paused) -> Result<Option<(Start
         Some(Start {
             file: file.to_owned(),
             prelude: Some(prelude),
-            replacement,
+            replacement: None,
             postlude: None,
         })
     } else {
@@ -231,11 +227,22 @@ pub(super) async fn on_paused(shared: Arc<Shared>, session: String, paused: Paus
         shared.resume(&session);
         return;
     };
+    let is_background = shared.state().background.as_deref() == Some(planned.file.as_str());
+    let is_stale =
+        is_background && stale::claim_reload(&shared, &session, &script_id, &planned.file).await;
     if let Err(error) = start(&shared, &session, planned, script_id).await {
         tracing::warn!("a starting script was left as loaded: {error}");
         shared.state().armed.remove(&session);
         shared.resume(&session);
     }
+    if is_stale {
+        // Not told as ready: whoever waits on the background gets the reloaded one
+        tokio::spawn(stale::reload(shared));
+        return;
+    }
     // Its script has set up `chrome` by now, or never will
     crate::driver::cdp::supervisor::worker::ready(&shared, &session);
+    if is_background {
+        stale::finish_reload(&shared);
+    }
 }

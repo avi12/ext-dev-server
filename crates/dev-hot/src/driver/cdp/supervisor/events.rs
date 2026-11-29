@@ -59,9 +59,8 @@ fn on_attached(shared: &Arc<Shared>, event: AttachedToTarget) {
         is_waiting_for_debugger,
     } = event;
     let is_document = target_info.kind == PAGE_TARGET || target_info.kind == FRAME_TARGET;
-    let is_own_worker = target_info.kind == WORKER_TARGET
-        && target_info.url.starts_with(&shared.extension.origin)
-        && target_info.url.ends_with(starts::BACKGROUND_PATH);
+    let is_own_worker =
+        target_info.kind == WORKER_TARGET && shared.is_background_url(&target_info.url);
     if is_document {
         // Frames in another process are targets of their own. Workers attach browser-wide alone: a
         // second session on one shares its pauses, and resumes a script the first still holds

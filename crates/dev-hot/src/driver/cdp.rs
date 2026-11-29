@@ -11,6 +11,7 @@ mod restart;
 mod session;
 pub mod supervisor;
 mod target;
+mod worker_hooks;
 
 use std::future::Future;
 use std::sync::Arc;
@@ -27,9 +28,7 @@ use self::session::handover::Handover;
 use self::session::Session;
 use self::supervisor::Command;
 pub use self::supervisor::LoadHold;
-pub use self::target::{
-    is_background_worker, is_extension_target, CdpTarget, TargetId, TargetKind,
-};
+pub use self::target::{is_extension_target, is_extension_worker, CdpTarget, TargetId, TargetKind};
 use crate::content_scripts::ContentScriptEntry;
 use crate::driver::{BrowserDriver, PAGE_REFRESH_TIMEOUT};
 use crate::error::{Error, Result};
@@ -104,7 +103,13 @@ impl CdpClient {
         loaded: PageRefresh,
     ) -> Self {
         let name = &self.extension_name;
-        let sender = supervisor::spawn(hold, extension_id, name, Arc::new(loaded));
+        let sender = supervisor::spawn(
+            hold,
+            extension_id,
+            name,
+            Arc::new(loaded),
+            self.loader.clone(),
+        );
         self.supervisor = Some(sender);
         self.origin = Some(supervisor::origin_of(extension_id));
         self
@@ -159,16 +164,16 @@ impl CdpClient {
         ))
     }
 
-    /// The extension's own background worker; until its origin is known, every extension's.
-    fn is_own_background(&self, target: &CdpTarget) -> bool {
-        is_background_worker(target) && target.is_at(self.origin.as_deref())
+    /// The extension's own service workers; until its origin is known, every extension's.
+    fn is_own_worker(&self, target: &CdpTarget) -> bool {
+        is_extension_worker(target) && target.is_at(self.origin.as_deref())
     }
 
     async fn background_worker_ids(&self) -> Vec<TargetId> {
         let targets = self.list_targets().await.unwrap_or_default();
         targets
             .into_iter()
-            .filter(|target| self.is_own_background(target))
+            .filter(|target| self.is_own_worker(target))
             .map(|target| target.id)
             .collect()
     }
@@ -199,7 +204,7 @@ impl CdpClient {
         let mut is_reached = false;
         let workers = self.list_targets().await?.into_iter();
         let urls = workers
-            .filter(|worker| self.is_own_background(worker))
+            .filter(|worker| self.is_own_worker(worker))
             .filter_map(|worker| worker.web_socket_debugger_url);
         for url in urls {
             // One worker that can't be reached never fails the others
@@ -253,7 +258,7 @@ impl BrowserDriver for CdpClient {
             .into_iter()
             .filter(is_ours)
             .collect();
-        targets.sort_by_key(|target| !is_background_worker(target));
+        targets.sort_by_key(|target| !is_extension_worker(target));
         let ownership = self.ownership_check()?;
         let mut failure = None;
         for url in targets.iter().filter_map(CdpTarget::debugger_url) {
@@ -269,6 +274,24 @@ impl BrowserDriver for CdpClient {
         failure.map_or(Ok(false), Err)
     }
 
+    fn built_in_job_check(&self) -> Option<&'static str> {
+        Some(worker_hooks::BUILT_IN_JOB_CHECK)
+    }
+
+    async fn offscreen_documents(&self) -> Result<Vec<String>> {
+        let Some(origin) = &self.origin else {
+            return Ok(Vec::new());
+        };
+        let targets = self.list_targets().await?;
+        let documents = targets
+            .iter()
+            .filter(|target| target.kind == TargetKind::BackgroundPage)
+            .filter_map(|target| target.url.strip_prefix(origin.as_str()))
+            .filter_map(|path| path.split(['?', '#']).next())
+            .map(str::to_owned);
+        Ok(documents.collect())
+    }
+
     async fn redraw_icon(&self) -> Result<bool> {
         let ownership = &self.ownership_check()?;
         self.on_workers(|url| async move { Session::redraw_icon(&url, ownership).await })
@@ -281,6 +304,10 @@ impl BrowserDriver for CdpClient {
     async fn reload_extension(&self, loaded: &PageRefresh) -> Result<usize> {
         let new_tabs = self.overridden_new_tabs(loaded).await;
         let jobs = self.save_jobs().await;
+        // Told first: the new worker attaches before the reload is over, maybe under a new name
+        if let Some(background) = &loaded.background {
+            self.tell(Command::Background(background.file.clone()));
+        }
         for i_attempt in 1..=BACKGROUND_START_ATTEMPTS {
             let previous = self.background_worker_ids().await;
             self.loader.load().await?;

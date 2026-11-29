@@ -185,6 +185,8 @@ After each rebuild the server asks the expression once. While a job runs:
 - **Applied at once**: content scripts in both worlds, stylesheets and every other extension page (the popup, options), which read the job's progress from storage as before
 - Only while something is held does the server ask again, every `idle-check-ms`; with nothing held it asks nothing between saves
 
+On Chromium, two jobs are seen without any `[jobs]` setting, and held the same way: a `chrome.identity.launchWebAuthFlow` call the background has not had its answer to, and a `chrome.tabCapture` capture that is pending or active. A flow started before the dev server joined a running background is not counted. While any job runs, open offscreen documents are held too, so what they record or play goes on.
+
 Not covered yet: a held background is not swapped in place while the job runs (the job's module state is not handed to the new copy, since a minified build names it differently in each build), and a change that has to apply anyway (`max-hold-minutes`) cuts the job off with no replay of its requests.
 
 ### Sidecars
@@ -233,8 +235,8 @@ The app's own profile is used, nothing is cloned. For the session the server set
 | Output | Chrome, Edge, Opera | Firefox, Firefox for Android |
 | --- | --- | --- |
 | Content scripts (main and isolated world), CSS | Swapped into every open frame, and into pages that open later | Main world and CSS swapped (top frame; the add-on's older stylesheet is removed, so changed and deleted rules take effect); the isolated world reinstalls the add-on |
-| Background | Swapped inside the running service worker | Reinstalls the add-on |
-| Icons | Redrawn | Reinstalls the add-on |
+| Background | Swapped inside the running service worker, whatever path the manifest gives it | Reinstalls the add-on |
+| Icons | Redrawn; an icon the extension set for every tab (`action.setIcon`) is drawn again from the new files instead of the manifest's | Reinstalls the add-on |
 | Extension pages (popup, options, side panel...) | Stylesheets swapped in place, otherwise reloaded in place keeping the scroll position, or `hot` | Open tabs and popups: stylesheets swapped, reloaded, or `hot`; tabs a reinstall closes are opened again (desktop) |
 | Files read on request: images, fonts, JSON, wasm and other data, `web_accessible_resources` ones included | No reload; the pages' caches are emptied, so the next request reads the new file | No reinstall; the image cache is emptied |
 | Files the browser takes in at load (`_locales`, DNR rulesets and anything else the manifest names outside `web_accessible_resources`) or a script imports | Reloads the extension | Reinstalls the add-on |
@@ -250,6 +252,19 @@ Quitting the dev Firefox keeps the add-on's storage, and the desktop dev profile
 - A host permission or content script match the manifest gained is granted before the install, since Firefox grants a manifest's origins on a first install alone. One the manifest already asked for is left as it is, revoked or not
 - An event page's persisted menus are cleared before the install, so a removed one goes and a changed one takes its new title. A build that makes none within a moment (menus made on a first install only) gets the old ones back; one that makes only some of them that way loses the rest, and one that stops making menus keeps the old ones
 - `storage.session` is there before the new build's first script. Alarms (at their next time), `scripting` and `userScripts` registrations and world configurations, `declarativeNetRequest` session rules and the rulesets switched on or off at runtime are put back a second after the new background is up, where it hasn't made them itself. This wakes a sleeping event page just before the install (it then runs the files already rebuilt, or Firefox's cached ones, under the old add-on), and anything the new build removed on purpose comes back until the browser is restarted. `contentScripts.register` handles, ports, notifications and the action's badge are not carried
+
+### What a Chromium background swap releases
+
+Before the new script runs, what the old one holds is shut down, as a stopping worker's would be:
+
+- Extension API listeners (`chrome.*`, and Opera's `opr.*`) and timers
+- The worker's own listeners (`fetch`, `message`, `push`, `notificationclick` and the like, added with `addEventListener` or an `on...` property), so none runs twice
+- `WebSocket`, `WebTransport`, `BroadcastChannel` and `IDBDatabase` instances: closed with their listeners removed first, so the old script neither reconnects nor blocks a database upgrade. The worker's alone; an offscreen document's connections stay
+- `chrome.debugger` sessions the extension attached, so the new script can attach again
+- Ports, both opened and accepted, native messaging ones included: the other end (a page, an offscreen document, another extension, a native host) gets `onDisconnect` and connects to the new copy. Offscreen documents are not reloaded. A port opened before the dev server joined a background that was already running is not known to it
+
+On Chrome, Edge and Opera, a dev browser opened again on its profile still holds the background it stored last time. The dev server notices as that script starts and loads the extension again, once, so the latest build runs. A tab already open then gets its content scripts back in a world the dev server makes, where `chrome.runtime.connect` is missing until the tab loads again
+
 ## Themes
 
 A theme (a manifest `theme` key and its images, no code) repaints live on every rebuild, with no restart and no tab closing. An invalid theme is reported and the browser keeps the one it shows:

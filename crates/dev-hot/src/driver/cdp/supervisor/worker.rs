@@ -85,6 +85,10 @@ async fn adopt_if_active(shared: Arc<Shared>, session: String) {
     // One that started while this one was being asked is the newer background
     shared.state().worker.get_or_insert_with(|| session.clone());
     ready(&shared, &session);
+    // The prelude alone, which hooks a background the dev server joined after its script ran
+    if let Err(error) = relay::in_worker(&shared, "").await {
+        tracing::debug!("the background was not hooked: {error}");
+    }
     if shared.restart.is_enabled() {
         record_requests(shared).await;
     }

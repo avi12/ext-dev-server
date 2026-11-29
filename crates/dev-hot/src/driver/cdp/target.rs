@@ -5,7 +5,6 @@ use std::fmt;
 use serde::Deserialize;
 
 const EXTENSION_URL_PREFIX: &str = "chrome-extension://";
-const BACKGROUND_SCRIPT_PATH: &str = "/background.js";
 const NEW_TAB_URL_SUFFIX: &str = "://newtab/";
 
 /// The id of a CDP target, as `/json/list` reports it.
@@ -30,6 +29,8 @@ pub enum TargetKind {
     Iframe,
     /// A service worker, such as the extension's background.
     ServiceWorker,
+    /// How an offscreen document is listed.
+    BackgroundPage,
     /// Any other kind.
     #[serde(other)]
     Other,
@@ -78,11 +79,10 @@ impl CdpTarget {
     }
 }
 
-/// Whether a target is an extension's background service worker.
-pub fn is_background_worker(target: &CdpTarget) -> bool {
-    target.kind == TargetKind::ServiceWorker
-        && target.url.starts_with(EXTENSION_URL_PREFIX)
-        && target.url.ends_with(BACKGROUND_SCRIPT_PATH)
+/// Whether a target is an extension's service worker. The manifest names which script its
+/// background runs, so only the worker itself can tell whether it is that one.
+pub fn is_extension_worker(target: &CdpTarget) -> bool {
+    target.kind == TargetKind::ServiceWorker && is_extension_target(target)
 }
 
 /// Whether a target is an extension's: its background, a page or a worker.
@@ -107,13 +107,13 @@ mod tests {
     }
 
     #[test]
-    fn only_an_extension_service_worker_is_a_background_worker() -> Result<()> {
+    fn an_extension_worker_is_told_whatever_its_script_is_named() -> Result<()> {
         let list: Vec<CdpTarget> = serde_json::from_str(
-            r#"[{"id":"1","type":"service_worker","url":"chrome-extension://a/background.js"},
+            r#"[{"id":"1","type":"service_worker","url":"chrome-extension://a/js/sw.js"},
             {"id":"2","type":"service_worker","url":"https://www.youtube.com/background.js"},
             {"id":"3","type":"webview"}]"#,
         )?;
-        let flags: Vec<bool> = list.iter().map(is_background_worker).collect();
+        let flags: Vec<bool> = list.iter().map(is_extension_worker).collect();
         assert_eq!(flags, [true, false, false]);
         assert_eq!(list.last().map(|item| item.kind), Some(TargetKind::Other));
         Ok(())

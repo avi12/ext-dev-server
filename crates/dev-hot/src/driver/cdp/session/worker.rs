@@ -20,8 +20,9 @@ pub(super) const REMOVE_LISTENERS_FUNCTION: &str = r#"function () {
       return fallback;
     }
   };
-  const api = globalThis.chrome ?? {};
-  const namespaces = safely(() => Object.values(api).concat(Object.values(api.storage ?? {})), []);
+  // Opera's own APIs, such as its sidebar, live under `opr`
+  const namespaces = [globalThis.chrome, globalThis.opr].flatMap(api =>
+    safely(() => Object.values(api).concat(Object.values(api.storage ?? {})), []));
   const events = namespaces
     .flatMap(namespace => safely(() => Object.entries(namespace ?? {}), []))
     .filter(([name, event]) => name.startsWith("on") && safely(() => typeof event?.hasListener === "function", false))
@@ -40,6 +41,12 @@ pub(super) const REMOVE_LISTENERS_FUNCTION: &str = r#"function () {
   }
   return removed;
 }"#;
+/// Whether the worker runs the manifest's background script, rather than being another of the
+/// extension's workers.
+const IS_BACKGROUND: &str = r"(() => {
+  const script = chrome.runtime.getManifest().background?.service_worker;
+  return Boolean(script) && new URL(script, `${location.origin}/`).href === location.href;
+})()";
 /// A worker's timer ids count up from one, and only its scripts set them.
 const CLEAR_TIMERS: &str = r"(() => {
   const last = setTimeout(() => {}, 0);
@@ -56,9 +63,15 @@ const FIRE_INSTALLED_FUNCTION: &str = r#"function () {
     }
   }
 }"#;
-const REDRAW_ICON: &str = r"(() => {
+/// Draws the icon the extension last set for every tab, now read from the rebuilt files, or the
+/// manifest's when it set none or its own no longer draws.
+const REDRAW_ICON: &str = r"(async () => {
   const manifest = chrome.runtime.getManifest();
-  return chrome.action.setIcon({ path: manifest.action?.default_icon ?? manifest.icons });
+  const built = { path: manifest.action?.default_icon ?? manifest.icons };
+  const draw = details => (chrome.action.setIcon.ofBrowser ?? chrome.action.setIcon).call(chrome.action, details);
+  const shown = globalThis.__devIcon;
+  if (!shown) return draw(built);
+  await draw(shown).catch(() => draw(built));
 })()";
 
 impl Session {
@@ -76,6 +89,22 @@ impl Session {
         Ok(None)
     }
 
+    /// The same as [`Self::open_extension_worker`], on the extension's background alone.
+    async fn open_background(url: &str, ownership: &str) -> Result<Option<Self>> {
+        let Some(mut session) = Self::open_extension_worker(url, ownership).await? else {
+            return Ok(None);
+        };
+        let reply = session
+            .evaluated(&EvaluateParams::by_value(IS_BACKGROUND))
+            .await?;
+        let is_background = reply.value == Some(true.into());
+        if is_background {
+            return Ok(Some(session));
+        }
+        session.close().await;
+        Ok(None)
+    }
+
     /// Swaps `background` into the worker at `url` if it is the extension's; tells whether it was.
     pub(in crate::driver::cdp) async fn swap_background(
         url: &str,
@@ -83,7 +112,7 @@ impl Session {
         ownership: &str,
         is_installed_fired: bool,
     ) -> Result<bool> {
-        let Some(mut session) = Self::open_extension_worker(url, ownership).await? else {
+        let Some(mut session) = Self::open_background(url, ownership).await? else {
             return Ok(false);
         };
         let removed = session
@@ -91,6 +120,7 @@ impl Session {
             .await?;
         let removed = removed.as_ref().and_then(Value::as_u64).unwrap_or_default();
         tracing::debug!("removed {removed} listener(s) from the background");
+        session.release_background().await?;
         session
             .evaluated(&EvaluateParams::by_value(CLEAR_TIMERS))
             .await?;
@@ -123,7 +153,7 @@ impl Session {
     /// Draws the rebuilt icons on the toolbar from the worker at `url`, if it is the
     /// extension's; tells whether it was.
     pub(in crate::driver::cdp) async fn redraw_icon(url: &str, ownership: &str) -> Result<bool> {
-        let Some(mut session) = Self::open_extension_worker(url, ownership).await? else {
+        let Some(mut session) = Self::open_background(url, ownership).await? else {
             return Ok(false);
         };
         session

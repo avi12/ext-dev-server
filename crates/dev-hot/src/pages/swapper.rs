@@ -212,7 +212,6 @@ impl PageSwapper {
         let mut plan = PagePlan::default();
         for (page, part) in &touched {
             let action = self.action(page, *part, sources).await;
-            tracing::info!("{}: {}", page.file, action.label());
             let Ok(style_expression) =
                 expressions::swap_styles(&page.stylesheets, page.style_stamp)
             else {

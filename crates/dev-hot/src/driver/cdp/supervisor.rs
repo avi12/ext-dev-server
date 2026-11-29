@@ -41,7 +41,7 @@ pub(super) use self::hold::hold;
 pub use self::hold::LoadHold;
 use self::protocol::Paused;
 use crate::content_scripts::{ContentScriptEntry, HostAccess};
-use crate::driver::cdp::http;
+use crate::driver::cdp::{http, ExtensionLoader};
 use crate::error::{Error, Result};
 use crate::pages::hot::ServedScripts;
 use crate::refresh::PageRefresh;
@@ -58,6 +58,8 @@ pub enum Command {
     Swapped(Swapped),
     /// The extension was loaded again with this build.
     Reloaded(Arc<PageRefresh>),
+    /// The background script of the build about to be loaded.
+    Background(String),
     /// Serve these scripts in place of the hot pages' built entry scripts.
     ServeHot(ServedScripts),
     /// Answer with the content scripts the extension registered at runtime, as last read.
@@ -110,6 +112,8 @@ struct State {
     access: HostAccess,
     /// The content scripts the extension registered at runtime, as last read.
     registered: Vec<ContentScriptEntry>,
+    /// The background's script, as the manifest of the loaded build names it.
+    background: Option<String>,
     /// Page and frame sessions, by session, with their target ids.
     documents: HashMap<String, String>,
     worker: Option<String>,
@@ -124,6 +128,10 @@ struct State {
     is_instrumented: bool,
     /// The hot pages' scripts, once there are any.
     hot: Option<ServedScripts>,
+    /// The background build the extension was last reloaded for.
+    reloaded_for: Option<String>,
+    /// Whether that reload's background has yet to start.
+    is_reload_pending: bool,
 }
 
 /// What every task of the supervisor shares.
@@ -132,6 +140,8 @@ pub(super) struct Shared {
     port: Port,
     extension: Extension,
     state: Mutex<State>,
+    /// Loads the extension again over the debugging pipe.
+    loader: ExtensionLoader,
     /// The downloads carried across reloads, when the project names any.
     resume: Option<Cache>,
     /// The jobs started again after a reload, whose requests the background records.
@@ -143,6 +153,12 @@ pub(super) struct Shared {
 impl Shared {
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether `url` is the script the extension's manifest names as its background.
+    fn is_background_url(&self, url: &str) -> bool {
+        let file = url.strip_prefix(&self.extension.origin);
+        file.is_some() && file == self.state().background.as_deref()
     }
 
     fn notify(&self, session: &str, method: &str, parameters: &Value) {
@@ -213,6 +229,7 @@ fn on_command(shared: &Arc<Shared>, command: Command) {
                 Some(loaded),
             ));
         }
+        Command::Background(file) => shared.state().background = Some(file),
         Command::Registered(reply) => {
             reply.send(shared.state().registered.clone()).ok();
         }
@@ -285,6 +302,7 @@ pub(super) fn spawn(
     id: &str,
     name: &str,
     loaded: Arc<PageRefresh>,
+    extension_loader: ExtensionLoader,
 ) -> mpsc::UnboundedSender<Command> {
     let LoadHold {
         port,
@@ -302,9 +320,14 @@ pub(super) fn spawn(
             name: name.to_owned(),
         },
         state: Mutex::new(State {
+            background: loaded
+                .background
+                .as_ref()
+                .map(|background| background.file.clone()),
             loaded,
             ..State::default()
         }),
+        loader: extension_loader,
         restart,
         resume,
         reconciling: tokio::sync::Mutex::new(()),

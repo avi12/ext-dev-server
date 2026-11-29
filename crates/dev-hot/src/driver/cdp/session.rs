@@ -5,6 +5,7 @@ mod caches;
 pub(in crate::driver::cdp) mod frames;
 pub(in crate::driver::cdp) mod handover;
 mod pages;
+mod release;
 mod theme;
 pub(in crate::driver::cdp) mod tracking;
 mod worker;

@@ -13,15 +13,21 @@ use crate::pages::PageUpdate;
 use crate::refresh::PageRefresh;
 use crate::types::RelPath;
 
-/// Whether one of the extension's jobs runs; a probe that fails counts as one, since applying a
-/// change would cut off a job it couldn't see. The longest hold still ends the wait.
+/// Whether one of the extension's jobs runs. When the project names its jobs, a probe that fails
+/// counts as one, since applying a change would cut off a job it couldn't see; the longest hold
+/// still ends the wait.
 async fn is_busy<D: BrowserDriver>(driver: &D, jobs: &JobSettings) -> bool {
-    let Some(probe) = jobs.probe() else {
+    let Some(probe) = jobs.probe(driver.built_in_job_check()) else {
         return false;
     };
     driver.is_busy(&probe).await.unwrap_or_else(|error| {
-        tracing::warn!("Asking whether a job runs failed, so changes stay held: {error}");
-        true
+        let is_held = jobs.busy_when.is_some();
+        if is_held {
+            tracing::warn!("Asking whether a job runs failed, so changes stay held: {error}");
+        } else {
+            tracing::debug!("asking whether a job runs failed: {error}");
+        }
+        is_held
     })
 }
 
