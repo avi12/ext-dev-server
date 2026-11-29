@@ -1,5 +1,7 @@
-//! What the dev server asks the browser about a theme: the colors it paints with, and what a
-//! relaunch needs from the browser it replaces.
+//! What the dev server asks the browser about a theme: taking a build, the colors it paints with,
+//! and what a relaunch needs from the browser it replaces.
+
+use std::path::Path;
 
 use serde_json::{json, Value};
 use tokio::time::{sleep, Duration};
@@ -23,6 +25,16 @@ const UNRESTORABLE_PREFIXES: [&str; 2] = ["devtools://", "chrome-extension://"];
 impl CdpClient {
     async fn browser_session(&self) -> Result<Session> {
         Session::open(&supervisor::browser_address(self.port).await?).await
+    }
+
+    /// Loads the theme in `directory`, which replaces the one the browser shows; returns its id.
+    pub async fn load_theme(&self, directory: &Path) -> Result<String> {
+        self.loader.load_from(directory).await
+    }
+
+    /// Uninstalls a theme another one replaced.
+    pub async fn uninstall_theme(&self, id: &str) -> Result<()> {
+        self.loader.uninstall(id).await
     }
 
     /// The stylesheet of the colors the browser paints its window with, read in a background tab

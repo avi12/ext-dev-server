@@ -8,10 +8,6 @@ use crate::process::Invocation;
 
 const LIST_WINDOWS_PROCESSES: &str = "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine } | ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }";
 
-/// Chromium's child processes (renderers, GPU, utilities) carry this; the main one doesn't.
-#[cfg(any(windows, test))]
-const CHILD_PROCESS_SWITCH: &str = "--type=";
-
 /// One running process: its id and full command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct RunningProcess {
@@ -145,30 +141,6 @@ pub(crate) async fn stop_on_profile(profile: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Whether `launched_pid` is a browser this dev server started on `profile`, and its main process:
-/// it has to be in the listing, name the profile, and be no child process (`--type=`). Anything the
-/// listing can't confirm is not ours.
-#[cfg(any(windows, test))]
-fn is_launched_browser(processes: &[RunningProcess], launched_pid: u32, profile: &str) -> bool {
-    let on_profile = pids_on_profile(processes, profile, cfg!(windows), std::process::id());
-    processes
-        .iter()
-        .filter(|process| process.pid == launched_pid && on_profile.contains(&process.pid))
-        .any(|process| !process.command_line.contains(CHILD_PROCESS_SWITCH))
-}
-
-/// Confirms from the system's own process listing that `launched_pid` is the main process of the
-/// browser this dev server started on `profile`.
-#[cfg(windows)]
-pub(crate) async fn confirm_launched_browser(launched_pid: u32, profile: &Path) -> Result<bool> {
-    let processes = list_processes().await?;
-    Ok(is_launched_browser(
-        &processes,
-        launched_pid,
-        &profile.display().to_string(),
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use crate::profile::processes::*;
@@ -220,42 +192,6 @@ mod tests {
             pids_on_profile(&processes, r"c:\dev\profile", false, 0),
             Vec::<u32>::new()
         );
-    }
-
-    #[test]
-    fn only_the_launched_main_process_on_the_dev_profile_is_ours() {
-        const RENDERER: u32 = 2;
-        const PERSONAL_BROWSER: u32 = 3;
-        const LOOKALIKE: u32 = 4;
-        const UNLISTED: u32 = 5;
-        let dev = "/p/user-profiles/chrome";
-        let processes = [
-            process(
-                1,
-                "chrome --user-data-dir=/p/user-profiles/chrome --mute-audio",
-            ),
-            process(
-                RENDERER,
-                "chrome --type=renderer --user-data-dir=/p/user-profiles/chrome",
-            ),
-            process(
-                PERSONAL_BROWSER,
-                "chrome --user-data-dir=/home/me/.config/google-chrome",
-            ),
-            process(LOOKALIKE, "msedge --user-data-dir=/p/user-profiles/chrome2"),
-        ];
-        assert!(is_launched_browser(&processes, 1, dev));
-        // A child process, another browser of the same program, a lookalike profile, a process
-        // gone from the listing, or no profile at all is never ours
-        for pid in [RENDERER, PERSONAL_BROWSER, LOOKALIKE, UNLISTED] {
-            assert!(!is_launched_browser(&processes, pid, dev), "{pid}");
-        }
-        assert!(!is_launched_browser(
-            &processes,
-            1,
-            "/p/user-profiles/chrom"
-        ));
-        assert!(!is_launched_browser(&processes, 1, ""));
     }
 
     #[test]

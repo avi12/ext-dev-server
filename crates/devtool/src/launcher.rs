@@ -297,6 +297,7 @@ pub async fn run(args: DevArgs) -> Result<()> {
         }
         Browser::Chrome | Browser::Edge if is_theme => {
             let theme_launch = ThemeLaunch {
+                stages: profile::theme_stages(&profile_directory, browser)?,
                 browser,
                 loaded,
                 project,
@@ -307,8 +308,9 @@ pub async fn run(args: DevArgs) -> Result<()> {
             Box::pin(session.serve_theme(theme_launch)).await?;
         }
         Browser::Chrome | Browser::Edge | Browser::Opera => {
-            let (process, driver) = chromium::launch(launch, None).await?;
-            Box::pin(session.serve(browser, exited(process), driver)).await;
+            let started = chromium::launch(launch, None).await?;
+            let closed = exited(started.process);
+            Box::pin(session.serve(browser, closed, started.client)).await;
         }
     }
     profile::stop_leftover_instances(&profile_directory).await?;

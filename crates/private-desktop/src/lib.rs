@@ -2,6 +2,8 @@
 //! desktop only, and this one is never switched to, so no window of the program, or of anything it
 //! starts, can become the foreground window or cover the user's.
 
+#![cfg(windows)]
+
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::os::windows::ffi::OsStrExt;
@@ -22,7 +24,10 @@ use windows_sys::Win32::System::Threading::{
     CREATE_SUSPENDED, INFINITE, PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOW,
 };
 
-use crate::names::wide;
+/// `text` as a null-terminated UTF-16 string, as Windows takes it.
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
 
 const DESKTOP_PREFIX: &str = "ext-dev-server-";
 const QUOTE: u16 = 0x22;
@@ -199,7 +204,7 @@ pub fn run_on_private_desktop(arguments: &[OsString]) -> io::Result<u32> {
 
 #[cfg(test)]
 mod tests {
-    use crate::desktop::*;
+    use crate::*;
 
     #[test]
     fn arguments_are_quoted_the_way_the_c_runtime_reads_them() {

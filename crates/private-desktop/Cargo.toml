@@ -1,6 +1,6 @@
 [package]
-name = "theme-native"
-description = "Loaded into a browser the dev server launched: repaints its frames through the browser's own theme-change handling when the dev server signals"
+name = "private-desktop"
+description = "Runs a program on a Windows desktop of its own, where none of its windows can be seen or take the focus"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
@@ -8,20 +8,15 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
-[lib]
-crate-type = ["cdylib"]
-
-[dependencies]
-theme-inject = { path = "../theme-inject" }
-
 [target."cfg(windows)".dependencies]
 windows-sys = { version = "0.61.2", features = [
   "Win32_Foundation",
+  "Win32_Graphics_Gdi",
   "Win32_Security",
-  "Win32_System_Threading",
-  "Win32_System_LibraryLoader",
-  "Win32_System_SystemServices",
-  "Win32_UI_WindowsAndMessaging"
+  "Win32_System_Console",
+  "Win32_System_JobObjects",
+  "Win32_System_StationsAndDesktops",
+  "Win32_System_Threading"
 ] }
 
 # avi12-lint:begin rust-config (generated from lint-config rust-config; edit avi12-rust.local.toml)

@@ -104,12 +104,17 @@ pub(crate) fn find_binary(browser: Browser, environment: &Environment) -> Result
     found.ok_or_else(|| Error::Browser(format!("could not find {}", browser.name())))
 }
 
+/// A browser the dev server launched.
+pub(crate) struct Launched {
+    pub(crate) process: Child,
+    pub(crate) client: CdpClient,
+    /// The loaded extension's id, which an Opera that refused the pipe load doesn't give.
+    pub(crate) extension_id: Option<String>,
+}
+
 /// Launches the browser on the start page, or, replacing one, on its `reopened` tabs (the start
 /// page when it showed none) without asking for the focus.
-pub(crate) async fn launch(
-    launch: Launch<'_>,
-    reopened: Option<&[String]>,
-) -> Result<(Child, CdpClient)> {
+pub(crate) async fn launch(launch: Launch<'_>, reopened: Option<&[String]>) -> Result<Launched> {
     let Launch {
         browser,
         project,
@@ -183,19 +188,24 @@ pub(crate) async fn launch(
     };
     let pipe::Launched { process, outcome } = starting.load(pages).await?;
     match outcome {
-        Ok(extension_id) => Ok(match hold {
-            Some(hold) => (
-                process,
-                client.supervising_loads(hold, &extension_id, loaded),
-            ),
-            None => (process, client),
+        Ok(extension_id) => Ok(Launched {
+            process,
+            client: match hold {
+                Some(hold) => client.supervising_loads(hold, &extension_id, loaded),
+                None => client,
+            },
+            extension_id: Some(extension_id),
         }),
         // Returning drops the hold, which lets everything held go
         Err(error) if is_opera => {
             log_event(&format!(
                 "Opera refused the pipe load ({error}) - pages and the background that start after a swap run the loaded build"
             ));
-            Ok((process, client))
+            Ok(Launched {
+                process,
+                client,
+                extension_id: None,
+            })
         }
         Err(error) => Err(Error::Browser(format!("loading the extension: {error}"))),
     }

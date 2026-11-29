@@ -21,7 +21,7 @@ pub(super) async fn run_hidden() -> Result<()> {
         )
         .collect();
     let mut running =
-        tokio::task::spawn_blocking(move || theme_inject::run_on_private_desktop(&arguments));
+        tokio::task::spawn_blocking(move || private_desktop::run_on_private_desktop(&arguments));
     let code = loop {
         tokio::select! {
             outcome = &mut running => break outcome
