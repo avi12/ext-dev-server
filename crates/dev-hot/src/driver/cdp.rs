@@ -103,7 +103,13 @@ impl CdpClient {
         loaded: PageRefresh,
     ) -> Self {
         let name = &self.extension_name;
-        let sender = supervisor::spawn(hold, extension_id, name, Arc::new(loaded));
+        let sender = supervisor::spawn(
+            hold,
+            extension_id,
+            name,
+            Arc::new(loaded),
+            self.loader.clone(),
+        );
         self.supervisor = Some(sender);
         self.origin = Some(supervisor::origin_of(extension_id));
         self

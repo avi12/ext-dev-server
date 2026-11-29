@@ -41,7 +41,7 @@ pub(super) use self::hold::hold;
 pub use self::hold::LoadHold;
 use self::protocol::Paused;
 use crate::content_scripts::{ContentScriptEntry, HostAccess};
-use crate::driver::cdp::http;
+use crate::driver::cdp::{http, ExtensionLoader};
 use crate::error::{Error, Result};
 use crate::pages::hot::ServedScripts;
 use crate::refresh::PageRefresh;
@@ -128,6 +128,10 @@ struct State {
     is_instrumented: bool,
     /// The hot pages' scripts, once there are any.
     hot: Option<ServedScripts>,
+    /// The background build the extension was last reloaded for.
+    reloaded_for: Option<String>,
+    /// Whether that reload's background has yet to start.
+    is_reload_pending: bool,
 }
 
 /// What every task of the supervisor shares.
@@ -136,6 +140,8 @@ pub(super) struct Shared {
     port: Port,
     extension: Extension,
     state: Mutex<State>,
+    /// Loads the extension again over the debugging pipe.
+    loader: ExtensionLoader,
     /// The downloads carried across reloads, when the project names any.
     resume: Option<Cache>,
     /// The jobs started again after a reload, whose requests the background records.
@@ -296,6 +302,7 @@ pub(super) fn spawn(
     id: &str,
     name: &str,
     loaded: Arc<PageRefresh>,
+    extension_loader: ExtensionLoader,
 ) -> mpsc::UnboundedSender<Command> {
     let LoadHold {
         port,
@@ -320,6 +327,7 @@ pub(super) fn spawn(
             loaded,
             ..State::default()
         }),
+        loader: extension_loader,
         restart,
         resume,
         reconciling: tokio::sync::Mutex::new(()),

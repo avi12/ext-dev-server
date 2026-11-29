@@ -221,6 +221,8 @@ Before the new script runs, what the old one holds is shut down, as a stopping w
 - `chrome.debugger` sessions the extension attached, so the new script can attach again
 - Ports, both opened and accepted, native messaging ones included: the other end (a page, an offscreen document, another extension, a native host) gets `onDisconnect` and connects to the new copy. Offscreen documents are not reloaded. A port opened before the dev server joined a background that was already running is not known to it
 
+On Chrome, Edge and Opera, a dev browser opened again on its profile still holds the background it stored last time. The dev server notices as that script starts and loads the extension again, once, so the latest build runs. A tab already open then gets its content scripts back in a world the dev server makes, where `chrome.runtime.connect` is missing until the tab loads again
+
 ## Themes
 
 A theme (a manifest `theme` key and its images, no code) repaints live on every rebuild, with no restart and no tab closing. An invalid theme is reported and the browser keeps the one it shows:
