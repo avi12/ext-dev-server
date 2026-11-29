@@ -13,6 +13,7 @@ mod process_script;
 mod reinstall;
 mod restart;
 mod resume;
+mod theme;
 
 use std::future::{ready, Future};
 use std::path::PathBuf;
@@ -264,9 +265,14 @@ impl BrowserDriver for RdpClient {
     }
 
     /// Firefox applies a static theme as it installs it, and installing it again replaces the
-    /// running one in place.
+    /// running one in place, all but pictures a window already decoded.
     async fn repaint_theme(&self, theme: &PageRefresh) -> Result<()> {
-        self.reload_extension(theme).await.map(|_pages| ())
+        self.reload_extension(theme).await?;
+        // The theme is in place either way
+        if let Err(error) = self.redraw_theme_pictures().await {
+            tracing::warn!("windows may keep the previous theme pictures: {error}");
+        }
+        Ok(())
     }
 
     async fn refresh_pages(&self, refresh: &PageRefresh) -> Result<usize> {
