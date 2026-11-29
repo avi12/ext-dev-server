@@ -16,6 +16,15 @@ const DISCONNECT_PORTS: &str = r"(() => {
   }
   globalThis.__devPorts?.clear();
 })()";
+/// Detaches every debugger the extension attached, so the new script can attach again. The browser
+/// refuses to detach another client's, which stays.
+const DETACH_DEBUGGERS: &str = r"(async () => {
+  const api = globalThis.chrome?.debugger;
+  const targets = await api?.getTargets() ?? [];
+  await Promise.allSettled(targets
+    .filter(target => target.attached)
+    .map(({ tabId, id }) => api.detach(tabId === undefined ? { targetId: id } : { tabId })));
+})()";
 /// The interfaces whose instances stay connected until closed.
 const CONNECTION_INTERFACES: [&str; 4] = [
     "WebSocket",
@@ -80,6 +89,8 @@ impl Session {
                 .await?;
         }
         self.call_on_functions(RELEASE_FUNCTION, None).await?;
+        self.evaluated(&EvaluateParams::awaited(DETACH_DEBUGGERS))
+            .await?;
         // Ports go last, so a peer that connects again at once waits the least for the new script
         for expression in [DISCONNECT_PORTS, WORKER_HOOKS] {
             self.evaluated(&EvaluateParams::by_value(expression))

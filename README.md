@@ -216,6 +216,7 @@ Before the new script runs, what the old one holds is shut down, as a stopping w
 - Extension API listeners (`chrome.*`, and Opera's `opr.*`) and timers
 - The worker's own listeners (`fetch`, `message`, `push`, `notificationclick` and the like, added with `addEventListener` or an `on...` property), so none runs twice
 - `WebSocket`, `WebTransport`, `BroadcastChannel` and `IDBDatabase` instances: closed with their listeners removed first, so the old script neither reconnects nor blocks a database upgrade. The worker's alone; an offscreen document's connections stay
+- `chrome.debugger` sessions the extension attached, so the new script can attach again
 - Ports, both opened and accepted, native messaging ones included: the other end (a page, an offscreen document, another extension, a native host) gets `onDisconnect` and connects to the new copy. Offscreen documents are not reloaded. A port opened before the dev server joined a background that was already running is not known to it
 
 ## Themes
