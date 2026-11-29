@@ -184,16 +184,26 @@ impl Adb {
             .ok();
     }
 
-    /// Unpacks a tar archive into `folder` on the device, creating it first. The archive travels
-    /// as a file: adb forwards a large stdin unreliably, so piping it would cut it short.
-    pub(super) async fn extract(&self, folder: &str, archive: &[u8]) -> Result<()> {
+    /// Where an archive waits on this computer while it is pushed.
+    fn local_archive(&self) -> PathBuf {
         let device_name = self
             .serial
             .replace(|character: char| !character.is_ascii_alphanumeric(), "-");
-        let local = std::env::temp_dir().join(format!(
+        std::env::temp_dir().join(format!(
             "devtool-android-{}-{device_name}.tar",
             std::process::id()
-        ));
+        ))
+    }
+
+    /// Deletes the archive a push cut short by a stop left on this computer, if any.
+    pub(super) async fn remove_local_archive(&self) {
+        tokio::fs::remove_file(self.local_archive()).await.ok();
+    }
+
+    /// Unpacks a tar archive into `folder` on the device, creating it first. The archive travels
+    /// as a file: adb forwards a large stdin unreliably, so piping it would cut it short.
+    pub(super) async fn extract(&self, folder: &str, archive: &[u8]) -> Result<()> {
+        let local = self.local_archive();
         tokio::fs::write(&local, archive).await?;
         let device_archive = format!("{folder}.tar");
         let pushed = self

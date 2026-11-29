@@ -178,6 +178,8 @@ impl DeviceSession {
             }
         }
         self.adb.remove_forward(self.port).await;
+        // Last, so the push a stop cut short has let go of the file by now
+        self.adb.remove_local_archive().await;
     }
 }
 
