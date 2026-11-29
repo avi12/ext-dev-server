@@ -40,7 +40,7 @@ Every setting is optional; a WXT project without the file works as is. Put `devs
 ```toml
 start-url = "https://www.youtube.com/watch?v=aqz-KE-bpKQ"  # the page every dev browser opens on
 output-directory = "build"                                 # WXT's outDir
-output-template = "{browser}-mv3-development"              # WXT's outDirTemplate for one browser
+output-template = "{browser}-mv{manifest-version}-development"  # WXT's outDirTemplate for one browser
 watch = ["src", "wxt.config.ts", "package.json", "bun.lock"] # the .env cascade is always watched
 chromium-args = ["--disable-features=Translate"]
 edge-sign-in = false                                       # true lets the Edge dev browser sign in and sync; by default it can't
@@ -68,6 +68,28 @@ start-url = "https://m.youtube.com"            # defaults to the start-url above
 ```
 
 Without `output-directory`, a build that writes elsewhere (a WXT `outDir` of its own) is found by the manifest it just wrote. In a monorepo, `--package <folder>` develops one workspace package (`devtool dev --package dark` for `packages/dark`): its own `devserver.toml` wins over the workspace's, and the workspace's other top-level folders are watched too.
+
+### Manifest version
+
+The build command picks it; there is no separate setting. `{manifest-version}` in `output-template` follows the command:
+
+| `[build] command` | Firefox, Firefox for Android | Chrome, Edge, Opera |
+| --- | --- | --- |
+| not set (`wxt build --mv3`) | 3 | 3 |
+| `["bun", "run", "wxt", "build", "--mv2"]` | 2 | 2 (current Chrome and Edge don't load it) |
+| `["bun", "run", "wxt", "build"]` (WXT's own choice) | 2 | 3 |
+| your own script with neither flag | looked up as 3, else the folder the first build wrote | the same |
+
+An `output-template` you set yourself is used as written, so give it `{manifest-version}` or the right number.
+
+### Backgrounds
+
+| | Manifest V2 | Manifest V3 |
+| --- | --- | --- |
+| Chromium | background page or scripts: not supported by the dev server | a service worker, optionally with an offscreen document; swapped in place |
+| Firefox | `background.scripts` or `background.page`, persistent by default, an event page with `persistent: false` | `background.scripts` or `background.page`, always an event page; no service worker and no offscreen API |
+
+On Firefox a change to anything the background document runs reinstalls the add-on. A suspended event page has no document to reach: sidecar `after` scripts say so, there are no `[resume]` jobs to read, and the `[jobs]` probe asks another of the extension's open pages, if there is one. While the server is asking, its debugger connection keeps an event page from suspending, so a dev session's event page can live longer than a released one. Scripts registered with Manifest V2's `contentScripts.register` can't be listed, so they are not swapped: a rebuild of one reinstalls the add-on.
 
 ### Extension pages
 
