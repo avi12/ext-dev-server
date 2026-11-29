@@ -18,11 +18,15 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::watch;
 
+use crate::changes::env_files;
 use crate::driver::net::within;
 use crate::error::{Error, Result};
 
 const BUN: &str = "bun";
 const EVALUATE_FLAG: &str = "-e";
+/// Bun would otherwise load dotenv files into the compiler once, and those stale values would win
+/// over every later edit.
+const NO_ENV_FILE_FLAG: &str = "--no-env-file";
 /// A first bundle reads the whole module graph; later ones are warm.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -66,7 +70,7 @@ impl HotCompiler {
     /// Starts the compiler in `project_root`; it stops when dropped.
     pub(super) fn spawn(project_root: &Path) -> Result<Self> {
         let mut child = Command::new(BUN)
-            .args([EVALUATE_FLAG, program::PROGRAM])
+            .args([NO_ENV_FILE_FLAG, EVALUATE_FLAG, program::PROGRAM])
             .current_dir(project_root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -118,7 +122,7 @@ impl HotCompiler {
 
     /// The page whose module script is `entry`, bundled with Svelte HMR.
     pub(super) async fn bundle(&mut self, entry: &Path, browser: &str) -> Result<Bundle> {
-        let request = json!({ "entry": entry, "browser": browser });
+        let request = json!({ "entry": entry, "browser": browser, "envFiles": env_files(browser) });
         self.request("bundle", request).await
     }
 
