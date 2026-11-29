@@ -132,7 +132,9 @@ impl PageSwapper {
             let Some(script) = page.entry_scripts.first() else {
                 continue;
             };
-            match hot.compiler.bundle(&entry, &self.settings.browser).await {
+            let manifest_version = refresh.manifest.get("manifest_version");
+            let browser = &self.settings.browser;
+            match hot.compiler.bundle(&entry, browser, manifest_version).await {
                 Ok(bundle) => {
                     scripts.insert(script.clone(), Arc::from(bundle.body));
                     hot.modules.insert(page.file.clone(), bundle.modules);

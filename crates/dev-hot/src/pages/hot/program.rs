@@ -172,7 +172,7 @@ function hotPlugin(modules) {
   };
 }
 
-function environment(browser) {
+function environment(browser, manifestVersion) {
   const variables = Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(WXT|VITE)_/.test(name)));
   return {
     ...variables,
@@ -181,7 +181,7 @@ function environment(browser) {
     PROD: false,
     SSR: false,
     BROWSER: browser,
-    MANIFEST_VERSION: 3,
+    MANIFEST_VERSION: manifestVersion,
     CHROME: browser === "chrome",
     FIREFOX: browser === "firefox",
     EDGE: browser === "edge",
@@ -192,9 +192,9 @@ function environment(browser) {
 
 let bundledEnvironment;
 
-async function bundle({ entry, browser }) {
+async function bundle({ entry, browser, manifestVersion }) {
   const modules = [];
-  bundledEnvironment = environment(browser);
+  bundledEnvironment = environment(browser, manifestVersion);
   const built = await Bun.build({
     entrypoints: [entry],
     root,
