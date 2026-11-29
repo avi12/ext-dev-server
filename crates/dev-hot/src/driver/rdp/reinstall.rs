@@ -4,9 +4,8 @@
 use std::future::Future;
 
 use crate::driver::rdp::connection::Connection;
-use crate::driver::rdp::extension_tabs;
 use crate::driver::rdp::page_world::{mark_installed, prepare_install};
-use crate::driver::rdp::RdpClient;
+use crate::driver::rdp::{extension_tabs, host_access, RdpClient};
 use crate::error::Result;
 use crate::refresh::PageRefresh;
 
@@ -39,6 +38,9 @@ impl RdpClient {
                 tracing::warn!("the extension's open tabs could not be listed: {error}");
                 None
             });
+        if let Err(error) = host_access::grant_added(&mut connection, &loaded.manifest).await {
+            tracing::warn!("the added host permissions were not granted: {error}");
+        }
         let installed = install.await;
         // Even after a failed install, so no blank tab stays behind
         if let Some(listed) = own_tabs {

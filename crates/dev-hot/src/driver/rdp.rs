@@ -7,6 +7,7 @@ mod carry;
 mod connection;
 mod content_sheets;
 mod extension_tabs;
+mod host_access;
 mod hot;
 mod packet;
 mod page_world;
@@ -102,6 +103,22 @@ async fn evaluate_awaited(
         "mapped": { "await": true },
     });
     evaluation_result(connection, evaluation).await
+}
+
+/// What `expression` resolves to in `console`, which hands an object back as a grip: the value
+/// crosses as JSON text instead.
+async fn evaluate_json(
+    connection: &mut Connection,
+    console: &str,
+    expression: &str,
+) -> Result<Value> {
+    let text = format!("(async () => JSON.stringify(await ({expression})) ?? \"null\")()");
+    let evaluated = evaluate_awaited(connection, console, &text).await?;
+    if let Some(thrown) = field(&evaluated, "exceptionMessage") {
+        return Err(Error::Protocol(thrown.to_owned()));
+    }
+    let json = text_at(&evaluated, "/result")?;
+    Ok(serde_json::from_str(&json)?)
 }
 
 async fn evaluation_result(connection: &mut Connection, evaluation: Value) -> Result<Value> {

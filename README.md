@@ -209,6 +209,12 @@ The app's own profile is used, nothing is cloned. For the session the server set
 | Manifest keys the browser never reads (version, description...) | Nothing to do | Nothing to do |
 | Any other manifest change | Reloads the extension; open tabs are relinked | Reinstalls the add-on |
 
+### What a Firefox reinstall keeps
+
+Quitting the dev Firefox keeps the add-on's storage, and the desktop dev profile also keeps it, and the `moz-extension://` UUID, when the add-on is removed (`about:addons`). Around each reinstall:
+
+- A host permission or content script match the manifest gained is granted before the install, since Firefox grants a manifest's origins on a first install alone. One the manifest already asked for is left as it is, revoked or not
+
 ## Themes
 
 A theme (a manifest `theme` key and its images, no code) repaints live on every rebuild, with no restart and no tab closing. An invalid theme is reported and the browser keeps the one it shows:

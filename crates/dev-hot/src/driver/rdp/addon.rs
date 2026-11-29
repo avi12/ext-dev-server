@@ -6,9 +6,9 @@ use tokio::time::timeout;
 
 use crate::driver::rdp::connection::Connection;
 use crate::driver::rdp::page_world::tab_console;
-use crate::driver::rdp::{evaluate, evaluate_awaited, field, text_at, ROOT_ACTOR};
+use crate::driver::rdp::{evaluate, evaluate_json, field, text_at, ROOT_ACTOR};
 use crate::driver::PAGE_REFRESH_TIMEOUT;
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::pages::expressions::{CLOSE, HOT_APPLIED, RELOAD, RUNS_HOT_BUNDLE};
 use crate::pages::{PageAction, PagePlan, PageUpdate};
 
@@ -101,8 +101,7 @@ pub(super) async fn background_console(connection: &mut Connection) -> Result<Op
         .map(|document| document.console))
 }
 
-/// The value of `expression` in the add-on's background, through its own web console, which
-/// hands a value back as a grip: the value crosses as JSON text instead.
+/// The value of `expression` in the add-on's background, through its own web console.
 pub(super) async fn evaluate_in_addon(
     connection: &mut Connection,
     expression: &str,
@@ -110,13 +109,7 @@ pub(super) async fn evaluate_in_addon(
     let Some(console) = background_console(connection).await? else {
         return Ok(None);
     };
-    let text = format!("(async () => JSON.stringify(await ({expression})) ?? \"null\")()");
-    let evaluated = evaluate_awaited(connection, &console, &text).await?;
-    if let Some(thrown) = field(&evaluated, "exceptionMessage") {
-        return Err(Error::Protocol(thrown.to_owned()));
-    }
-    let json = text_at(&evaluated, "/result")?;
-    Ok(Some(serde_json::from_str(&json)?))
+    Ok(Some(evaluate_json(connection, &console, expression).await?))
 }
 
 /// Swaps the changed components into a page that runs its hot bundle; tells whether each one took.
