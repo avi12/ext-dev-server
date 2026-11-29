@@ -20,6 +20,9 @@ const EXTENSION_SCHEME: &str = "moz-extension://";
 /// The page Firefox makes for `background.scripts`.
 const GENERATED_BACKGROUND_PAGE: &str = "/_generated_background_page.html";
 
+/// True in the add-on's background document, in either manifest version.
+const IS_BACKGROUND: &str = "globalThis.browser?.extension?.getBackgroundPage?.() === window";
+
 /// One of the add-on's live documents.
 struct Document {
     url: String,
@@ -89,16 +92,46 @@ async fn documents(connection: &mut Connection, addon: &Value) -> Result<Vec<Doc
     Ok(documents)
 }
 
-/// The console of the temporarily installed add-on's background page, if it is awake.
+/// The temporarily installed add-on's live documents.
+async fn live_documents(connection: &mut Connection) -> Result<Vec<Document>> {
+    match temporary_addon(connection).await? {
+        Some(addon) => documents(connection, &addon).await,
+        None => Ok(Vec::new()),
+    }
+}
+
+/// The console of the background document among `documents`. A `background.page` has a name of
+/// its own, so each document is asked whether it is that one.
+async fn background_among(
+    connection: &mut Connection,
+    documents: &[Document],
+) -> Result<Option<String>> {
+    for document in documents {
+        if document.url.ends_with(GENERATED_BACKGROUND_PAGE) {
+            return Ok(Some(document.console.clone()));
+        }
+        let reply = evaluate(connection, &document.console, IS_BACKGROUND).await?;
+        let is_background = reply.get("result") == Some(&Value::Bool(true));
+        if is_background {
+            return Ok(Some(document.console.clone()));
+        }
+    }
+    Ok(None)
+}
+
+/// The console of the temporarily installed add-on's background page, if it is awake: a
+/// suspended event page has none.
 pub(super) async fn background_console(connection: &mut Connection) -> Result<Option<String>> {
-    let Some(addon) = temporary_addon(connection).await? else {
-        return Ok(None);
-    };
-    let documents = documents(connection, &addon).await?;
-    Ok(documents
-        .into_iter()
-        .next()
-        .map(|document| document.console))
+    let documents = live_documents(connection).await?;
+    background_among(connection, &documents).await
+}
+
+/// The console of the background page, or, while it sleeps, of another of the add-on's pages.
+pub(super) async fn any_console(connection: &mut Connection) -> Result<Option<String>> {
+    let documents = live_documents(connection).await?;
+    let background = background_among(connection, &documents).await?;
+    let first = documents.into_iter().next();
+    Ok(background.or_else(|| first.map(|document| document.console)))
 }
 
 /// The value of `expression` in the add-on's background, through its own web console, which
