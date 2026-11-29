@@ -23,7 +23,7 @@ struct Package {
 }
 
 async fn pack(root: &Path) -> Result<()> {
-    let environment = Environment::read(root);
+    let environment = Environment::read(root, Browser::Chrome);
     let project = Project::read(root)?;
     let settings = project.crx;
     let source = root.join(&settings.source);

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use dev_hot::changes::DEVELOPMENT_MODE;
 use dev_hot::orchestrator::{Build, Builder};
 use dev_hot::refresh::{PageRefresh, MANIFEST_FILE};
 use dev_hot::swap::SwapSettings;
@@ -15,10 +16,10 @@ use crate::browser::Browser;
 use crate::error::{Error, Result};
 use crate::launcher::log::log_output;
 use crate::launcher::log_event;
+use crate::launcher::restart_notice::LaunchSettings;
 use crate::process::Invocation;
 use crate::project::BuildSettings;
 
-const DEVELOPMENT_MODE: &str = "development";
 /// Read by `wxt.config.ts`: inline source maps, which the browser's debugger can always load.
 const INLINE_SOURCEMAPS_VARIABLE: &str = "WXT_INLINE_SOURCEMAPS";
 /// The browser holds the output files open, so a write can hit a transient Windows lock.
@@ -48,6 +49,7 @@ pub(super) struct ExtensionBuilder {
     /// The output as the last successful build wrote it. The folder itself can differ since: on
     /// Firefox each hot page's bundle is written over its built entry script.
     pub(super) built: Snapshot,
+    pub(super) launched: LaunchSettings,
 }
 
 fn is_retryable(error: &Error, attempt: u32) -> bool {
@@ -215,6 +217,7 @@ impl ExtensionBuilder {
             refresh: PageRefresh::read(output, Arc::clone(&self.swap))?,
         };
         self.built = after;
+        self.launched.check(self.browser, &self.output_directory);
         Ok(build)
     }
 }
@@ -255,6 +258,7 @@ mod tests {
             output_directory: root.join("out"),
             swap: Arc::default(),
             built: Snapshot::default(),
+            launched: LaunchSettings::new(Arc::default()),
         };
         std::process::Command::new("git")
             .args(["init", "--quiet"])

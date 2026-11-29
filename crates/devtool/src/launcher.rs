@@ -4,15 +4,17 @@
 pub(crate) mod build;
 mod desktop;
 mod log;
+mod restart_notice;
 mod sidecar;
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use clap::Args;
+use dev_hot::changes::env_files;
 use dev_hot::changes::watcher::{self, ChangeBatch, WatchConfig};
-use dev_hot::changes::ENV_FILES_MOST_SPECIFIC_FIRST;
 use dev_hot::driver::BrowserDriver;
 use dev_hot::orchestrator::{self, Loaded};
 use dev_hot::refresh::PageRefresh;
@@ -24,6 +26,7 @@ use tokio_util::sync::CancellationToken;
 use self::build::{ExtensionBuilder, Snapshot};
 pub use self::log::log_event;
 use self::log::{install_log_layer, open_dev_log};
+use self::restart_notice::LaunchSettings;
 use crate::browser::{android, chromium, firefox, Browser, Launch, ThemeSupport};
 use crate::error::{Error, Result};
 use crate::profile::{self, Environment};
@@ -93,12 +96,17 @@ impl DevArgs {
     }
 }
 
-fn watch_config(root: &Path, project: &Project, workspace_paths: Vec<RelPath>) -> WatchConfig {
+fn watch_config(
+    root: &Path,
+    project: &Project,
+    browser: Browser,
+    workspace_paths: Vec<RelPath>,
+) -> WatchConfig {
     let paths = project
         .watch
         .iter()
-        .map(String::as_str)
-        .chain(ENV_FILES_MOST_SPECIFIC_FIRST)
+        .cloned()
+        .chain(env_files(browser.build_target()))
         .map(RelPath::new)
         .chain(workspace_paths)
         .collect();
@@ -238,7 +246,7 @@ pub async fn run(args: DevArgs) -> Result<()> {
     } else {
         Vec::new()
     };
-    let environment = Environment::read(&project_root);
+    let environment = Arc::new(Environment::read(&project_root, browser));
     let profile_directory =
         profile::directory(&project_root.join(&project.profiles_directory), browser);
     profile::stop_leftover_instances(&profile_directory).await?;
@@ -249,7 +257,7 @@ pub async fn run(args: DevArgs) -> Result<()> {
     ));
     // Watching starts before the build, so a save made while the browser starts is not lost
     let shutdown = CancellationToken::new();
-    let watched = watch_config(&project_root, &project, workspace_paths);
+    let watched = watch_config(&project_root, &project, browser, workspace_paths);
     let batches = watcher::spawn(watched, shutdown.clone())?;
     let mut builder = ExtensionBuilder {
         project_root: project_root.clone(),
@@ -258,11 +266,13 @@ pub async fn run(args: DevArgs) -> Result<()> {
         output_directory: project.output_directory(&project_root, browser),
         swap: project.swap.settings(),
         built: Snapshot::default(),
+        launched: LaunchSettings::new(Arc::clone(&environment)),
     };
     builder.first_build().await?;
     let extension_directory = builder.output_directory.clone();
     let loaded = PageRefresh::read(&extension_directory, project.swap.settings())?;
     let is_theme = loaded.is_theme;
+    builder.launched.launch(browser, &extension_directory);
     if is_theme {
         ensure_theme_support(browser)?;
     }

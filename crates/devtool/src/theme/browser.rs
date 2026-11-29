@@ -2,6 +2,7 @@
 //! when it can't be made to repaint. Only the process launched here is ever closed.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use dev_hot::driver::cdp::CdpClient;
@@ -26,7 +27,7 @@ pub(crate) struct ThemeLaunch {
     pub(crate) project: Project,
     pub(crate) profile_directory: PathBuf,
     pub(crate) extension_directory: PathBuf,
-    pub(crate) environment: Environment,
+    pub(crate) environment: Arc<Environment>,
     pub(crate) loaded: PageRefresh,
     pub(crate) stages: Stages,
 }

@@ -69,6 +69,14 @@ start-url = "https://m.youtube.com"            # defaults to the start-url above
 
 Without `output-directory`, a build that writes elsewhere (a WXT `outDir` of its own) is found by the manifest it just wrote. In a monorepo, `--package <folder>` develops one workspace package (`devtool dev --package dark` for `packages/dark`): its own `devserver.toml` wins over the workspace's, and the workspace's other top-level folders are watched too.
 
+### Env files
+
+Creating, editing or deleting one of the dotenv files a WXT development build reads rebuilds the extension and swaps in what changed (a manifest change reloads it). They sit in the project root (with `--package`, the package's), and the first one naming a variable wins:
+
+`.env.development.<browser>.local`, `.env.development.<browser>`, `.env.<browser>.local`, `.env.<browser>`, `.env.development.local`, `.env.development`, `.env.local`, `.env`
+
+A non-empty variable of the environment the dev server was started in wins over every file, as it does in WXT; the log names each one that does. The workspace root's files are not read by the build, so they are not watched. A project that points Vite's `envDir` elsewhere adds those files to `watch`. What the server took once at start (a browser binary, the source profile, the add-on id Firefox's profile was set up for) keeps its value, and the log asks for a restart when an edit changes it.
+
 ### Extension pages
 
 The popup, options, new tab, side panel, offscreen documents and every other HTML page of the build are found by reading the built HTML and following its scripts' imports, so a rebuild touches only the pages whose files changed, and never reloads the extension for them:
