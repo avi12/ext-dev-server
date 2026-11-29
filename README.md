@@ -64,9 +64,6 @@ keep-alive = ["offscreen.html"]  # left alone unless its own output changed, the
 [android]  # Firefox for Android, for `devtool dev --android`
 package = "org.mozilla.firefox"                # the app: org.mozilla.firefox (release, the default), org.mozilla.firefox_beta, org.mozilla.fenix (Nightly)
 start-url = "https://m.youtube.com"            # defaults to the start-url above
-
-[theme]  # only read for a theme (a manifest `theme` key)
-repaint = "native"  # or "reload": skip the repaint library on Chromium
 ```
 
 Without `output-directory`, a build that writes elsewhere (a WXT `outDir` of its own) is found by the manifest it just wrote. In a monorepo, `--package <folder>` develops one workspace package (`devtool dev --package dark` for `packages/dark`): its own `devserver.toml` wins over the workspace's, and the workspace's other top-level folders are watched too.
@@ -217,18 +214,16 @@ A theme (a manifest `theme` key and its images, no code) repaints live on every 
 
 | Browser | How |
 | --- | --- |
-| Chrome, Edge | The theme is loaded again over the debugging pipe, which rebuilds its theme pack and repaints every window. The repaint is confirmed (see below), and a browser that fails it is replaced. Open new tab pages in Chrome would keep drawing the previous background picture, whose address never changes, so the server has their background frames fetch it again without reloading any page. The browser starts with every other extension off (`--disable-extensions-except`), since a theme installed in the real profile the dev profile is seeded from would otherwise be put back over the developed one moments after each repaint. On Windows (`repaint = "native"`, the default) a repaint library is then signalled inside the browser: it hands every window of that browser the notifications Windows sends on a system theme change, so the browser's own theme-change handling repaints. It calls no browser function by address, so it works on any build. Window captures of Chrome 158 showed its frames repaint the same with `repaint = "reload"` |
-| Firefox | The add-on is installed again, which replaces the running theme in place. A window can keep drawing a theme picture it already decoded, so the server then has every window fetch the pictures again |
+| Chrome, Edge | Each build is copied into a folder of its own and loaded over the debugging pipe. The browser names an unpacked extension after its folder, so this is a different theme to it, which it switches to as a whole: every window and every open new tab page, pictures included, with no page reloading. The theme it replaces is uninstalled and its folder removed. The browser starts with every other extension off (`--disable-extensions-except`), since a theme installed in the real profile the dev profile is seeded from would otherwise be put back over the developed one |
+| Firefox | Each build is copied into a folder of its own, given a new add-on id there and installed as a temporary add-on, so Firefox switches to it as a whole, pictures included (the same add-on installed again keeps drawing the pictures it already decoded). The themes it replaces are uninstalled. A build Firefox refuses leaves the current theme in place |
 | Opera, Firefox for Android | Refused up front: neither can apply extension themes |
 
 On Chrome and Edge each rebuild goes through these steps:
 
 1. The built theme is checked: the manifest parses, colors and tints are well formed and every image is a PNG or JPEG file. An invalid theme (to this check or to the browser's own) is never a reason to relaunch
-2. It is loaded into the running browser
-3. The repaint counts once the browser has written a new theme pack beside the theme and its colors stylesheet (`chrome://theme/colors.css`, read in a background tab that closes again) names the theme's opaque `frame`, `toolbar` and `ntp_background` colors
-4. Otherwise the browser the server launched is closed and launched again on the new theme, with its tabs reopened in a window that doesn't ask for the focus
-
-The repaint library (`crates/theme-native`) is built on first use into the server's own target folder and loaded only into the browser process the server launched, confirmed by its process id and its dev profile in the system's process listing. Each load is a fresh copy under `user-profiles/theme-native/` named after a session token, and its events carry that token and the browser's process id, so nothing reaches another browser. A rebuilt library is swapped in by unloading the old copy (bounded wait) and loading a new one.
+2. It is copied to `user-profiles/<browser>-themes/<time>/`, without a `key` the manifest may have (which would fix its identity), and loaded into the running browser. The build output is not touched
+3. The repaint counts once the browser has written a theme pack into that folder and its colors stylesheet (`chrome://theme/colors.css`, read in a background tab that closes again) names the theme's opaque `frame`, `toolbar` and `ntp_background` colors
+4. Otherwise, as a last resort, the browser the server launched is closed and launched again on the new theme, with its tabs reopened in a window that doesn't ask for the focus
 
 ## Develop it
 
