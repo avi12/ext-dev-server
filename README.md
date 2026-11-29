@@ -155,6 +155,8 @@ After each rebuild the server asks the expression once. While a job runs:
 - **Applied at once**: content scripts in both worlds, stylesheets and every other extension page (the popup, options), which read the job's progress from storage as before
 - Only while something is held does the server ask again, every `idle-check-ms`; with nothing held it asks nothing between saves
 
+On Chromium, two jobs are seen without any `[jobs]` setting, and held the same way: a `chrome.identity.launchWebAuthFlow` call the background has not had its answer to, and a `chrome.tabCapture` capture that is pending or active. A flow started before the dev server joined a running background is not counted. While any job runs, open offscreen documents are held too, so what they record or play goes on.
+
 Not covered yet: a held background is not swapped in place while the job runs (the job's module state is not handed to the new copy, since a minified build names it differently in each build), and a change that has to apply anyway (`max-hold-minutes`) cuts the job off with no replay of its requests.
 
 ### Sidecars

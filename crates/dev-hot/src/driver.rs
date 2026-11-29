@@ -55,6 +55,17 @@ pub trait BrowserDriver: Send + Sync {
     /// when asking failed.
     fn is_busy(&self, probe: &str) -> impl Future<Output = Result<bool>> + Send;
 
+    /// Statements that return `true` from the busy probe while the extension runs a job the browser
+    /// itself can tell of, whatever the project names; none where the driver knows of none.
+    fn built_in_job_check(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// The files of the open offscreen documents, held with the jobs' pages while a job runs.
+    fn offscreen_documents(&self) -> impl Future<Output = Result<Vec<String>>> + Send {
+        ready(Ok(Vec::new()))
+    }
+
     /// Draws the rebuilt icons on the toolbar; tells whether the background was running to do it.
     fn redraw_icon(&self) -> impl Future<Output = Result<bool>> + Send;
 

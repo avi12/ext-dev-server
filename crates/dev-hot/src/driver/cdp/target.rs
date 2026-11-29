@@ -29,6 +29,8 @@ pub enum TargetKind {
     Iframe,
     /// A service worker, such as the extension's background.
     ServiceWorker,
+    /// How an offscreen document is listed.
+    BackgroundPage,
     /// Any other kind.
     #[serde(other)]
     Other,

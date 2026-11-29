@@ -253,6 +253,24 @@ impl BrowserDriver for CdpClient {
         failure.map_or(Ok(false), Err)
     }
 
+    fn built_in_job_check(&self) -> Option<&'static str> {
+        Some(worker_hooks::BUILT_IN_JOB_CHECK)
+    }
+
+    async fn offscreen_documents(&self) -> Result<Vec<String>> {
+        let Some(origin) = &self.origin else {
+            return Ok(Vec::new());
+        };
+        let targets = self.list_targets().await?;
+        let documents = targets
+            .iter()
+            .filter(|target| target.kind == TargetKind::BackgroundPage)
+            .filter_map(|target| target.url.strip_prefix(origin.as_str()))
+            .filter_map(|path| path.split(['?', '#']).next())
+            .map(str::to_owned);
+        Ok(documents.collect())
+    }
+
     async fn redraw_icon(&self) -> Result<bool> {
         let name = &self.extension_name;
         self.on_workers(|url| async move { Session::redraw_icon(&url, name).await })

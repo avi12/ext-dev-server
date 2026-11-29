@@ -49,24 +49,33 @@ impl Default for JobSettings {
 }
 
 impl JobSettings {
-    /// The expression the browser evaluates, resolving to `true` exactly while a job runs: the
-    /// project's own, or a download the extension started.
-    pub fn probe(&self) -> Option<String> {
-        self.busy_when.as_ref().map(|busy_when| {
+    /// The expression the browser evaluates, resolving to `true` exactly while a job runs: one the
+    /// `built_in` statements of the browser's driver find, the project's own, or, beside it, a
+    /// download the extension started. None when there is nothing to ask.
+    pub fn probe(&self, built_in: Option<&str>) -> Option<String> {
+        let project = self.busy_when.as_ref().map(|busy_when| {
             format!(
-                "(async () => {{ {OWN_DOWNLOADS} const probe = ({busy_when}); \
-                 return Boolean(await (typeof probe === \"function\" ? probe() : probe)); }})()"
+                "{OWN_DOWNLOADS} const probe = ({busy_when}); \
+                 return Boolean(await (typeof probe === \"function\" ? probe() : probe));"
             )
-        })
+        });
+        let is_nothing_to_ask = built_in.is_none() && project.is_none();
+        if is_nothing_to_ask {
+            return None;
+        }
+        let built_in = built_in.unwrap_or_default();
+        let project = project.unwrap_or_else(|| "return false;".to_owned());
+        Some(format!("(async () => {{ {{ {built_in} }} {project} }})()"))
     }
 
     /// Splits `plan` into what the open pages take now and what waits for the jobs to end: the
-    /// updates of the pages the jobs run in.
-    pub fn split(&self, plan: PagePlan) -> (PagePlan, Vec<PageUpdate>) {
-        let (held, now): (Vec<PageUpdate>, Vec<PageUpdate>) = plan
-            .updates
-            .into_iter()
-            .partition(|update| self.pages.contains(&update.file));
+    /// updates of the pages the jobs run in, and of the `offscreen` documents, which hold what a
+    /// running job records or plays.
+    pub fn split(&self, plan: PagePlan, offscreen: &[String]) -> (PagePlan, Vec<PageUpdate>) {
+        let (held, now): (Vec<PageUpdate>, Vec<PageUpdate>) =
+            plan.updates.into_iter().partition(|update| {
+                self.pages.contains(&update.file) || offscreen.contains(&update.file)
+            });
         (PagePlan { updates: now }, held)
     }
 }
@@ -86,7 +95,16 @@ mod tests {
 
     #[test]
     fn no_expression_means_no_jobs() {
-        assert_eq!(JobSettings::default().probe(), None);
+        assert_eq!(JobSettings::default().probe(None), None);
+    }
+
+    #[test]
+    fn the_drivers_own_check_asks_without_any_project_job() {
+        let probe = JobSettings::default().probe(Some("if (flows) return true;"));
+        assert_eq!(
+            probe.as_deref(),
+            Some("(async () => { { if (flows) return true; } return false; })()")
+        );
     }
 
     #[test]
@@ -95,8 +113,8 @@ mod tests {
             busy_when: Some("async () => true".to_owned()),
             ..JobSettings::default()
         };
-        let probe = settings.probe().unwrap_or_default();
-        assert!(probe.starts_with("(async () => { const api = "));
+        let probe = settings.probe(None).unwrap_or_default();
+        assert!(probe.starts_with("(async () => { {  } const api = "));
         assert!(probe.contains(r#"search({ state: "in_progress" })"#));
         assert!(probe.contains("const probe = (async () => true);"));
         assert!(probe.contains("await (typeof probe === \"function\" ? probe() : probe)"));
@@ -111,7 +129,7 @@ mod tests {
         let plan = PagePlan {
             updates: vec![update("popup.html"), update("offscreen.html")],
         };
-        let (now, held) = settings.split(plan);
+        let (now, held) = settings.split(plan, &[]);
         assert_eq!(now.updates, [update("popup.html")]);
         assert_eq!(held, [update("offscreen.html")]);
     }

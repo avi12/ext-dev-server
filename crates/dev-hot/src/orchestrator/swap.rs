@@ -49,14 +49,19 @@ async fn swap<D: BrowserDriver>(
 
 /// Holds back what of a swappable build would cut a running job off: the background swap and
 /// the updates of the pages the jobs run in. Returns the files and page updates applied now.
-fn hold_for_jobs(running: &mut Running, pass: Pass<'_>, plan: PagePlan) -> (Build, PagePlan) {
+fn hold_for_jobs(
+    running: &mut Running,
+    pass: Pass<'_>,
+    plan: PagePlan,
+    offscreen: &[String],
+) -> (Build, PagePlan) {
     let Pass {
         mut build,
         held_pages,
         ..
     } = pass;
     let (mut now, held) = if pass.is_busy {
-        running.jobs.split(plan)
+        running.jobs.split(plan, offscreen)
     } else {
         (plan, Vec::new())
     };
@@ -107,7 +112,15 @@ pub(super) async fn swap_build<D: BrowserDriver>(
         .iter()
         .filter(|file| !pass.build.removed_files.contains(file))
         .any(|file| !pass.build.refresh.is_extension_page_file(file));
-    let (build, plan) = hold_for_jobs(running, pass, plan);
+    let offscreen = if pass.is_busy {
+        driver.offscreen_documents().await.unwrap_or_else(|error| {
+            tracing::warn!("the offscreen documents could not be listed: {error}");
+            Vec::new()
+        })
+    } else {
+        Vec::new()
+    };
+    let (build, plan) = hold_for_jobs(running, pass, plan, &offscreen);
     driver.publish_build().await?;
     let mut pages = 0;
     if is_content_change {
