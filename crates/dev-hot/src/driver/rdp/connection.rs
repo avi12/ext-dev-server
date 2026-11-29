@@ -100,6 +100,12 @@ impl Connection {
 
     /// Sends `packet` and waits for its actor's reply; a reply naming an error is one.
     pub(super) async fn request(&mut self, packet: Value) -> Result<Value> {
+        self.request_within(REPLY_TIMEOUT, packet).await
+    }
+
+    /// [`Self::request`] for an actor that answers only once its work is done: the reply gets
+    /// `limit`.
+    pub(super) async fn request_within(&mut self, limit: Duration, packet: Value) -> Result<Value> {
         let bytes = encode_packet(&packet)?;
         within(
             REPLY_TIMEOUT,
@@ -109,7 +115,9 @@ impl Connection {
         .await?;
         let actor = packet.get("to").unwrap_or(&Value::Null);
         let reply = self
-            .wait_for(|incoming| is_reply_from(incoming, actor))
+            .wait_until(Instant::now() + limit, |incoming| {
+                is_reply_from(incoming, actor)
+            })
             .await?;
         if let Some(error) = reply.get("error") {
             return Err(Error::Protocol(format!("RDP error: {error} in {reply}")));

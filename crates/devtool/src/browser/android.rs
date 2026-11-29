@@ -56,10 +56,13 @@ pub(crate) struct AndroidDriver {
 }
 
 impl AndroidDriver {
-    async fn install(&self) -> Result<()> {
-        let folder = self.mirror.stage_install().await?;
+    /// Only a device failure is reported as one: Firefox's own errors keep their wording.
+    async fn install(&self) -> dev_hot::Result<()> {
+        let staged = self.mirror.stage_install().await;
+        let folder = staged.map_err(|error| host_error(&error))?;
         self.client.install_temporary_addon(&folder).await?;
-        self.mirror.installed(folder).await
+        let recorded = self.mirror.installed(folder).await;
+        recorded.map_err(|error| host_error(&error))
     }
 }
 
@@ -112,8 +115,7 @@ impl BrowserDriver for AndroidDriver {
     async fn reload_extension(&self, loaded: &PageRefresh) -> dev_hot::Result<usize> {
         // The install copies the build, so the hot bundles go into it first
         self.client.publish_build().await?;
-        let install = async { self.install().await.map_err(|error| host_error(&error)) };
-        self.client.reinstall(loaded, install).await
+        self.client.reinstall(loaded, self.install()).await
     }
 
     /// Never reached: Firefox for Android applies no extension theme, so a theme is refused

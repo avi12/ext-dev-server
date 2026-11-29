@@ -1,6 +1,7 @@
 //! The RDP client against an in-process fake Firefox.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use dev_hot::driver::rdp::{encode_packet, PacketDecoder, PrefValue, RdpClient};
 use dev_hot::driver::BrowserDriver;
@@ -11,6 +12,7 @@ use dev_hot::Result;
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::time::sleep;
 
 type CallLog = Arc<Mutex<Vec<String>>>;
 
@@ -26,6 +28,11 @@ fn field<'request>(request: &'request Value, name: &str) -> &'request str {
         .and_then(Value::as_str)
         .unwrap_or_default()
 }
+
+/// Seeded into the call log of a fake that answers an install as a just started Firefox does.
+const SLOW_INSTALL: &str = "slow install";
+/// Longer than any other reply is waited for.
+const SLOW_INSTALL_DELAY: Duration = Duration::from_secs(6);
 
 /// One evaluation in the parent process's console.
 const PARENT_EVALUATION: [&str; 3] = [
@@ -101,6 +108,11 @@ async fn serve(mut stream: TcpStream, calls: CallLog) -> Result<()> {
                 log.push(call);
                 log.extend(is_reopening.then(|| REOPENED.to_owned()));
             }
+            let is_slow_install = field(&request, "type") == "installTemporaryAddon"
+                && logged(&calls).iter().any(|entry| entry == SLOW_INSTALL);
+            if is_slow_install {
+                sleep(SLOW_INSTALL_DELAY).await;
+            }
             for reply in replies(&request, &logged(&calls)) {
                 stream.write_all(&encode_packet(&reply)?).await?;
             }
@@ -131,6 +143,21 @@ async fn the_extension_is_installed_as_a_temporary_add_on() -> Result<()> {
     client.reload_extension(&PageRefresh::default()).await?;
     let install = ["root getRoot", "addons installTemporaryAddon"];
     assert_eq!(logged(&calls), [&PARENT_EVALUATION[..], &install].concat());
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_install_answered_once_firefox_has_started_up_is_waited_for() -> Result<()> {
+    let (client, calls) = start_fake().await?;
+    if let Ok(mut log) = calls.lock() {
+        log.push(SLOW_INSTALL.to_owned());
+    }
+    assert_eq!(client.install_temporary_addon("build").await?, "a@b.c");
+    let installs = logged(&calls)
+        .iter()
+        .filter(|call| call.ends_with("installTemporaryAddon"))
+        .count();
+    assert_eq!(installs, 1);
     Ok(())
 }
 
