@@ -44,13 +44,8 @@ Never work in a copy or sibling directory of the repository. Parallel work happe
 3. Push `main` and the tag, only with the owner's approval
 4. Move each consuming extension's pin and commit `build: move to ext-dev-server vX.Y.Z`. No store deploys
 
-# In progress
-Remove an item once done.
-- 0.4.0 is next, approved by the owner: `main` is ahead of `origin/main`, nothing pushed
-- Merge before releasing: `fix/retest-android` (deleted env file warnings, root-owned device folders; emulator retest unfinished)
-- Chrome, Edge, Opera and Firefox desktop passed
-
 # Known gaps
+- Android: right after a reinstall an alarm reads as missing for a few seconds, and an open popup tab stays stale until its page next changes
 - Chromium loses `storage.session` and alarms when the manifest forces an extension reload (Firefox carries them)
 - Chromium: an extension reload closes an open popup tab, and a relayed content script lacks `chrome.runtime.connect` until its tab reloads
 - Native messaging connections across a swap are untested
