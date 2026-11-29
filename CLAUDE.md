@@ -41,6 +41,12 @@ House Rust rules, generated into `Cargo.toml`, `clippy.toml`, `rustfmt.toml` and
 3. Push `main` and the tag, only with the owner's approval
 4. Move each consuming extension's pin and commit `build: move to ext-dev-server vX.Y.Z`. No store deploys
 
+# In progress
+Remove an item once done.
+- 0.4.0 is next, approved by the owner: `main` is ahead of `origin/main`, nothing pushed
+- Merge before releasing: `fix/retest-desktop` (reload race; Edge and Opera pass) and `fix/retest-android` (deleted env file warnings, root-owned device folders; may hold uncommitted work, emulator retest unfinished), each in a sibling `ext-dev-server.<name>` worktree
+- Chrome and Firefox desktop passed on the merged `main`
+
 # Known gaps
 - Chromium loses `storage.session` and alarms when the manifest forces an extension reload (Firefox carries them)
 - Chromium: an extension reload closes an open popup tab, and a relayed content script lacks `chrome.runtime.connect` until its tab reloads
