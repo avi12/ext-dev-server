@@ -82,6 +82,17 @@ fn change_kind(kind: EventKind) -> Option<ChangeKind> {
     }
 }
 
+/// Whether a scan failed only because its path is gone. A deleted file that is watched by name,
+/// such as a dotenv file, fails every scan until it is back, and its removal is reported as a
+/// change of its own.
+fn is_vanished_path(error: &notify::Error) -> bool {
+    match &error.kind {
+        notify::ErrorKind::PathNotFound => true,
+        notify::ErrorKind::Io(source) => source.kind() == ErrorKind::NotFound,
+        _ => false,
+    }
+}
+
 /// notify's callback: keeps the file events under a watch path and hands them to the async side.
 fn event_handler(
     root: PathBuf,
@@ -91,6 +102,7 @@ fn event_handler(
     move |result| {
         let event = match result {
             Ok(event) => event,
+            Err(error) if is_vanished_path(&error) => return,
             Err(error) => {
                 tracing::warn!("watcher error: {error}");
                 return;
@@ -184,4 +196,20 @@ fn appeared_paths(
         false
     });
     appeared
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use crate::changes::watcher::*;
+
+    #[test]
+    fn only_a_vanished_path_is_a_silent_scan_failure() {
+        let io_error = |kind| notify::Error::io(io::Error::from(kind));
+        assert!(is_vanished_path(&io_error(ErrorKind::NotFound)));
+        assert!(is_vanished_path(&notify::Error::path_not_found()));
+        assert!(!is_vanished_path(&io_error(ErrorKind::PermissionDenied)));
+        assert!(!is_vanished_path(&notify::Error::generic("scan failed")));
+    }
 }

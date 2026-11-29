@@ -6,6 +6,7 @@
 
 mod adb;
 mod mirror;
+mod ownership;
 mod tar;
 
 use std::future::Future;
