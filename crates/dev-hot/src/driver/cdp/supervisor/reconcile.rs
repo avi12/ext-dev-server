@@ -17,7 +17,7 @@ mod worlds;
 
 use std::sync::Arc;
 
-use self::frame::{start_frame, stop_frame};
+use self::frame::{restart_relay, start_frame, stop_frame};
 use self::state::{extension_state, merge_registered};
 use self::worlds::sort_worlds;
 use crate::content_scripts::{FrameUrl, HostAccess};
@@ -53,6 +53,8 @@ struct Tab<'tab> {
     session: &'tab str,
     loaded: &'tab PageRefresh,
     access: &'tab HostAccess,
+    /// Whether the extension has just reloaded, so a relayed world runs an earlier build.
+    is_after_reload: bool,
 }
 
 /// Brings one frame in line; tells whether anything changed.
@@ -76,22 +78,19 @@ async fn sync_frame(
         (false, false) => start_frame(shared, tab, inspector, &worlds, &wanted)
             .await
             .map(|()| true),
-        _ => Ok(false),
+        (false, true) => {
+            let Some(relay) = worlds.relay.as_ref().filter(|_| tab.is_after_reload) else {
+                return Ok(false);
+            };
+            restart_relay(shared, tab, inspector, relay, &wanted)
+                .await
+                .map(|()| true)
+        }
+        (true, false) => Ok(false),
     }
 }
 
-async fn sync_target(
-    shared: &Shared,
-    session: &str,
-    url: &str,
-    loaded: &PageRefresh,
-    access: &HostAccess,
-) -> Result<usize> {
-    let tab = Tab {
-        session,
-        loaded,
-        access,
-    };
+async fn sync_target(shared: &Shared, tab: Tab<'_>, url: &str) -> Result<usize> {
     let mut inspector = Session::open(url).await?;
     let mut changed = 0;
     let outcome = async {
@@ -128,18 +127,33 @@ async fn reconcile(shared: &Shared, reloading: Option<&PageRefresh>) -> Result<u
             Some((session, target.debugger_url().filter(|_| !is_reloading)?))
         })
         .collect();
+    // Each open tab is this one with its own session
+    let any_tab = Tab {
+        session: "",
+        loaded: &loaded,
+        access: &access,
+        is_after_reload: reloading.is_some(),
+    };
     let mut changed = 0;
     // A tab still loading can be too busy to answer, so the ones that failed get a second turn
     // once the rest are done
     let mut busy = Vec::new();
     for (session, url) in open {
-        match sync_target(shared, &session, url, &loaded, &access).await {
+        let tab = Tab {
+            session: &session,
+            ..any_tab
+        };
+        match sync_target(shared, tab, url).await {
             Ok(count) => changed += count,
             Err(_) => busy.push((session, url)),
         }
     }
     for (session, url) in busy {
-        match sync_target(shared, &session, url, &loaded, &access).await {
+        let tab = Tab {
+            session: &session,
+            ..any_tab
+        };
+        match sync_target(shared, tab, url).await {
             Ok(count) => changed += count,
             Err(error) => tracing::warn!("a tab was left as it was: {error}"),
         }

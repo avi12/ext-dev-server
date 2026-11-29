@@ -102,6 +102,52 @@ async fn start_relayed(
     Ok(())
 }
 
+/// Starts the isolated scripts in a world that already reaches the extension.
+async fn run_isolated(
+    shared: &Shared,
+    inspector: &mut Session,
+    context_id: u64,
+    loaded: &PageRefresh,
+    wanted: &Wanted<'_>,
+) -> Result<()> {
+    let ledger = isolated_ledger(Some(&shared.extension.origin), loaded)?;
+    inspector.run_in(context_id, &ledger).await?;
+    let styles = loaded.style_expression_for(&wanted.style_sheets)?;
+    inspector.run_in(context_id, &styles).await?;
+    for source in wanted
+        .isolated
+        .iter()
+        .filter_map(|file| loaded.script_source(file))
+    {
+        inspector.run_in(context_id, source).await?;
+    }
+    Ok(())
+}
+
+/// Retires the copies in a relayed world and starts the loaded build's there: a world made after an
+/// earlier reload still reaches the extension, so it would otherwise keep that build's scripts.
+pub(super) async fn restart_relay(
+    shared: &Shared,
+    tab: &Tab<'_>,
+    inspector: &mut Session,
+    relay: &Relay,
+    wanted: &Wanted<'_>,
+) -> Result<()> {
+    let extension_id = shared.extension.id.as_str();
+    let stops = stop_expressions(all_scripts(tab.loaded, World::Isolated), extension_id);
+    inspector
+        .shut_down_world(relay.context_id, &stops, WorldKind::Linked)
+        .await?;
+    evaluate(
+        shared,
+        tab.session,
+        relay.context_id,
+        relay::RESET_EXPRESSION,
+    )
+    .await?;
+    run_isolated(shared, inspector, relay.context_id, tab.loaded, wanted).await
+}
+
 /// Stops what serves a frame whose host access is gone: its live isolated worlds and its page
 /// scripts. Each stopped world is remembered, so it is neither stopped twice nor counted as serving.
 pub(super) async fn stop_frame(
@@ -162,21 +208,7 @@ pub(super) async fn start_frame(
 ) -> Result<()> {
     let loaded = tab.loaded;
     if let Some(&context_id) = frame.stopped_linked.first() {
-        let ledger = isolated_ledger(Some(&shared.extension.origin), loaded)?;
-        inspector.run_in(context_id, &ledger).await?;
-        inspector
-            .run_in(
-                context_id,
-                &loaded.style_expression_for(&wanted.style_sheets)?,
-            )
-            .await?;
-        for source in wanted
-            .isolated
-            .iter()
-            .filter_map(|file| loaded.script_source(file))
-        {
-            inspector.run_in(context_id, source).await?;
-        }
+        run_isolated(shared, inspector, context_id, loaded, wanted).await?;
         shared
             .state()
             .stopped
