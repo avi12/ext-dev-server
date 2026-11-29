@@ -11,6 +11,8 @@ use crate::launcher::log_event;
 use crate::profile::{clone_files, Environment};
 
 const PROFILES_INI: &str = "profiles.ini";
+/// What Firefox precomputes, the manifests of add-ons among it.
+const STARTUP_CACHE_FOLDER: &str = "startupCache";
 const PROFILE_LOCK_FILES: [&str; 3] = ["parent.lock", ".parentlock", "lock"];
 /// Session state only, so the launch prefs aren't shadowed by the real `prefs.js`. Each `SQLite`
 /// store's `-wal` holds its recent writes (a fresh login) until checkpointed.
@@ -134,6 +136,9 @@ pub(crate) fn setup(
     for lock in PROFILE_LOCK_FILES {
         std::fs::remove_file(profile.join(lock)).ok();
     }
+    // It keeps a manifest by add-on id and version, so a build changed since the last session,
+    // its manifest version included, would run under the old manifest
+    std::fs::remove_dir_all(profile.join(STARTUP_CACHE_FOLDER)).ok();
     let data = data_directory(environment);
     let ini = std::fs::read_to_string(data.join(PROFILES_INI)).unwrap_or_default();
     if let Some(source) = default_profile_path(&ini, &data).filter(|path| path.is_dir()) {
