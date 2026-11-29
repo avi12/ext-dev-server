@@ -13,6 +13,7 @@ use dev_hot::refresh::MANIFEST_FILE;
 use tokio::sync::Mutex;
 
 use crate::browser::android::adb::{quoted, Adb};
+use crate::browser::android::ownership::explain;
 use crate::browser::android::tar::{archive, TarFile};
 use crate::error::Result;
 use crate::launcher::build::snapshot;
@@ -87,13 +88,24 @@ impl DeviceMirror {
     /// An empty device folder for the add-on `gecko_id`, filled from `local_directory`.
     pub(super) async fn create(adb: Adb, local_directory: PathBuf, gecko_id: &str) -> Result<Self> {
         let root = extension_root(gecko_id);
-        adb.shell(&format!("rm -rf {}", quoted(&root))).await?;
-        Ok(Self {
+        let mirror = Self {
             adb,
             local_directory,
             root,
             state: Mutex::default(),
-        })
+        };
+        let command = format!("rm -rf {}", quoted(&mirror.root));
+        let emptied = mirror.adb.shell(&command).await;
+        mirror.explained(emptied).await?;
+        Ok(mirror)
+    }
+
+    /// `outcome`, with a failure a root-owned folder causes told as such.
+    async fn explained<T>(&self, outcome: Result<T>) -> Result<T> {
+        match outcome {
+            Ok(value) => Ok(value),
+            Err(error) => Err(explain(&self.adb, DEVICE_ROOT, &self.root, error).await),
+        }
     }
 
     fn mirror_folder(&self) -> String {
@@ -130,6 +142,11 @@ impl DeviceMirror {
     /// Brings the mirror in line with the build and copies it to a folder no install used, which
     /// it returns. Every install after it goes through here, one at a time.
     pub(super) async fn stage_install(&self) -> Result<String> {
+        let staged = self.copy_to_new_folder().await;
+        self.explained(staged).await
+    }
+
+    async fn copy_to_new_folder(&self) -> Result<String> {
         let mut state = self.state.lock().await;
         self.sync(&mut state).await?;
         let milliseconds = SystemTime::now()
@@ -149,6 +166,11 @@ impl DeviceMirror {
     /// Brings the folder Firefox runs the extension from in line with the build, so pages it loads
     /// after a swap read the new files without an install.
     pub(super) async fn update_installed(&self) -> Result<()> {
+        let updated = self.copy_over_installed().await;
+        self.explained(updated).await
+    }
+
+    async fn copy_over_installed(&self) -> Result<()> {
         let mut state = self.state.lock().await;
         self.sync(&mut state).await?;
         let Some(installed) = &state.installed else {
@@ -170,9 +192,9 @@ impl DeviceMirror {
         let Some(previous) = previous else {
             return Ok(());
         };
-        self.adb
-            .shell(&format!("rm -rf {}", quoted(&previous)))
-            .await?;
+        let command = format!("rm -rf {}", quoted(&previous));
+        let deleted = self.adb.shell(&command).await;
+        self.explained(deleted).await?;
         Ok(())
     }
 }
