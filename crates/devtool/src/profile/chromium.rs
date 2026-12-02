@@ -16,6 +16,8 @@ const SEEDED_SENTINEL: &str = ".seeded";
 const SESSIONS_DIRECTORY: &str = "Sessions";
 /// Names the real Chrome profile to seed from, when it is not the default one.
 const SOURCE_PROFILE_VARIABLE: &str = "DEV_CHROME_SOURCE_PROFILE";
+/// Where Chrome lists a profile's extensions, an unpacked one by the folder it loads from.
+const EXTENSION_LIST_FILES: [&str; 2] = ["Preferences", "Secure Preferences"];
 /// Holds the key that decrypts the cookies.
 const USER_DATA_FILES: [&str; 1] = ["Local State"];
 /// Settings and session only: cache, extensions and storage are skipped so the browser starts lean.
@@ -85,6 +87,32 @@ fn with_developer_mode(stored: &str) -> Value {
     Value::Object(preferences)
 }
 
+/// The preferences without the real profile's extensions. Their folders are skipped, but an unpacked
+/// extension loads from its own folder on disk, and the copy would load it beside the build under
+/// test, enabled too: the state it was disabled in is vouched for by `protection` hashes that no
+/// longer match. `None` when the file is not JSON, which leaves it as it is.
+fn without_extensions(stored: &str) -> Option<Value> {
+    let mut preferences: Map<String, Value> = serde_json::from_str(stored).ok()?;
+    preferences.remove("protection");
+    if let Some(extensions) = preferences
+        .get_mut("extensions")
+        .and_then(Value::as_object_mut)
+    {
+        extensions.remove("settings");
+    }
+    Some(Value::Object(preferences))
+}
+
+fn forget_extensions(file: &Path) -> std::io::Result<()> {
+    let Some(preferences) = std::fs::read_to_string(file)
+        .ok()
+        .and_then(|stored| without_extensions(&stored))
+    else {
+        return Ok(());
+    };
+    std::fs::write(file, preferences.to_string())
+}
+
 fn source_profile_name(browser: Browser, environment: &Environment) -> &str {
     environment
         .get(SOURCE_PROFILE_VARIABLE)
@@ -113,6 +141,9 @@ pub(crate) fn setup(profile: &Path, browser: Browser, environment: &Environment)
         ));
         clone_files(&source, profile, &USER_DATA_FILES)?;
         clone_files(&source_profile, &default, &PROFILE_FILES)?;
+        for file in EXTENSION_LIST_FILES {
+            forget_extensions(&default.join(file))?;
+        }
     }
     std::fs::create_dir_all(&default)?;
     // Opera opens its own first window, restoring the last session's tabs beside one more start
@@ -143,5 +174,14 @@ mod tests {
             with_developer_mode("not json"),
             json!({"extensions":{"ui":{"developer_mode":true}}})
         );
+    }
+
+    #[test]
+    fn real_extensions_are_dropped_with_their_hashes() {
+        let next = without_extensions(
+            r#"{"a":1,"protection":{"macs":{}},"extensions":{"settings":{"abc":{"path":"C:/x"}},"ui":{"b":2}}}"#,
+        );
+        assert_eq!(next, Some(json!({"a":1,"extensions":{"ui":{"b":2}}})));
+        assert_eq!(without_extensions("not json"), None);
     }
 }
