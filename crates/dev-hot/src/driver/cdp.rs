@@ -3,6 +3,7 @@
 //! into whatever starts afterwards. The extension is reloaded by loading it again over the
 //! debugging pipe.
 
+pub mod bridge;
 mod endpoint;
 mod http;
 mod loader;
