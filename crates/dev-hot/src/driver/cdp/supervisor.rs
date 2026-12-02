@@ -41,12 +41,11 @@ pub(super) use self::hold::hold;
 pub use self::hold::LoadHold;
 use self::protocol::Paused;
 use crate::content_scripts::{ContentScriptEntry, HostAccess};
-use crate::driver::cdp::{http, ExtensionLoader};
+use crate::driver::cdp::{http, Endpoint, ExtensionLoader};
 use crate::error::{Error, Result};
 use crate::pages::hot::ServedScripts;
 use crate::refresh::PageRefresh;
 use crate::resume::{Cache, RestartSettings};
-use crate::types::Port;
 
 /// The latest swapped build, or nothing while the loaded one is current.
 pub type Swapped = Option<Arc<PageRefresh>>;
@@ -137,7 +136,7 @@ struct State {
 /// What every task of the supervisor shares.
 pub(super) struct Shared {
     connection: Arc<Connection>,
-    port: Port,
+    endpoint: Endpoint,
     extension: Extension,
     state: Mutex<State>,
     /// Loads the extension again over the debugging pipe.
@@ -293,9 +292,9 @@ pub(super) fn origin_of(id: &str) -> String {
     format!("chrome-extension://{id}/")
 }
 
-/// Where the browser listening on `port` takes a session for the whole browser.
-pub(super) async fn browser_address(port: Port) -> Result<String> {
-    let version = http::get(port, VERSION_PATH).await?;
+/// Where the browser listening on `endpoint` takes a session for the whole browser.
+pub(super) async fn browser_address(endpoint: &Endpoint) -> Result<String> {
+    let version = http::get(endpoint, VERSION_PATH).await?;
     let BrowserVersion {
         web_socket_debugger_url,
     } = serde_json::from_str(&version)?;
@@ -313,7 +312,7 @@ pub(super) fn spawn(
     extension_loader: ExtensionLoader,
 ) -> mpsc::UnboundedSender<Command> {
     let LoadHold {
-        port,
+        endpoint,
         connection,
         events,
         resume,
@@ -321,7 +320,7 @@ pub(super) fn spawn(
     } = hold;
     let shared = Arc::new(Shared {
         connection,
-        port,
+        endpoint,
         extension: Extension {
             id: id.to_owned(),
             origin: origin_of(id),

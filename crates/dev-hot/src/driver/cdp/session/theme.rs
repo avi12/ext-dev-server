@@ -24,7 +24,7 @@ const UNRESTORABLE_PREFIXES: [&str; 2] = ["devtools://", "chrome-extension://"];
 
 impl CdpClient {
     async fn browser_session(&self) -> Result<Session> {
-        Session::open(&supervisor::browser_address(self.port).await?).await
+        Session::open(&supervisor::browser_address(&self.endpoint).await?).await
     }
 
     /// Loads the theme in `directory`, which replaces the one the browser shows; returns its id.
@@ -50,7 +50,7 @@ impl CdpClient {
             .map(|id| TargetId(id.to_owned()))
             .ok_or_else(|| Error::Protocol("the browser opened no page".to_owned()))?;
         let stylesheet = self.stylesheet_in(&id).await;
-        http::get(self.port, &format!("{CLOSE_PATH}{id}")).await?;
+        http::get(&self.endpoint, &format!("{CLOSE_PATH}{id}")).await?;
         stylesheet
     }
 

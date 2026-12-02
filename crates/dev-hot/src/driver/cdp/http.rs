@@ -6,6 +6,7 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
+use crate::driver::cdp::Endpoint;
 use crate::driver::net::{is_response_complete, loopback, within, LOOPBACK};
 use crate::error::{Error, Result};
 use crate::types::Port;
@@ -39,8 +40,9 @@ fn head_of(path: &str, port: Port) -> String {
 }
 
 /// The body of a `200` answer from the debug port, bounded by one timeout for the whole exchange.
-pub(super) async fn get(port: Port, path: &str) -> Result<String> {
-    let head = head_of(path, port);
+pub(super) async fn get(endpoint: &Endpoint, path: &str) -> Result<String> {
+    let port = endpoint.port;
+    let head = head_of(&format!("{}{path}", endpoint.base), port);
     let exchange = async {
         let mut stream = TcpStream::connect(loopback(port)).await?;
         stream.write_all(head.as_bytes()).await?;

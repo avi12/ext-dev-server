@@ -117,7 +117,7 @@ async fn reconcile(shared: &Shared, reloading: Option<&PageRefresh>) -> Result<u
         state.access = access.clone();
         state.documents.clone()
     };
-    let list = http::get(shared.port, TARGETS_PATH).await?;
+    let list = http::get(&shared.endpoint, TARGETS_PATH).await?;
     let targets: Vec<CdpTarget> = serde_json::from_str(&list)?;
     let open: Vec<(String, &str)> = documents
         .into_iter()

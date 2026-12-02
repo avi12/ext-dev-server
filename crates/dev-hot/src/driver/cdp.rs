@@ -3,6 +3,7 @@
 //! into whatever starts afterwards. The extension is reloaded by loading it again over the
 //! debugging pipe.
 
+mod endpoint;
 mod http;
 mod loader;
 pub mod protocol;
@@ -22,6 +23,7 @@ use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{sleep, timeout, Instant};
 
+pub use self::endpoint::Endpoint;
 pub use self::loader::{ExtensionLoader, LoadRequest, PipeCommand};
 use self::refreshing::{forget_cached_files, refresh_target, update_extension_target};
 use self::session::handover::Handover;
@@ -37,7 +39,6 @@ use crate::pages::{PageAction, PagePlan};
 use crate::refresh::{PageRefresh, Script};
 use crate::resume::{RestartSettings, ResumeSettings};
 use crate::swap::SwapSettings;
-use crate::types::Port;
 
 const BACKGROUND_START_TIMEOUT: Duration = Duration::from_secs(5);
 const BACKGROUND_POLL_INTERVAL: Duration = Duration::from_millis(250);
@@ -47,7 +48,7 @@ const CLOSE_PATH: &str = "/json/close/";
 /// A CDP client for one browser's debug port, driving the extension of one name.
 #[derive(Debug, Clone)]
 pub struct CdpClient {
-    port: Port,
+    endpoint: Endpoint,
     extension_name: String,
     loader: ExtensionLoader,
     /// `chrome-extension://<id>/`, once the extension's id is known.
@@ -61,10 +62,14 @@ pub struct CdpClient {
 }
 
 impl CdpClient {
-    /// A client for the browser listening on `port`.
-    pub const fn new(port: Port, extension_name: String, loader: ExtensionLoader) -> Self {
+    /// A client for the browser listening on `endpoint`.
+    pub fn new(
+        endpoint: impl Into<Endpoint>,
+        extension_name: String,
+        loader: ExtensionLoader,
+    ) -> Self {
         Self {
-            port,
+            endpoint: endpoint.into(),
             extension_name,
             loader,
             origin: None,
@@ -90,7 +95,7 @@ impl CdpClient {
     /// Holds what the browser starts from now on, for [`Self::supervising_loads`]. Asked before
     /// the extension is loaded, so its first background worker is held like every later one.
     pub async fn holding_loads(&self) -> Result<LoadHold> {
-        supervisor::hold(self.port, self.resume.clone()).await
+        supervisor::hold(self.endpoint.clone(), self.resume.clone()).await
     }
 
     /// The same client, with the latest build swapped into every page and background worker of the
@@ -123,7 +128,7 @@ impl CdpClient {
 
     /// All targets of the browser (`/json/list`).
     pub async fn list_targets(&self) -> Result<Vec<CdpTarget>> {
-        let list = http::get(self.port, "/json/list").await?;
+        let list = http::get(&self.endpoint, "/json/list").await?;
         Ok(serde_json::from_str(&list)?)
     }
 
@@ -407,7 +412,7 @@ impl BrowserDriver for CdpClient {
                 .update_for(path)
                 .is_some_and(|update| update.action == PageAction::Close);
             if is_closed {
-                http::get(self.port, &format!("{CLOSE_PATH}{}", target.id)).await?;
+                http::get(&self.endpoint, &format!("{CLOSE_PATH}{}", target.id)).await?;
                 updated += 1;
                 continue;
             }
