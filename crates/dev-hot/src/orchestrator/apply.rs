@@ -3,14 +3,14 @@
 
 use tokio::time::Instant;
 
+use crate::continuity::jobs::JobSettings;
 use crate::driver::BrowserDriver;
 use crate::error::Result;
-use crate::jobs::JobSettings;
+use crate::extension::pages::PageUpdate;
+use crate::extension::refresh::PageRefresh;
 use crate::orchestrator::report::{report, Applied};
 use crate::orchestrator::swap::swap_build;
 use crate::orchestrator::{Build, Builder, Running};
-use crate::pages::PageUpdate;
-use crate::refresh::PageRefresh;
 use crate::types::RelPath;
 
 /// Whether one of the extension's jobs runs. When the project names its jobs, a probe that fails

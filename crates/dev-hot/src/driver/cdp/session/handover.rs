@@ -4,13 +4,13 @@
 
 use serde_json::Value;
 
-use crate::content_scripts::{FrameUrl, World};
+use crate::continuity::swap::SwapOrder;
 use crate::driver::cdp::session::tracking::isolated_ledger;
 use crate::driver::cdp::session::{FrameContexts, Session, LINKED_CHECK, RELAY_RESET};
 use crate::driver::ledger;
 use crate::error::Result;
-use crate::refresh::{PageRefresh, Script};
-use crate::swap::SwapOrder;
+use crate::extension::content_scripts::{FrameUrl, World};
+use crate::extension::refresh::{PageRefresh, Script};
 
 /// What the frames of one target are handed, and the extension's origin when known.
 #[derive(Clone, Copy)]

@@ -18,8 +18,8 @@ use std::time::Duration;
 use dev_hot::changes::env_files;
 use dev_hot::changes::watcher::{self, ChangeBatch, WatchConfig};
 use dev_hot::driver::BrowserDriver;
+use dev_hot::extension::refresh::PageRefresh;
 use dev_hot::orchestrator::{self, Loaded};
-use dev_hot::refresh::PageRefresh;
 use dev_hot::types::RelPath;
 use tokio::process::Child;
 use tokio::sync::mpsc;
@@ -31,11 +31,11 @@ pub use self::log::log_event;
 use self::log::{install_log_layer, open_dev_log};
 use self::prebuilt::Prebuilt;
 use self::restart_notice::LaunchSettings;
+use crate::browser::theme::{self, ThemeLaunch};
 use crate::browser::{android, chromium, firefox, Browser, Launch, ThemeSupport};
 use crate::error::{Error, Result};
 use crate::profile::{self, Environment};
 use crate::project::{package_root, shared_workspace_paths, Project, SidecarSettings};
-use crate::theme::{self, ThemeLaunch};
 
 const WATCH_POLL_INTERVAL: Duration = Duration::from_millis(500);
 /// Doubles as the write-settle window, so a build never reads a half-written source.

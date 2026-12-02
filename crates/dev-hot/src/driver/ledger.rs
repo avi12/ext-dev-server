@@ -14,10 +14,10 @@ use serde::Serialize;
 use serde_json::json;
 
 use self::script::INSTALL;
-use crate::content_scripts::World;
+use crate::continuity::swap::ReplayEvent;
 use crate::error::Result;
-use crate::refresh::BUILD_QUERY;
-use crate::swap::ReplayEvent;
+use crate::extension::content_scripts::World;
+use crate::extension::refresh::BUILD_QUERY;
 
 /// The symbol a world keeps its ledger under.
 const LEDGER_KEY: &str = "ext-dev-server.ledger";
@@ -149,8 +149,8 @@ pub(crate) fn cleanup(selectors: &[String]) -> Result<Option<String>> {
 
 #[cfg(test)]
 mod tests {
+    use crate::continuity::swap::ReplayTarget;
     use crate::driver::ledger::*;
-    use crate::swap::ReplayTarget;
 
     #[test]
     fn the_config_is_written_into_the_ledger() -> Result<()> {

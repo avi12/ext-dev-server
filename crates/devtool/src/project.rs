@@ -3,28 +3,26 @@
 
 mod android;
 mod build;
+mod continuity;
 mod crx;
-mod jobs;
 mod pages;
 mod ports;
-mod resume;
 mod sidecar;
-mod swap;
 mod workspace;
 
 pub use self::android::AndroidSettings;
 pub use self::build::BuildSettings;
+pub use self::continuity::jobs::JobsConfig;
+pub use self::continuity::resume::ResumeConfig;
+pub use self::continuity::swap::SwapConfig;
 pub use self::crx::CrxSettings;
-pub use self::jobs::JobsConfig;
 pub use self::pages::Pages;
 pub use self::ports::Ports;
-pub use self::resume::ResumeConfig;
 pub use self::sidecar::SidecarSettings;
-pub use self::swap::SwapConfig;
 
 use std::path::{Path, PathBuf};
 
-use dev_hot::pages::PageSettings;
+use dev_hot::extension::pages::PageSettings;
 use serde::Deserialize;
 
 pub use self::workspace::{package_root, shared_workspace_paths};
@@ -178,7 +176,7 @@ impl Project {
 
 #[cfg(test)]
 mod tests {
-    use dev_hot::pages::PagePolicy;
+    use dev_hot::extension::pages::PagePolicy;
 
     use crate::project::android::DEFAULT_ANDROID_PACKAGE;
     use crate::project::build::DEFAULT_BUILD_COMMAND;

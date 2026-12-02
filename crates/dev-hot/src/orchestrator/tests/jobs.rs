@@ -1,10 +1,10 @@
 //! A running job holds what would interrupt it.
 
+use crate::extension::refresh::MANIFEST_FILE;
 use crate::orchestrator::tests::{
     changed, run_scenario, Outcome, Scenario, BACKGROUND_SCRIPT, LOADED_MANIFEST, OLD_POPUP_CHUNK,
     PAGE_SCRIPT, POPUP_CHUNK, POPUP_PAGE,
 };
-use crate::refresh::MANIFEST_FILE;
 
 async fn run_busy(outcome: Outcome, busy_answers: &'static [Option<bool>]) -> Vec<String> {
     run_scenario(Scenario {

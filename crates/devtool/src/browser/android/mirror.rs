@@ -9,7 +9,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use dev_hot::refresh::MANIFEST_FILE;
+use dev_hot::extension::refresh::MANIFEST_FILE;
 use tokio::sync::Mutex;
 
 use crate::browser::android::adb::{quoted, Adb};

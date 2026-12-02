@@ -2,11 +2,11 @@
 
 use tokio::time::timeout;
 
+use crate::driver::cdp::access::target::{CdpTarget, TargetKind};
 use crate::driver::cdp::session::handover::Handover;
 use crate::driver::cdp::session::Session;
-use crate::driver::cdp::target::{CdpTarget, TargetKind};
 use crate::driver::PAGE_REFRESH_TIMEOUT;
-use crate::pages::PagePlan;
+use crate::extension::pages::PagePlan;
 
 /// A tab running a rebuilt script that is never swapped is reloaded instead.
 pub(super) async fn refresh_target(

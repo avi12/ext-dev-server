@@ -15,16 +15,16 @@ use serde_json::json;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 
+use crate::continuity::swap::SwapOrder;
 use crate::driver::cdp::session::tracking::isolated_ledger;
-use crate::driver::cdp::supervisor::protocol::{
+use crate::driver::cdp::supervisor::relay::{self, PERMISSION_EVENTS};
+use crate::driver::cdp::supervisor::wire::protocol::{
     EvaluationReply, Location, LocationsReply, Paused, SetBreakpointReply,
 };
-use crate::driver::cdp::supervisor::relay::{self, PERMISSION_EVENTS};
 use crate::driver::cdp::supervisor::{Armed, Shared};
 use crate::driver::ledger;
 use crate::error::{Error, Result};
-use crate::refresh::{PageRefresh, Script};
-use crate::swap::SwapOrder;
+use crate::extension::refresh::{PageRefresh, Script};
 
 const INSTRUMENTATION_REASON: &str = "instrumentation";
 /// How long a script may take from its pause to its first statement.

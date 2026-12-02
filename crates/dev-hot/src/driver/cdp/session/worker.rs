@@ -7,7 +7,7 @@
 use crate::driver::cdp::protocol::EvaluateParams;
 use crate::driver::cdp::session::Session;
 use crate::error::Result;
-use crate::refresh::Script;
+use crate::extension::refresh::Script;
 use serde_json::Value;
 
 /// Called on the array of the worker's live functions; tells how many listeners it removed.

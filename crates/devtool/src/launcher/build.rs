@@ -7,9 +7,9 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use dev_hot::changes::DEVELOPMENT_MODE;
+use dev_hot::continuity::swap::SwapSettings;
+use dev_hot::extension::refresh::{PageRefresh, MANIFEST_FILE};
 use dev_hot::orchestrator::{Build, Builder};
-use dev_hot::refresh::{PageRefresh, MANIFEST_FILE};
-use dev_hot::swap::SwapSettings;
 use tokio::time::sleep;
 
 use crate::browser::Browser;

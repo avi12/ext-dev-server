@@ -6,9 +6,9 @@ use std::collections::BTreeSet;
 
 use tokio::time::Instant;
 
+use crate::extension::pages::PageUpdate;
+use crate::extension::refresh::PageRefresh;
 use crate::orchestrator::Build;
-use crate::pages::PageUpdate;
-use crate::refresh::PageRefresh;
 
 /// The changes held back while a job runs.
 #[derive(Debug)]
@@ -84,8 +84,8 @@ impl Held {
 
 #[cfg(test)]
 mod tests {
+    use crate::extension::pages::PageAction;
     use crate::orchestrator::held::*;
-    use crate::pages::PageAction;
 
     fn update(file: &str, action: PageAction) -> PageUpdate {
         PageUpdate {

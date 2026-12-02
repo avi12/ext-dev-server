@@ -6,12 +6,13 @@ A reusable Rust dev server for browser extensions (Chrome, Edge, Opera, Firefox 
 
 # Layout
 - Rust only, a Cargo workspace. No JavaScript or TypeScript files: JavaScript sent into a browser lives as strings in Rust. Bun only runs the toolchain
-- `crates/devtool` (library + binary): `launcher/` (the `dev` command, build, sidecars, hidden desktop), `project/` (settings), `browser/` (launch per browser, adb), `profile/`, `theme/`, `crx.rs`
+- `crates/devtool` (library + binary): `launcher/` (the `dev` command and its arguments, build, `--attach`, `--extension`, sidecars, hidden desktop), `project/` (settings), `browser/` (launch or attach per browser, adb, `theme/`), `profile/`, `crx.rs`
 - `crates/dev-hot` (library `dev_hot`):
   - `changes/` watcher and env files, `orchestrator/` the rebuild loop and what to apply
-  - `refresh/` reads the built manifest, `pages/` extension pages and HMR
-  - `driver/cdp/` Chromium (`session/` per target, `supervisor/` browser-wide), `driver/rdp/` Firefox
-  - `jobs.rs` holds during long jobs, `resume/` downloads that outlive a reload
+  - `extension/`: `refresh/` reads the built manifest, `pages/` extension pages and HMR, `content_scripts.rs`, `stage.rs` theme copies
+  - `continuity/`: `jobs.rs` holds during long jobs, `resume/` downloads that outlive a reload, `swap.rs` swap settings
+  - `driver/cdp/` Chromium (`access/` debug port and pipe, `bridge/` a browser the server didn't launch, `session/` per target, `supervisor/` browser-wide), `driver/rdp/` Firefox (`wire/`, `lifecycle/`, `documents/`, `browser/`, `carried/`)
+- Keep directories to about 8 files and files under about 400 lines: group by concern into a subdirectory, split a file by concern
 - `crates/private-desktop`: the only crate allowed `unsafe`
 
 # Hard rules

@@ -21,7 +21,6 @@ use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
 
 use self::handover::Handover;
 use self::worker::REMOVE_LISTENERS_FUNCTION;
-use crate::content_scripts::FrameUrl;
 use crate::driver::cdp::protocol::{
     encode_command, CallArgument, CallFunctionParams, ContextCreated, EvaluateParams,
     EventListeners, EventListenersParams, ExecutionContext, Frame, FrameTree, FrameTreeResult,
@@ -30,7 +29,8 @@ use crate::driver::cdp::protocol::{
 };
 use crate::driver::net::within;
 use crate::error::{Error, Result};
-use crate::refresh::PageRefresh;
+use crate::extension::content_scripts::FrameUrl;
+use crate::extension::refresh::PageRefresh;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5);

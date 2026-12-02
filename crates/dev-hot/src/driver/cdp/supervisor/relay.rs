@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 
-use crate::driver::cdp::supervisor::protocol::{BindingCalled, EvaluationReply};
+use crate::driver::cdp::supervisor::wire::protocol::{BindingCalled, EvaluationReply};
 use crate::driver::cdp::supervisor::{reconcile, Relay, Shared};
 use crate::error::{Error, Result};
 

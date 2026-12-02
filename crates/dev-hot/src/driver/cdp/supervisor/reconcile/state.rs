@@ -3,11 +3,11 @@
 
 use std::sync::Arc;
 
-use crate::content_scripts::{ContentScriptEntry, HostAccess};
 use crate::driver::cdp::supervisor::relay;
 use crate::driver::cdp::supervisor::Shared;
 use crate::error::{Error, Result};
-use crate::refresh::PageRefresh;
+use crate::extension::content_scripts::{ContentScriptEntry, HostAccess};
+use crate::extension::refresh::PageRefresh;
 
 /// The extension's host access and the content scripts it registered at runtime, read together.
 const EXTENSION_STATE: &str = r"Promise.all([

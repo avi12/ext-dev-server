@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use dev_hot::changes::env_files;
-use dev_hot::stage::Stages;
+use dev_hot::extension::stage::Stages;
 
 pub(crate) use self::chromium::CHROMIUM_PROFILE_NAME;
 pub(crate) use self::processes::stop_on_profile as stop_leftover_instances;

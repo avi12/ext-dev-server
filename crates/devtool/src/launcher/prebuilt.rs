@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use dev_hot::refresh::MANIFEST_FILE;
+use dev_hot::extension::refresh::MANIFEST_FILE;
 use zip::ZipArchive;
 
 use crate::error::{Error, Result};

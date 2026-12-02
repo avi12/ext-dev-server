@@ -5,11 +5,11 @@ use std::sync::Arc;
 
 use crate::driver::BrowserDriver;
 use crate::error::Result;
+use crate::extension::pages::PagePlan;
+use crate::extension::refresh::PageRefresh;
 use crate::orchestrator::apply::Pass;
 use crate::orchestrator::report::Applied;
 use crate::orchestrator::{Build, Running};
-use crate::pages::PagePlan;
-use crate::refresh::PageRefresh;
 
 async fn swap<D: BrowserDriver>(
     driver: &D,

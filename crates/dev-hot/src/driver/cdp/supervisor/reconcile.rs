@@ -20,14 +20,14 @@ use std::sync::Arc;
 use self::frame::{restart_relay, start_frame, stop_frame};
 use self::state::{extension_state, merge_registered};
 use self::worlds::sort_worlds;
-use crate::content_scripts::{FrameUrl, HostAccess};
-use crate::driver::cdp::http;
+use crate::driver::cdp::access::http;
+use crate::driver::cdp::access::target::CdpTarget;
 use crate::driver::cdp::session::frames::FrameWorlds;
 use crate::driver::cdp::session::Session;
 use crate::driver::cdp::supervisor::Shared;
-use crate::driver::cdp::target::CdpTarget;
 use crate::error::{Error, Result};
-use crate::refresh::{FrameScripts, PageRefresh};
+use crate::extension::content_scripts::{FrameUrl, HostAccess};
+use crate::extension::refresh::{FrameScripts, PageRefresh};
 
 const TARGETS_PATH: &str = "/json/list";
 

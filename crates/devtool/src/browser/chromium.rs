@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use dev_hot::driver::cdp::CdpClient;
-use dev_hot::refresh::{PageRefresh, MANIFEST_FILE};
+use dev_hot::extension::refresh::{PageRefresh, MANIFEST_FILE};
 use serde::Deserialize;
 use tokio::process::Child;
 

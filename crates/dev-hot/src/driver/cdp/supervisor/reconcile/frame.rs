@@ -4,18 +4,18 @@ use std::path::Path;
 
 use serde_json::json;
 
-use crate::content_scripts::World;
 use crate::driver::cdp::protocol::relayed_world_name;
 use crate::driver::cdp::session::frames::{FrameWorlds, WorldKind};
 use crate::driver::cdp::session::tracking::isolated_ledger;
 use crate::driver::cdp::session::Session;
-use crate::driver::cdp::supervisor::protocol::{CreatedWorld, EvaluationReply};
 use crate::driver::cdp::supervisor::reconcile::worlds::Worlds;
 use crate::driver::cdp::supervisor::reconcile::{Tab, Wanted};
 use crate::driver::cdp::supervisor::relay::{self, PAGE_BINDING};
+use crate::driver::cdp::supervisor::wire::protocol::{CreatedWorld, EvaluationReply};
 use crate::driver::cdp::supervisor::{Relay, Shared};
 use crate::error::Result;
-use crate::refresh::PageRefresh;
+use crate::extension::content_scripts::World;
+use crate::extension::refresh::PageRefresh;
 
 /// How WXT names a content script's "a newer copy started" event: `<id>:<entrypoint>:<event>`,
 /// the id being `undefined` in the page's own world.

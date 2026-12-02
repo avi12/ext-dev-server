@@ -22,11 +22,11 @@ use self::held::Held;
 use self::report::report;
 use self::swap::swap_new_pages;
 use crate::changes::watcher::ChangeBatch;
+use crate::continuity::jobs::JobSettings;
 use crate::driver::BrowserDriver;
 use crate::error::Result;
-use crate::jobs::JobSettings;
-use crate::pages::{PageSettings, PageSwapper};
-use crate::refresh::PageRefresh;
+use crate::extension::pages::{PageSettings, PageSwapper};
+use crate::extension::refresh::PageRefresh;
 use crate::types::RelPath;
 
 /// How often a driver that can't intercept loads looks for pages loaded since a swap.

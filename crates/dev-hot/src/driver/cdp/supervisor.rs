@@ -14,18 +14,12 @@
 //!
 //! Nothing polls: the connection only reacts to the browser's events and the client's commands.
 
-mod connection;
-mod events;
-mod fulfill;
 mod hold;
-mod hot;
-mod intercept;
-mod protocol;
-mod ranged;
 mod reconcile;
 mod relay;
-mod sabr;
+mod requests;
 mod starts;
+mod wire;
 mod worker;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -35,17 +29,18 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
 
-use self::connection::{Connection, Event};
-use self::events::on_event;
 pub(super) use self::hold::hold;
 pub use self::hold::LoadHold;
-use self::protocol::Paused;
-use crate::content_scripts::{ContentScriptEntry, HostAccess};
-use crate::driver::cdp::{http, Endpoint, ExtensionLoader};
+use self::requests::intercept;
+use self::wire::connection::{Connection, Event};
+use self::wire::events::on_event;
+use self::wire::protocol::Paused;
+use crate::continuity::resume::{Cache, RestartSettings};
+use crate::driver::cdp::{access::http, Endpoint, ExtensionLoader};
 use crate::error::{Error, Result};
-use crate::pages::hot::ServedScripts;
-use crate::refresh::PageRefresh;
-use crate::resume::{Cache, RestartSettings};
+use crate::extension::content_scripts::{ContentScriptEntry, HostAccess};
+use crate::extension::pages::hot::ServedScripts;
+use crate::extension::refresh::PageRefresh;
 
 /// The latest swapped build, or nothing while the loaded one is current.
 pub type Swapped = Option<Arc<PageRefresh>>;

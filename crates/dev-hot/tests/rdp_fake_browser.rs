@@ -3,10 +3,10 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use dev_hot::continuity::swap::SwapSettings;
 use dev_hot::driver::rdp::{encode_packet, PacketDecoder, PrefValue, RdpClient};
 use dev_hot::driver::BrowserDriver;
-use dev_hot::refresh::{PageRefresh, Script};
-use dev_hot::swap::SwapSettings;
+use dev_hot::extension::refresh::{PageRefresh, Script};
 use dev_hot::types::Port;
 use dev_hot::Result;
 use serde_json::{json, Value};

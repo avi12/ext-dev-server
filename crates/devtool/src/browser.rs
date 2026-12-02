@@ -4,13 +4,14 @@ pub(crate) mod android;
 pub(crate) mod chromium;
 pub(crate) mod firefox;
 mod startup;
+pub(crate) mod theme;
 
 use std::path::Path;
 use std::sync::Arc;
 
 use crate::profile::Environment;
 use crate::project::Project;
-use dev_hot::refresh::PageRefresh;
+use dev_hot::extension::refresh::PageRefresh;
 
 const LANGUAGE_VARIABLE: &str = "LANG";
 const DEFAULT_LANGUAGE: &str = "en";

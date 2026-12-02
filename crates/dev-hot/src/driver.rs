@@ -13,12 +13,12 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::content_scripts::ContentScriptEntry;
+use crate::continuity::swap::SwapSettings;
 use crate::error::Result;
-use crate::pages::hot::ServedScripts;
-use crate::pages::PagePlan;
-use crate::refresh::{PageRefresh, Script};
-use crate::swap::SwapSettings;
+use crate::extension::content_scripts::ContentScriptEntry;
+use crate::extension::pages::hot::ServedScripts;
+use crate::extension::pages::PagePlan;
+use crate::extension::refresh::{PageRefresh, Script};
 
 /// A page that stops answering can't hold up the refresh of the others.
 const PAGE_REFRESH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -50,7 +50,7 @@ pub trait BrowserDriver: Send + Sync {
     ) -> impl Future<Output = Result<bool>> + Send;
 
     /// Whether the extension runs a long job right now, as `probe` (from
-    /// [`crate::jobs::JobSettings::probe`]) answers in its background, or in one of its pages
+    /// [`crate::continuity::jobs::JobSettings::probe`]) answers in its background, or in one of its pages
     /// while the background sleeps; `false` when the extension has no context to ask, and an error
     /// when asking failed.
     fn is_busy(&self, probe: &str) -> impl Future<Output = Result<bool>> + Send;

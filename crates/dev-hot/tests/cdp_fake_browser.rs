@@ -3,11 +3,11 @@
 
 use std::sync::{Arc, Mutex};
 
-use dev_hot::content_scripts::ContentScriptEntry;
+use dev_hot::continuity::swap::{ReplayEvent, ReplayTarget, SwapOrder, SwapSettings};
 use dev_hot::driver::cdp::{CdpClient, ExtensionLoader};
 use dev_hot::driver::BrowserDriver;
-use dev_hot::refresh::{PageRefresh, Script};
-use dev_hot::swap::{ReplayEvent, ReplayTarget, SwapOrder, SwapSettings};
+use dev_hot::extension::content_scripts::ContentScriptEntry;
+use dev_hot::extension::refresh::{PageRefresh, Script};
 use dev_hot::types::Port;
 use dev_hot::Result;
 use futures_util::{SinkExt, StreamExt};

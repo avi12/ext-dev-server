@@ -2,26 +2,11 @@
 //! needs no automation flags) and each open page is evaluated into through its tab's web console.
 //! One connection serves one operation and is dropped afterwards.
 
-mod addon;
-mod background;
-mod caches;
-mod carry;
-mod connection;
-mod content_sheets;
-mod extension_tabs;
-mod host_access;
-mod hot;
-mod install;
-mod menus;
-mod packet;
-mod page_world;
-mod prefs;
-mod process_script;
-mod reinstall;
-mod restart;
-mod resume;
-mod state;
-mod theme;
+mod browser;
+mod carried;
+mod documents;
+mod lifecycle;
+mod wire;
 
 use std::future::{ready, Future};
 use std::path::PathBuf;
@@ -31,20 +16,22 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use tokio::time::{sleep, timeout};
 
-use self::addon::{any_console, evaluate_in_addon, extension_origin};
-use self::connection::Connection;
-pub use self::packet::{encode_packet, PacketDecoder};
-use self::page_world::{hand_over, matching_tabs, tab_console, top_frame};
-pub use self::prefs::PrefValue;
-use self::resume::Resume;
-use crate::content_scripts::ContentScriptEntry;
+use self::browser::caches;
+pub use self::browser::prefs::PrefValue;
+use self::carried::resume::Resume;
+use self::documents::addon::{self, any_console, evaluate_in_addon, extension_origin};
+use self::documents::content_sheets;
+use self::documents::page_world::{hand_over, matching_tabs, tab_console, top_frame};
+use self::wire::connection::Connection;
+pub use self::wire::packet::{encode_packet, PacketDecoder};
+use crate::continuity::swap::SwapSettings;
 use crate::driver::{BrowserDriver, PAGE_REFRESH_TIMEOUT};
 use crate::error::{Error, Result};
-use crate::pages::hot::ServedScripts;
-use crate::pages::PagePlan;
-use crate::refresh::{PageRefresh, Script};
-use crate::stage::Stages;
-use crate::swap::SwapSettings;
+use crate::extension::content_scripts::ContentScriptEntry;
+use crate::extension::pages::hot::ServedScripts;
+use crate::extension::pages::PagePlan;
+use crate::extension::refresh::{PageRefresh, Script};
+use crate::extension::stage::Stages;
 use crate::types::Port;
 
 /// The address of Firefox's new tab page.

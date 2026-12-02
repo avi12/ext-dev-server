@@ -6,12 +6,12 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc;
 
-use crate::driver::cdp::supervisor::connection::{Connection, Event};
-use crate::driver::cdp::supervisor::events::auto_attach_parameters;
-use crate::driver::cdp::supervisor::{browser_address, intercept};
+use crate::continuity::resume::{Cache, RestartSettings, ResumeSettings};
+use crate::driver::cdp::supervisor::wire::connection::{Connection, Event};
+use crate::driver::cdp::supervisor::wire::events::auto_attach_parameters;
+use crate::driver::cdp::supervisor::{browser_address, requests::intercept};
 use crate::driver::cdp::Endpoint;
 use crate::error::Result;
-use crate::resume::{Cache, RestartSettings, ResumeSettings};
 
 /// A browser whose new targets and requests are held for a supervisor to come. Their events wait
 /// for it; dropping this closes the connection, which lets them all go.

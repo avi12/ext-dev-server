@@ -13,13 +13,13 @@ use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
 
-use dev_hot::content_scripts::ContentScriptEntry;
+use dev_hot::continuity::swap::SwapSettings;
 use dev_hot::driver::rdp::{PrefValue, RdpClient};
 use dev_hot::driver::BrowserDriver;
-use dev_hot::pages::hot::ServedScripts;
-use dev_hot::pages::PagePlan;
-use dev_hot::refresh::{PageRefresh, Script};
-use dev_hot::swap::SwapSettings;
+use dev_hot::extension::content_scripts::ContentScriptEntry;
+use dev_hot::extension::pages::hot::ServedScripts;
+use dev_hot::extension::pages::PagePlan;
+use dev_hot::extension::refresh::{PageRefresh, Script};
 use dev_hot::types::Port;
 use serde_json::Value;
 use tokio::time::{sleep, Instant};

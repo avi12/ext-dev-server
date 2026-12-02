@@ -8,7 +8,7 @@ use std::process::Stdio;
 
 use dev_hot::driver::rdp::RdpClient;
 use dev_hot::driver::BrowserDriver;
-use dev_hot::refresh::{PageRefresh, MANIFEST_FILE};
+use dev_hot::extension::refresh::{PageRefresh, MANIFEST_FILE};
 use dev_hot::types::Port;
 use serde::Deserialize;
 use tokio::process::{Child, Command};

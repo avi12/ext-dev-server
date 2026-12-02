@@ -3,8 +3,8 @@
 
 use std::time::Duration;
 
+use dev_hot::continuity::resume::{RestartSettings, ResumeSettings};
 use dev_hot::driver::cdp::{CdpClient, ExtensionLoader};
-use dev_hot::resume::{RestartSettings, ResumeSettings};
 use dev_hot::types::Port;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};

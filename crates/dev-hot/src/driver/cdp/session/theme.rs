@@ -8,7 +8,7 @@ use tokio::time::{sleep, Duration};
 
 use crate::driver::cdp::protocol::{EvaluateParams, Method, NoParams};
 use crate::driver::cdp::session::Session;
-use crate::driver::cdp::{http, supervisor, CdpClient, TargetId, TargetKind, CLOSE_PATH};
+use crate::driver::cdp::{access::http, supervisor, CdpClient, TargetId, TargetKind, CLOSE_PATH};
 use crate::error::{Error, Result};
 
 /// The browser's own stylesheet of the colors its window paints with, an installed theme's

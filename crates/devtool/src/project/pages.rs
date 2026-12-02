@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use dev_hot::pages::PagePolicy;
+use dev_hot::extension::pages::PagePolicy;
 use serde::Deserialize;
 
 /// How the extension's own pages (popup, options, side panel, offscreen documents...) take a

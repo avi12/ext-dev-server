@@ -5,11 +5,11 @@
 
 use serde_json::Value;
 
-use crate::content_scripts::World;
 use crate::driver::cdp::session::Session;
 use crate::driver::ledger;
 use crate::error::Result;
-use crate::refresh::PageRefresh;
+use crate::extension::content_scripts::World;
+use crate::extension::refresh::PageRefresh;
 
 /// Installs the ledger in an isolated world of the extension at `origin`, when known.
 pub(in crate::driver::cdp) fn isolated_ledger(

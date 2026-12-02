@@ -3,13 +3,13 @@ use std::future::{ready, Future};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::changes::watcher::{ChangeEvent, ChangeKind};
+use crate::continuity::jobs::JobSettings;
+use crate::continuity::swap::SwapSettings;
 use crate::error::Error;
-use crate::jobs::JobSettings;
+use crate::extension::pages::hot::ServedScripts;
+use crate::extension::pages::{ExtensionPage, PagePlan};
+use crate::extension::refresh::{Script, MANIFEST_FILE};
 use crate::orchestrator::*;
-use crate::pages::hot::ServedScripts;
-use crate::pages::{ExtensionPage, PagePlan};
-use crate::refresh::{Script, MANIFEST_FILE};
-use crate::swap::SwapSettings;
 use crate::types::RelPath;
 
 mod jobs;
