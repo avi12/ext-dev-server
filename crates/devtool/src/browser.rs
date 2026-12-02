@@ -6,6 +6,7 @@ pub(crate) mod firefox;
 mod startup;
 
 use std::path::Path;
+use std::sync::Arc;
 
 use crate::profile::Environment;
 use crate::project::Project;
@@ -89,7 +90,7 @@ pub(crate) struct Launch<'a> {
     pub(crate) project: &'a Project,
     pub(crate) profile_directory: &'a Path,
     pub(crate) extension_directory: &'a Path,
-    pub(crate) environment: &'a Environment,
+    pub(crate) environment: &'a Arc<Environment>,
     /// The build the browser starts with.
     pub(crate) loaded: &'a PageRefresh,
 }

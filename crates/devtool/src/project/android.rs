@@ -5,7 +5,7 @@ use serde::Deserialize;
 pub(super) const DEFAULT_ANDROID_PACKAGE: &str = "org.mozilla.firefox";
 
 /// Firefox for Android: which app on the device, and where it opens.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct AndroidSettings {
     /// The app's package: the release is `org.mozilla.firefox`, Nightly `org.mozilla.fenix`.

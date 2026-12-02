@@ -50,7 +50,7 @@ const DEFAULT_WATCHED: [&str; 6] = [
 ];
 const DEFAULT_ENTRYPOINTS_DIRECTORY: &str = "src/entrypoints";
 /// The project's settings.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Project {
     /// The page every dev browser opens on.

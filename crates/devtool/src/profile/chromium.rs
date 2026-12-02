@@ -36,7 +36,7 @@ const PROFILE_FILES: [&str; 12] = [
     "Network/TransportSecurity",
 ];
 
-fn user_data_directory(browser: Browser, environment: &Environment) -> PathBuf {
+pub(crate) fn user_data_directory(browser: Browser, environment: &Environment) -> PathBuf {
     if cfg!(windows) {
         let (root, relative) = match browser {
             Browser::Opera => ("APPDATA", "Opera Software/Opera Stable"),

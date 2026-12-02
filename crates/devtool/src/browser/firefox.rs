@@ -9,6 +9,7 @@ use std::process::Stdio;
 use dev_hot::driver::rdp::RdpClient;
 use dev_hot::driver::BrowserDriver;
 use dev_hot::refresh::{PageRefresh, MANIFEST_FILE};
+use dev_hot::types::Port;
 use serde::Deserialize;
 use tokio::process::{Child, Command};
 use tokio::time::{sleep, Instant};
@@ -20,6 +21,8 @@ use crate::launcher::log_event;
 use crate::profile::{self, Environment};
 
 const PREFERRED_DEBUGGER_PORT: u16 = 6000;
+/// Names the port of a Firefox attached to, when it is not the default one.
+const DEBUGGER_PORT_VARIABLE: &str = "FIREFOX_DEBUGGER_PORT";
 const PREFERRED_REMOTE_AGENT_PORT: u16 = 9230;
 /// Where automation tools attach; the next free port when another dev Firefox holds it.
 const PREFERRED_MARIONETTE_PORT: u16 = 2829;
@@ -97,6 +100,32 @@ async fn install_when_ready(
         }
         sleep(CONNECT_RETRY_DELAY).await;
     }
+}
+
+/// `--attach` on Firefox: installs the build as a temporary add-on in the Firefox already in use,
+/// which listens for debuggers on `FIREFOX_DEBUGGER_PORT` (6000 by default).
+pub(crate) async fn attach(launch: Launch<'_>) -> Result<RdpClient> {
+    let Launch {
+        project,
+        extension_directory,
+        environment,
+        loaded,
+        ..
+    } = launch;
+    let port = environment
+        .get(DEBUGGER_PORT_VARIABLE)
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(PREFERRED_DEBUGGER_PORT);
+    let driver = RdpClient::new(Port::new(port)?, extension_directory.to_path_buf())
+        .resuming(project.resume.settings());
+    driver.reload_extension(loaded).await.map_err(|error| {
+        Error::Browser(format!(
+            "{error} - in about:config set devtools.debugger.remote-enabled to true and \
+             devtools.debugger.prompt-connection to false, then start Firefox with \
+             -start-debugger-server {port}"
+        ))
+    })?;
+    Ok(driver)
 }
 
 pub(crate) async fn launch(

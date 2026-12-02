@@ -8,7 +8,7 @@ use serde::Deserialize;
 /// How the extension's own pages (popup, options, side panel, offscreen documents...) take a
 /// rebuild. A page with no entry reloads in place; a change to its stylesheets alone always swaps
 /// them in place.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Pages {
     /// Pages the extension keeps open in the background, such as an offscreen document: touched

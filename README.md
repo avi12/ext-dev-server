@@ -69,6 +69,22 @@ start-url = "https://m.youtube.com"            # defaults to the start-url above
 
 Without `output-directory`, a build that writes elsewhere (a WXT `outDir` of its own) is found by the manifest it just wrote. In a monorepo, `--package <folder>` develops one workspace package (`devtool dev --package dark` for `packages/dark`): its own `devserver.toml` wins over the workspace's, and the workspace's other top-level folders are watched too.
 
+### Your everyday browser
+
+`devtool dev --attach` opens no browser. It builds, connects to the one you already use and hot swaps every rebuild into it, as the table under [What swaps](#what-swaps-per-browser) says. Nothing is launched, cloned or muted, no page is opened on `start-url`, and stopping the server leaves the browser running. Add `--edge`, `--opera` or `--firefox` as usual; themes are refused.
+
+**Chrome, Edge, Opera**, once per browser:
+
+1. Open `chrome://inspect/#remote-debugging` (`edge://...`, `opera://...`) and allow remote debugging (Chromium 144 or later)
+2. Run `devtool dev --attach`, and allow the connection when the browser asks (it asks on every start)
+3. The first time, the extensions page opens: turn on developer mode and **Load unpacked** the folder the log names. The server carries on as soon as it is there
+
+The extension is reloaded once on every start, so the browser runs the build just made. A later reload opens the extensions page in a background tab for a moment. `CHROME_USER_DATA_DIR` (`EDGE_...`, `OPERA_...`) names a user data folder other than the default. A store copy of the same extension runs beside the unpacked one, so switch it off.
+
+**Firefox**: in `about:config` set `devtools.debugger.remote-enabled` to `true` and `devtools.debugger.prompt-connection` to `false`, then start Firefox with `-start-debugger-server 6000` (`FIREFOX_DEBUGGER_PORT` names another port). The server installs the build as a temporary add-on, which stands in for an installed copy of the same id until Firefox restarts.
+
+A debugger connection can read and drive everything in the browser, signed-in pages included. Turn the setting off again when you are done.
+
 ### Env files
 
 Creating, editing or deleting one of the dotenv files a WXT development build reads rebuilds the extension and swaps in what changed (a manifest change reloads it). They sit in the project root (with `--package`, the package's), and the first one naming a variable wins:

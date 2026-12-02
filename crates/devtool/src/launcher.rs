@@ -1,6 +1,8 @@
 //! `devtool dev`: set up the isolated profile, build, launch the browser with the extension and
 //! rebuild on every save until the browser closes or Ctrl+C.
 
+mod arguments;
+mod attach;
 pub(crate) mod build;
 mod desktop;
 mod log;
@@ -12,7 +14,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use clap::Args;
 use dev_hot::changes::env_files;
 use dev_hot::changes::watcher::{self, ChangeBatch, WatchConfig};
 use dev_hot::driver::BrowserDriver;
@@ -23,6 +24,7 @@ use tokio::process::Child;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+pub use self::arguments::DevArgs;
 use self::build::{ExtensionBuilder, Snapshot};
 pub use self::log::log_event;
 use self::log::{install_log_layer, open_dev_log};
@@ -36,65 +38,6 @@ use crate::theme::{self, ThemeLaunch};
 const WATCH_POLL_INTERVAL: Duration = Duration::from_millis(500);
 /// Doubles as the write-settle window, so a build never reads a half-written source.
 const REBUILD_DEBOUNCE: Duration = Duration::from_millis(800);
-
-/// `devtool dev`'s arguments.
-#[derive(Debug, Args)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each flag is one independent command-line switch"
-)]
-pub struct DevArgs {
-    /// Develop in Edge instead of Chrome.
-    #[arg(long = "edge", conflicts_with_all = ["is_opera", "is_firefox", "is_android"])]
-    is_edge: bool,
-    /// Develop in Opera instead of Chrome.
-    #[arg(long = "opera", conflicts_with_all = ["is_firefox", "is_android"])]
-    is_opera: bool,
-    /// Develop in Firefox instead of Chrome.
-    #[arg(long = "firefox", conflicts_with = "is_android")]
-    is_firefox: bool,
-    /// Launch Firefox without automation flags, to sign in to Google.
-    #[arg(long = "no-marionette", requires = "is_firefox")]
-    is_marionette_disabled: bool,
-    /// Develop in Firefox for Android on a device or emulator, over adb.
-    #[arg(long = "android")]
-    is_android: bool,
-    /// The device to use when several are connected, as `adb devices` lists it.
-    #[arg(long, requires = "is_android")]
-    android_serial: Option<String>,
-    /// The extension project, or the monorepo holding it.
-    #[arg(long, default_value = ".")]
-    project_root: PathBuf,
-    /// Opens this page instead of the configured `start-url`, for this run only.
-    #[arg(long)]
-    start_url: Option<String>,
-    /// In a monorepo, the workspace package to develop, by its folder's name (`--package dark`
-    /// for `packages/dark`).
-    #[arg(long)]
-    package: Option<String>,
-    /// On Windows, run on a private desktop: the browser is headed, yet none of its windows can
-    /// show or take the foreground.
-    #[arg(long = "hidden-desktop", conflicts_with = "is_android")]
-    is_desktop_hidden: bool,
-}
-
-impl DevArgs {
-    const fn browser(&self) -> Browser {
-        if self.is_android {
-            return Browser::FirefoxAndroid;
-        }
-        if self.is_firefox {
-            return Browser::Firefox;
-        }
-        if self.is_opera {
-            return Browser::Opera;
-        }
-        if self.is_edge {
-            return Browser::Edge;
-        }
-        Browser::Chrome
-    }
-}
 
 fn watch_config(
     root: &Path,
@@ -138,7 +81,7 @@ impl Session {
         driver: impl BrowserDriver + Clone + 'static,
     ) {
         log_event(&format!(
-            "{} launched with the extension sideloaded - watching for changes",
+            "{} has the extension sideloaded - watching for changes",
             browser.name()
         ));
         // A sidecar that can't watch is reported; the extension is served all the same
@@ -204,8 +147,14 @@ fn interrupt_token() -> CancellationToken {
     interrupted
 }
 
-/// Fails for a browser that has no way to apply an extension theme.
-fn ensure_theme_support(browser: Browser) -> Result<()> {
+/// Fails for a browser that has no way to apply an extension theme, and for one attached to: a
+/// theme is taken by launching the browser for it.
+fn ensure_theme_support(browser: Browser, is_attached: bool) -> Result<()> {
+    if is_attached {
+        return Err(Error::Browser(
+            "a theme can't be developed with --attach".to_owned(),
+        ));
+    }
     let is_unsupported = browser.theme_support() == ThemeSupport::None;
     if is_unsupported {
         return Err(Error::Browser(format!(
@@ -249,7 +198,9 @@ pub async fn run(args: DevArgs) -> Result<()> {
     let environment = Arc::new(Environment::read(&project_root, browser));
     let profile_directory =
         profile::directory(&project_root.join(&project.profiles_directory), browser);
-    profile::stop_leftover_instances(&profile_directory).await?;
+    if !args.is_attached {
+        profile::stop_leftover_instances(&profile_directory).await?;
+    }
 
     log_event(&format!(
         "Building for {} (development, inline source maps)",
@@ -274,7 +225,7 @@ pub async fn run(args: DevArgs) -> Result<()> {
     let is_theme = loaded.is_theme;
     builder.launched.launch(browser, &extension_directory);
     if is_theme {
-        ensure_theme_support(browser)?;
+        ensure_theme_support(browser, args.is_attached)?;
     }
 
     let launch = Launch {
@@ -297,6 +248,22 @@ pub async fn run(args: DevArgs) -> Result<()> {
         sidecars: project.sidecars.clone(),
         project_root,
     };
+    Box::pin(serve_browser(&args, session, launch)).await
+}
+
+/// Launches, or attaches to, the browser the arguments name and serves it.
+async fn serve_browser(args: &DevArgs, session: Session, launch: Launch<'_>) -> Result<()> {
+    let Launch {
+        browser,
+        project,
+        profile_directory,
+        extension_directory,
+        environment,
+        loaded,
+    } = launch;
+    if args.is_attached {
+        return Box::pin(attach::serve(session, launch)).await;
+    }
     match browser {
         Browser::FirefoxAndroid => {
             return Box::pin(session.serve_android(launch, args.android_serial.as_deref())).await;
@@ -305,15 +272,15 @@ pub async fn run(args: DevArgs) -> Result<()> {
             let (process, driver) = firefox::launch(launch, !args.is_marionette_disabled).await?;
             Box::pin(session.serve(browser, exited(process), driver)).await;
         }
-        Browser::Chrome | Browser::Edge if is_theme => {
+        Browser::Chrome | Browser::Edge if loaded.is_theme => {
             let theme_launch = ThemeLaunch {
-                stages: profile::theme_stages(&profile_directory, browser)?,
+                stages: profile::theme_stages(profile_directory, browser)?,
                 browser,
-                loaded,
-                project,
-                environment,
-                extension_directory,
-                profile_directory: profile_directory.clone(),
+                loaded: loaded.clone(),
+                project: project.clone(),
+                environment: Arc::clone(environment),
+                extension_directory: extension_directory.to_path_buf(),
+                profile_directory: profile_directory.to_path_buf(),
             };
             Box::pin(session.serve_theme(theme_launch)).await?;
         }
@@ -323,7 +290,7 @@ pub async fn run(args: DevArgs) -> Result<()> {
             Box::pin(session.serve(browser, closed, started.client)).await;
         }
     }
-    profile::stop_leftover_instances(&profile_directory).await?;
+    profile::stop_leftover_instances(profile_directory).await?;
     log_event("Dev server stopped");
     Ok(())
 }

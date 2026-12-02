@@ -1,6 +1,7 @@
 //! The installed Chrome, Edge or Opera on its dev profile, loaded with the extension over the
 //! browser's debugging pipe and driven over its debugging port.
 
+mod attach;
 mod pipe;
 mod switches;
 
@@ -12,6 +13,7 @@ use dev_hot::refresh::{PageRefresh, MANIFEST_FILE};
 use serde::Deserialize;
 use tokio::process::Child;
 
+pub(crate) use self::attach::attach;
 use crate::browser::startup::claim_port;
 use crate::browser::{language_argument, Browser, Launch};
 use crate::error::{Error, Result};
@@ -35,6 +37,13 @@ struct ManifestName {
     name: String,
     /// Present on a theme.
     theme: Option<serde_json::Value>,
+}
+
+impl ManifestName {
+    fn read(extension_directory: &Path) -> Result<Self> {
+        let manifest = std::fs::read_to_string(extension_directory.join(MANIFEST_FILE))?;
+        Ok(serde_json::from_str(&manifest)?)
+    }
 }
 
 fn version_numbers(name: &str) -> Option<Vec<u64>> {
@@ -124,8 +133,7 @@ pub(crate) async fn launch(launch: Launch<'_>, reopened: Option<&[String]>) -> R
         ..
     } = launch;
     profile::chromium::setup(profile_directory, browser, environment)?;
-    let manifest = std::fs::read_to_string(extension_directory.join(MANIFEST_FILE))?;
-    let ManifestName { name, theme } = serde_json::from_str(&manifest)?;
+    let ManifestName { name, theme } = ManifestName::read(extension_directory)?;
     let is_opera = browser == Browser::Opera;
     let port = claim_port(project.port(browser), "debug")?;
     let mut command = Command::new(find_binary(browser, environment)?);

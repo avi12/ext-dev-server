@@ -7,7 +7,7 @@ const DEFAULT_EDGE_PORT: u16 = 9336;
 pub(super) const DEFAULT_OPERA_PORT: u16 = 9340;
 
 /// The preferred debugging port per Chromium browser.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Ports {
     /// Chrome's port.
