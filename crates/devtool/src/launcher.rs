@@ -6,6 +6,7 @@ mod attach;
 pub(crate) mod build;
 mod desktop;
 mod log;
+mod prebuilt;
 mod restart_notice;
 mod sidecar;
 
@@ -28,6 +29,7 @@ pub use self::arguments::DevArgs;
 use self::build::{ExtensionBuilder, Snapshot};
 pub use self::log::log_event;
 use self::log::{install_log_layer, open_dev_log};
+use self::prebuilt::Prebuilt;
 use self::restart_notice::LaunchSettings;
 use crate::browser::{android, chromium, firefox, Browser, Launch, ThemeSupport};
 use crate::error::{Error, Result};
@@ -39,22 +41,35 @@ const WATCH_POLL_INTERVAL: Duration = Duration::from_millis(500);
 /// Doubles as the write-settle window, so a build never reads a half-written source.
 const REBUILD_DEBOUNCE: Duration = Duration::from_millis(800);
 
+/// The project's sources, or the folder or zip built elsewhere.
 fn watch_config(
     root: &Path,
     project: &Project,
     browser: Browser,
     workspace_paths: Vec<RelPath>,
+    prebuilt: Option<&Prebuilt>,
 ) -> WatchConfig {
-    let paths = project
-        .watch
-        .iter()
-        .cloned()
-        .chain(env_files(browser.build_target()))
-        .map(RelPath::new)
-        .chain(workspace_paths)
-        .collect();
+    let sources = || {
+        let paths = project
+            .watch
+            .iter()
+            .cloned()
+            .chain(env_files(browser.build_target()))
+            .map(RelPath::new)
+            .chain(workspace_paths)
+            .collect();
+        (root.to_path_buf(), paths)
+    };
+    let built = |prebuilt: &Prebuilt| {
+        let source = prebuilt.source();
+        let parent = source.parent().unwrap_or(source);
+        let name = source.strip_prefix(parent).unwrap_or(source);
+        let paths = vec![RelPath::new(name.to_string_lossy())];
+        (parent.to_path_buf(), paths)
+    };
+    let (root, paths) = prebuilt.map_or_else(sources, built);
     WatchConfig {
-        root: root.to_path_buf(),
+        root,
         paths,
         poll_interval: WATCH_POLL_INTERVAL,
         debounce: REBUILD_DEBOUNCE,
@@ -175,6 +190,26 @@ fn read_project(roots: &[&Path], start_url: Option<&str>) -> Result<Project> {
     Ok(project)
 }
 
+/// Logs what the extension is loaded from.
+fn announce_source(browser: Browser, prebuilt: Option<&Prebuilt>) {
+    let message = prebuilt.map_or_else(
+        || {
+            format!(
+                "Building for {} (development, inline source maps)",
+                browser.name()
+            )
+        },
+        |prebuilt| {
+            format!(
+                "Sideloading {} into {}",
+                prebuilt.source().display(),
+                browser.name()
+            )
+        },
+    );
+    log_event(&message);
+}
+
 /// Runs the dev server until the browser closes or Ctrl+C.
 pub async fn run(args: DevArgs) -> Result<()> {
     if args.is_desktop_hidden {
@@ -202,19 +237,33 @@ pub async fn run(args: DevArgs) -> Result<()> {
         profile::stop_leftover_instances(&profile_directory).await?;
     }
 
-    log_event(&format!(
-        "Building for {} (development, inline source maps)",
-        browser.name()
-    ));
+    let prebuilt = match &args.extension {
+        Some(path) => {
+            let unpacked = profile_directory.with_file_name(format!("{}-unpacked", browser.slug()));
+            Some(Prebuilt::find(path, unpacked, &project_root)?)
+        }
+        None => None,
+    };
+    announce_source(browser, prebuilt.as_ref());
     // Watching starts before the build, so a save made while the browser starts is not lost
     let shutdown = CancellationToken::new();
-    let watched = watch_config(&project_root, &project, browser, workspace_paths);
+    let watched = watch_config(
+        &project_root,
+        &project,
+        browser,
+        workspace_paths,
+        prebuilt.as_ref(),
+    );
     let batches = watcher::spawn(watched, shutdown.clone())?;
     let mut builder = ExtensionBuilder {
         project_root: project_root.clone(),
         browser,
         settings: project.build.clone(),
-        output_directory: project.output_directory(&project_root, browser),
+        output_directory: prebuilt.as_ref().map_or_else(
+            || project.output_directory(&project_root, browser),
+            |prebuilt| prebuilt.directory().to_path_buf(),
+        ),
+        prebuilt,
         swap: project.swap.settings(),
         built: Snapshot::default(),
         launched: LaunchSettings::new(Arc::clone(&environment)),

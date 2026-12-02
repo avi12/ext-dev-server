@@ -85,6 +85,10 @@ The extension is reloaded once on every start, so the browser runs the build jus
 
 A debugger connection can read and drive everything in the browser, signed-in pages included. Turn the setting off again when you are done.
 
+### An extension built elsewhere
+
+`devtool dev --extension <folder or zip>` builds nothing: it sideloads that extension and swaps in every change to it, as it would a rebuild. A zip is unpacked beside the dev profile (`user-profiles/<browser>-unpacked`), from its root or from the one folder everything in it was zipped in, and a newer zip is unpacked over it, only the changed files rewritten. It combines with `--attach` and every browser flag. Run it from outside the extension's folder: `--project-root` (the current folder by default) is where `devserver.toml`, the profiles and the logs live.
+
 ### Env files
 
 Creating, editing or deleting one of the dotenv files a WXT development build reads rebuilds the extension and swaps in what changed (a manifest change reloads it). They sit in the project root (with `--package`, the package's), and the first one naming a variable wins:

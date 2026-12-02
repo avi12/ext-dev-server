@@ -42,6 +42,8 @@ thiserror = "2"
 dotenvy = "0.15"
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry"] }
+# `--extension <zip>`: unpacks it
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 # Local wall-clock time in the "[2:05:33 PM]" log prefix
 jiff = "0.2"
 

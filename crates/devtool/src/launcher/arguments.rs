@@ -52,6 +52,9 @@ pub struct DevArgs {
         conflicts_with_all = ["is_android", "is_desktop_hidden", "is_marionette_disabled", "start_url"]
     )]
     pub(super) is_attached: bool,
+    /// Builds nothing: sideloads this extension folder or zip, and swaps in its changes.
+    #[arg(long, value_name = "PATH", conflicts_with = "package")]
+    pub(super) extension: Option<PathBuf>,
 }
 
 impl DevArgs {

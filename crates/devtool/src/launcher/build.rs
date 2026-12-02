@@ -16,6 +16,7 @@ use crate::browser::Browser;
 use crate::error::{Error, Result};
 use crate::launcher::log::log_output;
 use crate::launcher::log_event;
+use crate::launcher::prebuilt::Prebuilt;
 use crate::launcher::restart_notice::LaunchSettings;
 use crate::process::Invocation;
 use crate::project::BuildSettings;
@@ -44,6 +45,8 @@ pub(super) struct ExtensionBuilder {
     pub(super) project_root: PathBuf,
     pub(super) browser: Browser,
     pub(super) settings: BuildSettings,
+    /// Built elsewhere: nothing runs, its folder is only brought up to date.
+    pub(super) prebuilt: Option<Prebuilt>,
     pub(super) output_directory: PathBuf,
     pub(super) swap: Arc<SwapSettings>,
     /// The output as the last successful build wrote it. The folder itself can differ since: on
@@ -151,6 +154,9 @@ fn changed_files(before: &Snapshot, after: &Snapshot) -> Vec<String> {
 
 impl ExtensionBuilder {
     async fn build_once(&self) -> Result<()> {
+        if let Some(prebuilt) = &self.prebuilt {
+            return prebuilt.refresh();
+        }
         let Some((program, arguments)) = self.settings.command.split_first() else {
             return Err(Error::Config("the build command is empty".to_owned()));
         };
@@ -193,6 +199,10 @@ impl ExtensionBuilder {
     pub(super) async fn first_build(&mut self) -> Result<()> {
         let started = SystemTime::now();
         self.build_with_lock_retry().await?;
+        if self.prebuilt.is_some() {
+            self.built = snapshot(&self.output_directory)?;
+            return Ok(());
+        }
         let manifest = self.output_directory.join(MANIFEST_FILE);
         let is_rewritten = written_since(&manifest, started).is_some();
         let found = if is_rewritten {
@@ -272,6 +282,7 @@ mod tests {
                 command: command.map(str::to_owned).to_vec(),
                 ..BuildSettings::default()
             },
+            prebuilt: None,
             output_directory: root.join("out"),
             swap: Arc::default(),
             built: Snapshot::default(),
@@ -310,6 +321,7 @@ mod tests {
                 command: command.map(str::to_owned).to_vec(),
                 ..BuildSettings::default()
             },
+            prebuilt: None,
             output_directory: root.join("mv3"),
             swap: Arc::default(),
             built: Snapshot::default(),
