@@ -2,6 +2,9 @@
 //! runtime, and the locale the browser chose for it.
 
 use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::time::timeout;
 
 use crate::driver::cdp::supervisor::relay;
 use crate::driver::cdp::supervisor::Shared;
@@ -16,6 +19,9 @@ const EXTENSION_STATE: &str = r"Promise.all([
   chrome.scripting?.getRegisteredContentScripts?.() ?? [],
   chrome.runtime.getManifest().current_locale ?? null,
 ])";
+
+/// How long the background may take to tell what the extension holds.
+const STATE_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// What the extension holds right now.
 #[derive(Debug, Default)]
@@ -64,23 +70,20 @@ pub(super) fn merge_registered(
         .unwrap_or_else(|| Arc::clone(&state.loaded)))
 }
 
-/// What the extension holds right now. Only a service worker can be asked: an extension without
-/// one (no background at all, or a Manifest V2 background page, which this driver doesn't reach)
-/// is taken to hold what its content scripts match, in its default locale.
-pub(super) async fn extension_state(shared: &Shared) -> Result<ExtensionState> {
-    let unasked = {
-        let state = shared.state();
-        let loaded = &state.loaded;
-        loaded.background.is_none().then(|| HostAccess {
-            origins: loaded.matches.clone(),
-        })
-    };
-    if let Some(access) = unasked {
-        return Ok(ExtensionState {
-            access,
-            ..ExtensionState::default()
-        });
+/// What the extension is taken to hold when its background can't tell: what its content scripts
+/// match, the content scripts it registered as last read, and its default locale.
+fn assumed_state(shared: &Shared) -> ExtensionState {
+    let state = shared.state();
+    ExtensionState {
+        access: HostAccess {
+            origins: state.loaded.matches.clone(),
+        },
+        registered: state.registered.clone(),
+        locale: None,
     }
+}
+
+async fn read_state(shared: &Shared) -> Result<ExtensionState> {
     let read = relay::in_worker(shared, EXTENSION_STATE)
         .await?
         .map_err(Error::Protocol)?;
@@ -90,4 +93,24 @@ pub(super) async fn extension_state(shared: &Shared) -> Result<ExtensionState> {
         registered,
         locale,
     })
+}
+
+/// What the extension holds right now. Only a service worker can be asked: an extension without
+/// one (no background at all, or a Manifest V2 background page, which this driver doesn't reach),
+/// or a background that doesn't answer within [`STATE_TIMEOUT`], is taken to hold what
+/// [`assumed_state`] says, so the open frames are brought in line all the same.
+pub(super) async fn extension_state(shared: &Shared) -> ExtensionState {
+    let has_background = shared.state().loaded.background.is_some();
+    if !has_background {
+        return assumed_state(shared);
+    }
+    let failure = match timeout(STATE_TIMEOUT, read_state(shared)).await {
+        Ok(Ok(state)) => return state,
+        Ok(Err(error)) => error.to_string(),
+        Err(_elapsed) => format!("no answer within {}s", STATE_TIMEOUT.as_secs()),
+    };
+    tracing::warn!(
+        "the background did not tell what the extension holds ({failure}) - taking the host access its manifest asks for"
+    );
+    assumed_state(shared)
 }

@@ -16,9 +16,11 @@ mod state;
 mod worlds;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde_json::Value;
 use tokio::sync::OnceCell;
+use tokio::time::timeout;
 
 use self::frame::{restart_relay, start_frame, stop_frame};
 use self::state::{extension_state, merge_registered, ExtensionState};
@@ -33,6 +35,9 @@ use crate::extension::content_scripts::{FrameUrl, HostAccess};
 use crate::extension::refresh::{FrameScripts, PageRefresh};
 
 const TARGETS_PATH: &str = "/json/list";
+/// How long bringing every open frame in line may take, so a page or background that stops
+/// answering never holds up the next turn.
+const RECONCILE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// What one frame needs.
 type Wanted<'refresh> = FrameScripts<'refresh>;
@@ -148,7 +153,7 @@ async fn reconcile(shared: &Shared, reloading: Option<&PageRefresh>) -> Result<u
         access,
         registered,
         locale,
-    } = extension_state(shared).await?;
+    } = extension_state(shared).await;
     // What a frame starts is the build that runs now, the swapped one once there is one
     let loaded = merge_registered(shared, registered)?;
     let documents = {
@@ -215,7 +220,15 @@ pub(super) async fn run(
     reloading: Option<Arc<PageRefresh>>,
 ) {
     let _one_at_a_time = shared.reconciling.lock().await;
-    match reconcile(&shared, reloading.as_deref()).await {
+    let outcome = timeout(RECONCILE_TIMEOUT, reconcile(&shared, reloading.as_deref())).await;
+    let Ok(outcome) = outcome else {
+        tracing::warn!(
+            "{reason} - open frames were not all brought in line within {}s",
+            RECONCILE_TIMEOUT.as_secs()
+        );
+        return;
+    };
+    match outcome {
         Ok(0) => {}
         Ok(changed) => tracing::info!(
             "{reason} - brought {changed} open frame(s) in line with the content scripts"
