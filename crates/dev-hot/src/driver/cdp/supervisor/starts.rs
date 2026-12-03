@@ -47,15 +47,19 @@ const START_QUERY: &str = "start";
 /// The latest build of a starting content script: an isolated copy keeps a ledger of what it
 /// leaves running, and a copy of a script the extension injects into the page's own world releases
 /// the copies already there, before or after it runs as the project's swap order says.
-fn content_start(origin: &str, refresh: &PageRefresh, file: &str) -> Result<Option<Start>> {
-    let of_file = |scripts: &[Script]| scripts.iter().find(|script| script.file == file).cloned();
+fn content_start<'refresh>(
+    origin: &str,
+    refresh: &'refresh PageRefresh,
+    file: &str,
+) -> Result<Option<Start>> {
+    let of_file = |scripts: &'refresh [Script]| scripts.iter().find(|script| script.file == file);
     if let Some(script) = of_file(&refresh.isolated_scripts) {
         let install = isolated_ledger(Some(origin), refresh)?;
         let begin = ledger::begin(&script.copy)?;
         return Ok(Some(Start {
             file: file.to_owned(),
             prelude: Some(format!("{install}\n;{begin}")),
-            replacement: Some(script.source),
+            replacement: Some(script.source.to_string()),
             postlude: None,
         }));
     }

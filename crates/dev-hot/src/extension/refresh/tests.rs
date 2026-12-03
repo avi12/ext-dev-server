@@ -179,7 +179,7 @@ fn only_a_manifest_key_the_extension_reads_changes_the_stamp() -> Result<()> {
 fn the_mark_changes_with_the_scripts() {
     let script = |source: &str| Script {
         file: "main.js".to_owned(),
-        source: source.to_owned(),
+        source: source.into(),
         copy: "main.js".to_owned(),
     };
     let first = PageRefresh {

@@ -3,6 +3,7 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
+use std::sync::Arc;
 
 use crate::error::Result;
 use crate::extension::refresh::PageRefresh;
@@ -23,7 +24,7 @@ pub struct Script {
     /// The output file, as the manifest names it.
     pub file: String,
     /// Its text, named after the copy for the debugger.
-    pub source: String,
+    pub source: Arc<str>,
     /// The script URL this copy's code runs from: the file tagged with the build.
     pub copy: String,
 }
@@ -32,7 +33,7 @@ impl Script {
     pub(super) fn read(output_directory: &Path, file: &str) -> Result<Self> {
         Ok(Self {
             file: file.to_owned(),
-            source: std::fs::read_to_string(output_directory.join(file))?,
+            source: std::fs::read_to_string(output_directory.join(file))?.into(),
             copy: String::new(),
         })
     }
@@ -40,7 +41,7 @@ impl Script {
     /// Names the copy after the build `tag`.
     pub(super) fn tag(&mut self, tag: u64) {
         self.copy = format!("{}?{BUILD_QUERY}={tag:x}", self.file);
-        self.source = format!("{}{SOURCE_URL_LINE}{}", self.source, self.copy);
+        self.source = format!("{}{SOURCE_URL_LINE}{}", self.source, self.copy).into();
     }
 }
 
@@ -57,7 +58,7 @@ pub fn is_same_source(built: &str, running: &str) -> bool {
 #[derive(Default)]
 pub(super) struct Known {
     pub(super) scripts: Vec<Script>,
-    pub(super) style_sheets: Vec<(String, String)>,
+    pub(super) style_sheets: Vec<(String, Arc<str>)>,
 }
 
 impl Known {
@@ -66,7 +67,7 @@ impl Known {
         Some(self.scripts.swap_remove(i_script))
     }
 
-    pub(super) fn take_style_sheet(&mut self, file: &str) -> Option<(String, String)> {
+    pub(super) fn take_style_sheet(&mut self, file: &str) -> Option<(String, Arc<str>)> {
         let i_sheet = self
             .style_sheets
             .iter()
@@ -107,7 +108,7 @@ impl PageRefresh {
             .chain(&self.isolated_scripts)
             .chain(&self.injected_scripts)
             .chain(&self.background)
-            .map(|script| script.source.as_str())
+            .map(|script| &*script.source)
             .collect();
         let tag = hash_of(&(&self.style_sheets, texts));
         self.build_tag = tag;

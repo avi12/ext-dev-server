@@ -66,7 +66,7 @@ pub struct PageRefresh {
     /// The manifest's content script entries, which decide which frame runs which script.
     pub entries: Vec<ContentScriptEntry>,
     /// Each stylesheet's file and text.
-    pub style_sheets: Vec<(String, String)>,
+    pub style_sheets: Vec<(String, Arc<str>)>,
     /// The manifest as the extension reads it.
     pub manifest: Value,
     /// Whether the build is a theme: no code, just the manifest's `theme` and its images.
@@ -156,7 +156,7 @@ impl PageRefresh {
                     sheet
                 } else {
                     let text = std::fs::read_to_string(self.output_directory.join(file))?;
-                    (file.clone(), text)
+                    (file.clone(), text.into())
                 };
                 self.style_sheets.push(sheet);
             }
@@ -183,7 +183,7 @@ impl PageRefresh {
         self.entries = entries;
         self.matches.sort();
         self.matches.dedup();
-        self.style_expression = style_expression(&self.style_sheets.iter().collect::<Vec<_>>())?;
+        self.style_expression = style_expression(&self.style_sheets)?;
         Ok(())
     }
 
@@ -268,7 +268,7 @@ impl PageRefresh {
         self.content_scripts()
             .chain(&self.background)
             .find(|script| script.file == file)
-            .map(|script| script.source.as_str())
+            .map(|script| &*script.source)
     }
 
     /// Whether `file` is the background's.

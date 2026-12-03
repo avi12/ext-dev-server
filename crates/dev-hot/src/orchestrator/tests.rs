@@ -64,7 +64,7 @@ const fn changed(files: &'static [&'static str]) -> Outcome {
 fn script(file: &str) -> Script {
     Script {
         file: file.to_owned(),
-        source: format!("{file}()"),
+        source: format!("{file}()").into(),
         copy: file.to_owned(),
     }
 }

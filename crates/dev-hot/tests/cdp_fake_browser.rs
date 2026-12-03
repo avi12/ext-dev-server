@@ -209,12 +209,12 @@ async fn matching_pages_are_evaluated_into_their_own_matching_frames() -> Result
         matches: vec!["https://www.youtube.com/*".to_owned()],
         page_scripts: vec![Script {
             file: "main.js".to_owned(),
-            source: "run()".to_owned(),
+            source: "run()".into(),
             copy: "main.js?ext-dev-build=1".to_owned(),
         }],
         isolated_scripts: vec![Script {
             file: "bridge.js".to_owned(),
-            source: "bridge()".to_owned(),
+            source: "bridge()".into(),
             copy: "bridge.js?ext-dev-build=1".to_owned(),
         }],
         entries: youtube_entries(),
@@ -242,7 +242,7 @@ async fn matching_pages_are_evaluated_into_their_own_matching_frames() -> Result
 fn scripts_refresh(swap: SwapSettings) -> PageRefresh {
     let script = |file: &str| Script {
         file: file.to_owned(),
-        source: format!("{file}()"),
+        source: format!("{file}()").into(),
         copy: format!("{file}?ext-dev-build=1"),
     };
     PageRefresh {
@@ -333,7 +333,7 @@ async fn a_registered_script_is_handed_only_to_the_frames_it_matches() -> Result
     refresh.entries.extend(registered);
     refresh.isolated_scripts.push(Script {
         file: "twitch.js".to_owned(),
-        source: "twitch()".to_owned(),
+        source: "twitch()".into(),
         copy: "twitch.js?ext-dev-build=1".to_owned(),
     });
     assert_eq!(fake.client.refresh_pages(&refresh).await?, 1);

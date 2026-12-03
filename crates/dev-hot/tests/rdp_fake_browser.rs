@@ -174,7 +174,7 @@ async fn only_matching_tabs_are_evaluated_into() -> Result<()> {
         page_scripts: ["one", "two"]
             .map(|source| Script {
                 file: format!("{source}.js"),
-                source: source.to_owned(),
+                source: source.into(),
                 copy: format!("{source}.js"),
             })
             .into(),
@@ -258,7 +258,7 @@ async fn a_reinstall_releases_the_page_world_copies_first_and_marks_the_tabs_aft
         matches: vec!["https://www.youtube.com/*".to_owned()],
         injected_scripts: vec![Script {
             file: "youtube-page.js".to_owned(),
-            source: "page".to_owned(),
+            source: "page".into(),
             copy: "youtube-page.js".to_owned(),
         }],
         swap: Arc::new(SwapSettings {
@@ -335,7 +335,7 @@ async fn a_restyled_tab_loses_the_add_ons_older_sheet() -> Result<()> {
     let (client, calls) = start_fake().await?;
     let refresh = PageRefresh {
         matches: vec!["https://www.youtube.com/*".to_owned()],
-        style_sheets: vec![("youtube.css".to_owned(), "html {}".to_owned())],
+        style_sheets: vec![("youtube.css".to_owned(), "html {}".into())],
         entries: serde_json::from_value(json!([{
             "matches": ["https://www.youtube.com/*"],
             "css": ["youtube.css"],

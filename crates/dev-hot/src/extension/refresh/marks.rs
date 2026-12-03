@@ -1,6 +1,8 @@
 //! The expressions a document is handed: the stylesheets put in place, and the mark on `<html>`
 //! telling which build it already has.
 
+use std::sync::Arc;
+
 use crate::error::Result;
 use crate::extension::refresh::script::{hash_of, Script};
 use crate::extension::refresh::PageRefresh;
@@ -12,8 +14,14 @@ const DEV_BUILD_ATTRIBUTE: &str = "data-ext-dev-build";
 
 /// The extension's own stylesheets stay as loaded, so each rebuilt one comes as a `<style>` tagged
 /// with its file and replaced in place on the next rebuild.
-pub(super) fn style_expression(style_sheets: &[&(String, String)]) -> Result<String> {
-    let sheets = serde_json::to_string(style_sheets)?;
+pub(super) fn style_expression<'sheet>(
+    style_sheets: impl IntoIterator<Item = &'sheet (String, Arc<str>)>,
+) -> Result<String> {
+    let sheets: Vec<(&str, &str)> = style_sheets
+        .into_iter()
+        .map(|(file, text)| (file.as_str(), &**text))
+        .collect();
+    let sheets = serde_json::to_string(&sheets)?;
     Ok(format!(
         r#"(() => {{
   for (const [file, text] of {sheets}) {{
@@ -29,12 +37,11 @@ pub(super) fn style_expression(style_sheets: &[&(String, String)]) -> Result<Str
 impl PageRefresh {
     /// Puts the stylesheets of `files` in place.
     pub fn style_expression_for(&self, files: &[&str]) -> Result<String> {
-        let chosen: Vec<_> = self
+        let chosen = self
             .style_sheets
             .iter()
-            .filter(|(file, _)| files.contains(&file.as_str()))
-            .collect();
-        style_expression(&chosen)
+            .filter(|(file, _)| files.contains(&file.as_str()));
+        style_expression(chosen)
     }
 
     /// Identifies what a document was handed.
