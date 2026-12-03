@@ -96,10 +96,18 @@ impl BrowserDriver for CdpClient {
             .collect();
         targets.sort_by_key(|target| !is_extension_worker(target));
         let ownership = self.ownership_check()?;
+        let ownership = &ownership;
+        // Asked together, answers kept in the worker-first order
+        let answers = join_all(
+            targets
+                .iter()
+                .filter_map(CdpTarget::debugger_url)
+                .map(|url| timeout(PAGE_REFRESH_TIMEOUT, Session::probe(url, ownership, probe))),
+        )
+        .await;
         let mut failure = None;
-        for url in targets.iter().filter_map(CdpTarget::debugger_url) {
-            let asking = Session::probe(url, &ownership, probe);
-            match timeout(PAGE_REFRESH_TIMEOUT, asking).await {
+        for answer in answers {
+            match answer {
                 Ok(Ok(Some(is_busy))) => return Ok(is_busy),
                 Ok(Ok(None)) => {}
                 Ok(Err(error)) => failure = Some(error),
@@ -237,18 +245,21 @@ impl BrowserDriver for CdpClient {
             let is_extension_url = target.url.starts_with(origin.as_str());
             target.kind != TargetKind::ServiceWorker && (is_extension_url || target.is_new_tab())
         });
-        let mut updated = 0;
-        for target in pages {
+        // Each page is its own target, so one page's reload never waits on another's load
+        let refreshes = pages.map(|target| async move {
             let path = target.url.get(origin.len()..).unwrap_or_default();
             let is_closed = plan
                 .update_for(path)
                 .is_some_and(|update| update.action == PageAction::Close);
-            if is_closed {
-                http::get(&self.endpoint, &format!("{CLOSE_PATH}{}", target.id)).await?;
-                updated += 1;
-                continue;
+            if !is_closed {
+                return Ok(update_extension_target(&target, plan, origin).await);
             }
-            updated += update_extension_target(&target, plan, origin).await;
+            http::get(&self.endpoint, &format!("{CLOSE_PATH}{}", target.id)).await?;
+            Ok::<usize, Error>(1)
+        });
+        let mut updated = 0;
+        for outcome in join_all(refreshes).await {
+            updated += outcome?;
         }
         Ok(updated)
     }
