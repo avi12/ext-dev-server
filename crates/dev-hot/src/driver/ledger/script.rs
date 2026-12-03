@@ -139,7 +139,7 @@ pub(super) const INSTALL: &str = r#"(() => {
   timer("requestAnimationFrame", "cancelAnimationFrame", true);
   timer("requestIdleCallback", "cancelIdleCallback", true);
 
-  // The nodes a copy puts in the document, removed when it is released, after what could put them
+  // The nodes a copy adds to the document, removed when it is released, after what could put them
   // back has stopped. Held weakly, so a copy that inserts often keeps no detached node alive
   const NODE_PRUNE_AT = 512;
   const insertedBy = node => node instanceof DocumentFragment ? [...node.childNodes] : node instanceof Node ? [node] : [];
@@ -151,7 +151,8 @@ pub(super) const INSTALL: &str = r#"(() => {
       const url = copyOf();
       if (!url) return apply(original, this, args);
       if (isReleased(url)) return refused[name]?.(args);
-      const nodes = nodesOf(args).flatMap(insertedBy);
+      // A node already in the document is the page's, only moved - releasing the copy leaves it be
+      const nodes = nodesOf(args).flatMap(insertedBy).filter(node => !node.isConnected);
       const outcome = apply(original, this, args);
       const entry = entryOf(url);
       for (const node of nodes) entry.nodes.push(new WeakRef(node));
