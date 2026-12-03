@@ -48,7 +48,7 @@ pub(super) const WORKER_HELPERS: &str = r#"(registrationEvent => {
 pub(super) const WORKER_MESSAGING: &str = r#"(dispatch => {
   if (globalThis.__devRelayInbound) return;
   const api = globalThis.chrome;
-  const registry = { message: new Set(), connect: new Set() };
+  const registry = globalThis.__devRelayRegistry = { message: new Set(), connect: new Set() };
   for (const [kind, event] of [["message", api?.runtime?.onMessage], ["connect", api?.runtime?.onConnect]]) {
     if (!event) continue;
     const add = event.addListener;

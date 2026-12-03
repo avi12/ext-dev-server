@@ -86,8 +86,19 @@ async fn adopt_if_active(shared: Arc<Shared>, session: String) {
     shared.state().worker.get_or_insert_with(|| session.clone());
     ready(&shared, &session);
     // The prelude alone, which hooks a background the dev server joined after its script ran
-    if let Err(error) = relay::in_worker(&shared, "").await {
+    let hooked = match relay::in_worker(&shared, "").await {
+        Ok(Ok(_)) => Ok(()),
+        Ok(Err(error)) => Err(error),
+        Err(error) => Err(error.to_string()),
+    };
+    if let Err(error) = hooked {
         tracing::debug!("the background was not hooked: {error}");
+    } else {
+        // Its listeners were added before the hooks, so they are found among its functions
+        let kept = relay::adopt_listeners(&shared, &session).await;
+        if let Err(error) = kept {
+            tracing::debug!("the background's listeners were not found: {error}");
+        }
     }
     if shared.restart.is_enabled() {
         record_requests(shared).await;

@@ -6,6 +6,7 @@
 //! their calls sent back to every relayed world. Everything is the extension's own state: storage,
 //! permissions and the rest are read and written by the extension itself.
 
+mod adopt;
 mod messaging;
 mod requests;
 mod shim;
@@ -22,6 +23,7 @@ use crate::driver::cdp::supervisor::wire::protocol::{BindingCalled, EvaluationRe
 use crate::driver::cdp::supervisor::{reconcile, Relay, Shared};
 use crate::error::{Error, Result};
 
+pub(super) use self::adopt::adopt_listeners;
 use self::messaging::{deliver_tab_message, forward_messaging, TAB_MESSAGE_EVENT};
 pub(super) use self::requests::RESET_EXPRESSION;
 use self::requests::{
