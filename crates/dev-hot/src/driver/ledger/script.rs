@@ -159,7 +159,7 @@ pub(super) const INSTALL: &str = r#"(() => {
       return outcome;
     };
   };
-  for (const name of ["appendChild", "insertBefore", "replaceChild"]) insertion(Node.prototype, name, args => [args[0]]);
+  for (const name of ["appendChild", "insertBefore", "replaceChild"]) insertion(globalThis.Node?.prototype, name, args => [args[0]]);
   for (const owner of [globalThis.Element, globalThis.Document, globalThis.DocumentFragment]) {
     for (const name of ["append", "prepend"]) insertion(owner?.prototype, name, args => args);
   }
