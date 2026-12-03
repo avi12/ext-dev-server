@@ -127,7 +127,7 @@ fn forget_last_session(profile: &Path) -> std::io::Result<()> {
     }
 }
 
-pub(crate) fn setup(profile: &Path, browser: Browser, environment: &Environment) -> Result<()> {
+pub(crate) async fn setup(profile: &Path, browser: Browser, environment: &Environment) -> Result<()> {
     let default = profile.join(CHROMIUM_PROFILE_NAME);
     let sentinel = default.join(SEEDED_SENTINEL);
     let source = user_data_directory(browser, environment);
@@ -139,8 +139,8 @@ pub(crate) fn setup(profile: &Path, browser: Browser, environment: &Environment)
             browser.name(),
             source_profile.display()
         ));
-        clone_files(&source, profile, &USER_DATA_FILES)?;
-        clone_files(&source_profile, &default, &PROFILE_FILES)?;
+        clone_files(&source, profile, &USER_DATA_FILES).await?;
+        clone_files(&source_profile, &default, &PROFILE_FILES).await?;
         for file in EXTENSION_LIST_FILES {
             forget_extensions(&default.join(file))?;
         }

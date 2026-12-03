@@ -132,7 +132,7 @@ pub(crate) async fn launch(launch: Launch<'_>, reopened: Option<&[String]>) -> R
         environment,
         ..
     } = launch;
-    profile::chromium::setup(profile_directory, browser, environment)?;
+    profile::chromium::setup(profile_directory, browser, environment).await?;
     let ManifestName { name, theme } = ManifestName::read(extension_directory)?;
     let is_opera = browser == Browser::Opera;
     let port = claim_port(project.port(browser), "debug")?;

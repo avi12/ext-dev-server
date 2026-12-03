@@ -134,7 +134,7 @@ fn user_prefs(gecko_id: &str, uuid: &str, marionette_port: u16) -> Result<String
 
 /// Prepares the dev profile; `marionette_port` is the free port automation attaches to, so a
 /// second dev Firefox never collides with the first one's.
-pub(crate) fn setup(
+pub(crate) async fn setup(
     profile: &Path,
     environment: &Environment,
     gecko_id: &str,
@@ -154,7 +154,7 @@ pub(crate) fn setup(
             "Cloning the Firefox session from {}",
             source.display()
         ));
-        clone_files(&source, profile, &SESSION_FILES)?;
+        clone_files(&source, profile, &SESSION_FILES).await?;
     }
     let uuid = environment
         .get(EXTENSION_UUID_VARIABLE)

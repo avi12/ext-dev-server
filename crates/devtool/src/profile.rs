@@ -6,6 +6,7 @@ mod processes;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
+use std::fs::Metadata;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -123,29 +124,62 @@ pub(crate) fn theme_stages(profile: &Path, browser: Browser) -> std::io::Result<
     Stages::new(profile.with_file_name(format!("{}-themes", browser.slug())))
 }
 
-/// Copies the files that exist. A running source browser holds some open, so a locked file is
-/// skipped: the dev profile still comes up, just without that file's continuity.
-fn clone_files(source: &Path, destination: &Path, files: &[&str]) -> Result<()> {
+/// Copies the files that exist, all at once. A running source browser holds some open, so a locked
+/// file is skipped: the dev profile still comes up, just without that file's continuity.
+async fn clone_files(source: &Path, destination: &Path, files: &[&str]) -> Result<()> {
+    let mut copies = tokio::task::JoinSet::new();
     for file in files {
         let from = source.join(file);
-        if !from.is_file() {
-            continue;
-        }
         let to = destination.join(file);
-        if let Some(parent) = to.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        match std::fs::copy(&from, &to) {
-            Ok(_) => {}
-            Err(error) if is_locked(&error) => {
-                log_event(&format!(
-                    "Skipped locked profile file (source browser running?): {file}"
-                ));
-            }
-            Err(error) => return Err(error.into()),
-        }
+        let name = (*file).to_owned();
+        copies.spawn_blocking(move || clone_file(&from, &to, &name));
+    }
+    while let Some(copied) = copies.join_next().await {
+        copied.map_err(std::io::Error::other)??;
     }
     Ok(())
+}
+
+/// Copies one file unless it is missing, or already copied: same size and modified time.
+fn clone_file(from: &Path, to: &Path, name: &str) -> Result<()> {
+    let Some(source) = std::fs::metadata(from).ok().filter(Metadata::is_file) else {
+        return Ok(());
+    };
+    if is_same_file(&source, to) {
+        return Ok(());
+    }
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    match copy_with_time(from, to, &source) {
+        Ok(()) => Ok(()),
+        Err(error) if is_locked(&error) => {
+            log_event(&format!(
+                "Skipped locked profile file (source browser running?): {name}"
+            ));
+            Ok(())
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Copies `from` and stamps it with the source's modified time, so the next start can skip it.
+fn copy_with_time(from: &Path, to: &Path, source: &Metadata) -> std::io::Result<()> {
+    std::fs::copy(from, to)?;
+    let modified = source.modified()?;
+    std::fs::File::options()
+        .write(true)
+        .open(to)?
+        .set_modified(modified)
+}
+
+/// Whether `to` already holds the copy: the same size and modified time as the source.
+fn is_same_file(source: &Metadata, to: &Path) -> bool {
+    let Ok(copied) = std::fs::metadata(to) else {
+        return false;
+    };
+    copied.len() == source.len()
+        && matches!((copied.modified(), source.modified()), (Ok(left), Ok(right)) if left == right)
 }
 
 fn is_locked(error: &std::io::Error) -> bool {
@@ -180,12 +214,12 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn only_existing_files_are_cloned() -> Result<()> {
+    #[tokio::test]
+    async fn only_existing_files_are_cloned() -> Result<()> {
         let root = env::temp_dir().join(format!("dev-clone-{}", std::process::id()));
         std::fs::create_dir_all(root.join("from"))?;
         std::fs::write(root.join("from").join("a"), "1")?;
-        clone_files(&root.join("from"), &root.join("to"), &["a", "b"])?;
+        clone_files(&root.join("from"), &root.join("to"), &["a", "b"]).await?;
         let cloned = (root.join("to/a").is_file(), root.join("to/b").exists());
         std::fs::remove_dir_all(&root)?;
         assert_eq!(cloned, (true, false));

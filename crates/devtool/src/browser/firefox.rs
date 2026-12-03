@@ -142,7 +142,7 @@ pub(crate) async fn launch(
     } = launch;
     let gecko_id = gecko_id(extension_directory)?;
     let marionette = claim_port(PREFERRED_MARIONETTE_PORT, "Firefox Marionette")?;
-    profile::firefox::setup(profile_directory, environment, &gecko_id, marionette.get())?;
+    profile::firefox::setup(profile_directory, environment, &gecko_id, marionette.get()).await?;
     let port = claim_port(PREFERRED_DEBUGGER_PORT, "Firefox debugger")?;
     let mut command = Command::new(find_firefox(environment)?);
     command
