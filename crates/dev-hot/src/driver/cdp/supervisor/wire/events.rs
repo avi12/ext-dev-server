@@ -1,7 +1,7 @@
 //! The browser's events on the browser-wide connection: targets attaching and detaching, scripts
 //! pausing, requests held and bindings called.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{json, Value};
 
@@ -34,12 +34,33 @@ pub(in crate::driver::cdp::supervisor) fn auto_attach_parameters() -> Value {
     attach_parameters(&[PAGE_TARGET, FRAME_TARGET, WORKER_TARGET])
 }
 
+/// The ledger script last built for attached pages, with the origin and restored globals it was
+/// built for, so each page attaching under the same build reuses it.
+static PAGE_LEDGER: Mutex<Option<BuiltLedger>> = Mutex::new(None);
+
+/// A ledger script and the origin and restored globals it was built for.
+type BuiltLedger = (String, Vec<String>, Arc<str>);
+
+/// The ledger script every new document of a page runs, built once per origin and globals.
+fn page_ledger(origin: &str, globals: &[String]) -> Result<Arc<str>> {
+    let mut cached = PAGE_LEDGER.lock().unwrap_or_else(PoisonError::into_inner);
+    let reused = cached.as_ref().filter(|(built_origin, built_globals, _)| {
+        built_origin == origin && built_globals == globals
+    });
+    if let Some((_, _, source)) = reused {
+        return Ok(Arc::clone(source));
+    }
+    let source: Arc<str> = ledger::install_in_web_documents(origin, globals)?.into();
+    *cached = Some((origin.to_owned(), globals.to_vec(), Arc::clone(&source)));
+    Ok(source)
+}
+
 /// Has every document of a page or frame keep a ledger in its own world from its first script on,
 /// so the extension's copies there are known from the start.
 fn keep_page_ledger(shared: &Shared, session: &str, loaded: &PageRefresh) {
     let origin = shared.extension.origin.as_str();
     let globals = &loaded.swap.restored_globals;
-    let source = match ledger::install_in_web_documents(origin, globals) {
+    let source = match page_ledger(origin, globals) {
         Ok(source) => source,
         Err(error) => {
             tracing::warn!("a page was left without a ledger: {error}");
@@ -48,7 +69,7 @@ fn keep_page_ledger(shared: &Shared, session: &str, loaded: &PageRefresh) {
     };
     // The page agent injects the script into new documents only while it is enabled
     shared.notify(session, "Page.enable", &json!({}));
-    let script = json!({ "source": source, "runImmediately": true });
+    let script = json!({ "source": &*source, "runImmediately": true });
     shared.notify(session, "Page.addScriptToEvaluateOnNewDocument", &script);
 }
 
