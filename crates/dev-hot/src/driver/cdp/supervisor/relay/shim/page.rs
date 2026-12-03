@@ -52,8 +52,8 @@ pub(super) const PAGE_SHIM: &str = r#"((config, makeI18n, dispatch) => {
   };
   const onMessage = localEvent();
   const onConnect = localEvent();
-  const makePort = (key, name) => {
-    const port = { name, onMessage: localEvent(), onDisconnect: localEvent() };
+  const makePort = (key, name, sender) => {
+    const port = { name, sender, onMessage: localEvent(), onDisconnect: localEvent() };
     let isOpen = true;
     // The requests reach the background in any order, so each is numbered after the connect
     let sequence = 0;
@@ -92,6 +92,14 @@ pub(super) const PAGE_SHIM: &str = r#"((config, makeI18n, dispatch) => {
   };
   const inbound = {
     port: (key, kind, message) => (kind === "message" ? ports.get(key)?.deliver(message) : ports.get(key)?.end()),
+    tabConnect: (messageId, key, name, sender) => {
+      const isHandled = onConnect.set.size > 0;
+      if (isHandled) {
+        const port = makePort(key, name, sender);
+        onConnect.set.forEach(listener => listener(port));
+      }
+      send({ kind: "tabAnswer", messageId, isHandled, isResponded: isHandled });
+    },
     tabMessage: async (messageId, message, sender) => {
       const outcome = await dispatch(onMessage.set, message, sender);
       send({ kind: "tabAnswer", messageId, ...outcome });

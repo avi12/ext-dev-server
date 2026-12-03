@@ -25,7 +25,7 @@ use crate::driver::cdp::supervisor::{reconcile, Relay, Shared};
 use crate::error::{Error, Result};
 
 pub(super) use self::adopt::adopt_listeners;
-use self::messaging::{deliver_tab_message, forward_messaging, TAB_MESSAGE_EVENT};
+use self::messaging::{deliver_tab_message, forward_messaging, TAB_EVENTS};
 pub(super) use self::requests::RESET_EXPRESSION;
 use self::requests::{
     answer_expression, call_expression, emit_expression, listen_expression, Relayed, Request,
@@ -169,7 +169,7 @@ pub(super) fn on_binding_called(shared: &Arc<Shared>, session: &str, called: Bin
         let outcome = serde_json::from_str::<Relayed>(&payload)
             .map_err(Error::from)
             .and_then(|event| {
-                let is_tab_message = event.path == TAB_MESSAGE_EVENT;
+                let is_tab_message = TAB_EVENTS.contains(&event.path.as_str());
                 if is_tab_message {
                     tokio::spawn(deliver_tab_message(Arc::clone(shared), event));
                     return Ok(());

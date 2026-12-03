@@ -12,8 +12,9 @@ use crate::driver::cdp::supervisor::relay::{answer, outcome_in_worker, tell_work
 use crate::driver::cdp::supervisor::wire::protocol::EvaluationReply;
 use crate::driver::cdp::supervisor::{Relay, Shared};
 
-/// What the background sends a relayed tab with `tabs.sendMessage`.
-pub(super) const TAB_MESSAGE_EVENT: &str = "__tabMessage";
+/// What the background sends a relayed tab with `tabs.sendMessage`, and opens to it with
+/// `tabs.connect`: each awaits the answers of the tab's relayed worlds.
+pub(super) const TAB_EVENTS: [&str; 2] = ["__tabMessage", "__tabConnect"];
 /// A relayed world's `runtime.sendMessage`.
 const MESSAGE_KIND: &str = "message";
 /// Hands a message the background sent a relayed tab to the tab's relayed worlds, then tells the
