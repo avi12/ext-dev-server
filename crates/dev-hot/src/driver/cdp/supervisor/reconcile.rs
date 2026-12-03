@@ -14,6 +14,7 @@
 mod frame;
 mod loading;
 mod state;
+mod teardown;
 mod worlds;
 
 use std::sync::Arc;
@@ -25,6 +26,7 @@ use tokio::time::timeout;
 use self::frame::{restart_relay, retire_relay, start_frame, stop_frame};
 use self::loading::{after_loading, Loading};
 use self::state::{extension_state, merge_registered, ExtensionState};
+pub(super) use self::teardown::tear_down;
 use self::worlds::sort_worlds;
 use crate::driver::cdp::access::http;
 use crate::driver::cdp::access::target::CdpTarget;

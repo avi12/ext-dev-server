@@ -21,10 +21,13 @@ use crate::extension::refresh::{PageRefresh, Script};
 use futures_util::future::join_all;
 use serde_json::Value;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 
 const BACKGROUND_START_ATTEMPTS: u32 = 3;
+/// How long taking the relayed worlds out may hold up the dev server's stop.
+const RELEASE_TIMEOUT: Duration = Duration::from_secs(10);
 
 impl CdpClient {
     /// Hands `refresh` to every open page the content scripts run on; returns how many took it.
@@ -211,6 +214,19 @@ impl BrowserDriver for CdpClient {
         let (reply, registered) = oneshot::channel();
         self.tell(Command::Registered(reply));
         Ok(registered.await.unwrap_or_default())
+    }
+
+    async fn release(&self) -> usize {
+        if self.supervisor.is_none() {
+            return 0;
+        }
+        let (reply, released) = oneshot::channel();
+        self.tell(Command::Release(reply));
+        timeout(RELEASE_TIMEOUT, released)
+            .await
+            .ok()
+            .and_then(std::result::Result::ok)
+            .unwrap_or_default()
     }
 
     async fn refresh_extension_pages(&self, plan: &PagePlan) -> Result<usize> {

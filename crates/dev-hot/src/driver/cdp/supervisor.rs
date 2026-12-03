@@ -66,6 +66,8 @@ pub enum Command {
         /// Where the value goes.
         reply: oneshot::Sender<Result<Value>>,
     },
+    /// The dev server stops: take the relayed worlds out, and answer with how many there were.
+    Release(oneshot::Sender<usize>),
 }
 
 const VERSION_PATH: &str = "/json/version";
@@ -249,6 +251,13 @@ fn on_command(shared: &Arc<Shared>, command: Command) {
         }
         Command::Registered(reply) => {
             reply.send(shared.state().registered.clone()).ok();
+        }
+        Command::Release(reply) => {
+            let shared = Arc::clone(shared);
+            tokio::spawn(async move {
+                let _one_at_a_time = shared.reconciling.lock().await;
+                reply.send(reconcile::tear_down(&shared).await).ok();
+            });
         }
         Command::InBackground { expression, reply } => {
             let shared = Arc::clone(shared);

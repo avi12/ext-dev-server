@@ -23,10 +23,10 @@ const STARTED_EVENT: &str = "wxt:content-script-started";
 const PAGE_WORLD_ID: &str = "undefined";
 const STOP_MESSAGE_ID: &str = "dev-server";
 /// Takes the extension's APIs out of a relayed world no run of the dev server serves.
-const RETIRE_RELAY: &str = "delete globalThis.chrome; delete globalThis.browser;";
+pub(super) const RETIRE_RELAY: &str = "delete globalThis.chrome; delete globalThis.browser;";
 
 /// Tells each of `files` a newer copy of it started, in the world it runs in.
-fn stop_expressions<'file>(
+pub(super) fn stop_expressions<'file>(
     files: impl IntoIterator<Item = &'file str>,
     world_id: &str,
 ) -> Vec<String> {
@@ -44,7 +44,7 @@ fn stop_expressions<'file>(
         .collect()
 }
 
-fn all_scripts(loaded: &PageRefresh, world: World) -> impl Iterator<Item = &str> {
+pub(super) fn all_scripts(loaded: &PageRefresh, world: World) -> impl Iterator<Item = &str> {
     loaded
         .entries
         .iter()

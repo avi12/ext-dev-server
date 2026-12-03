@@ -114,6 +114,12 @@ pub trait BrowserDriver: Send + Sync {
         ready(Ok(None))
     }
 
+    /// Takes out what the dev server put in the browser that would not work without it, before it
+    /// stops; returns how many content script worlds that was.
+    fn release(&self) -> impl Future<Output = usize> + Send {
+        ready(0)
+    }
+
     /// The content scripts the extension registered at runtime (`scripting.registerContentScripts`),
     /// as the browser last reported them; none where the background can't be read.
     fn registered_content_scripts(

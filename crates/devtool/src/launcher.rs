@@ -9,6 +9,7 @@ mod log;
 mod prebuilt;
 mod restart_notice;
 mod sidecar;
+mod stop;
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -105,6 +106,7 @@ impl Session {
         if let Err(error) = sidecars {
             log_event(&format!("The sidecars are not watched: {error}"));
         }
+        let releasing = driver.clone();
         let rebuilds = orchestrator::run(
             self.batches,
             self.builder,
@@ -112,12 +114,28 @@ impl Session {
             self.loaded,
             self.shutdown.clone(),
         );
-        tokio::select! {
-            () = rebuilds => {}
-            () = closed => log_event("The browser closed"),
-            _ = tokio::signal::ctrl_c() => log_event("Interrupted"),
-        }
+        let is_browser_open = tokio::select! {
+            () = rebuilds => true,
+            () = closed => {
+                log_event("The browser closed");
+                false
+            }
+            () = stop::stop_requested() => {
+                log_event("Interrupted");
+                true
+            }
+        };
         self.shutdown.cancel();
+        // A relayed content script reaches the extension through the server alone
+        if is_browser_open {
+            let released = releasing.release().await;
+            let is_any_released = released > 0;
+            if is_any_released {
+                log_event(&format!(
+                    "Took the relayed content scripts out of {released} open frame(s)"
+                ));
+            }
+        }
     }
 
     /// Serves Firefox for Android, then puts the device back as it was.
@@ -155,9 +173,8 @@ fn interrupt_token() -> CancellationToken {
     let interrupted = CancellationToken::new();
     let token = interrupted.clone();
     tokio::spawn(async move {
-        if tokio::signal::ctrl_c().await.is_ok() {
-            token.cancel();
-        }
+        stop::stop_requested().await;
+        token.cancel();
     });
     interrupted
 }
