@@ -3,6 +3,7 @@
 //! relayed only once it has loaded and still has no world of the extension's: a frame never runs
 //! both the browser's copy and a relayed one.
 
+use futures_util::future::join_all;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -47,14 +48,16 @@ async fn is_settled(shared: &Shared, session: &str, page: u64) -> bool {
 }
 
 async fn settle_all(shared: &Shared, documents: &[(String, u64)]) {
-    for (session, page) in documents {
+    // Every document waits on its own load, so the slowest one sets the pace, not their sum
+    join_all(documents.iter().map(|(session, page)| async move {
         for _ in 0..LOAD_CHECKS {
             if is_settled(shared, session, *page).await {
                 break;
             }
             sleep(LOAD_CHECK_INTERVAL).await;
         }
-    }
+    }))
+    .await;
     sleep(IDLE_SCRIPTS_GRACE).await;
 }
 

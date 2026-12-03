@@ -1,6 +1,7 @@
 //! Taking the relayed worlds out when the dev server stops, so none outlives it: the binding they
 //! call reaches no one once it is gone, and their calls would never settle.
 
+use futures_util::future::join_all;
 use serde_json::json;
 
 use crate::driver::cdp::access::http;
@@ -65,23 +66,25 @@ pub(in crate::driver::cdp::supervisor) async fn tear_down(shared: &Shared) -> us
         all_scripts(&loaded, World::Isolated),
         shared.extension.id.as_str(),
     );
-    let mut retired = 0;
-    for (session, target_id) in &documents {
+    let stops = &stops;
+    let retiring = documents.iter().filter_map(|(session, target_id)| {
         let of_session: Vec<&Relay> = relays
             .iter()
             .filter(|relay| relay.session == *session)
             .collect();
         let target = targets.iter().find(|target| target.id.0 == *target_id);
-        let Some(url) = target
+        let url = target
             .and_then(CdpTarget::debugger_url)
-            .filter(|_| !of_session.is_empty())
-        else {
-            continue;
-        };
-        match retire(url, &of_session, &stops).await {
-            Ok(()) => retired += of_session.len(),
-            Err(error) => tracing::debug!("a relayed world was left as it was: {error}"),
-        }
-    }
-    retired
+            .filter(|_| !of_session.is_empty())?;
+        Some(async move {
+            match retire(url, &of_session, stops).await {
+                Ok(()) => of_session.len(),
+                Err(error) => {
+                    tracing::debug!("a relayed world was left as it was: {error}");
+                    0
+                }
+            }
+        })
+    });
+    join_all(retiring).await.into_iter().sum()
 }
