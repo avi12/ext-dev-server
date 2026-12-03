@@ -177,6 +177,35 @@ pub(super) async fn restart_relay(
     run_isolated(shared, inspector, relay.context_id, tab.loaded, wanted).await
 }
 
+/// Retires a frame's relayed world once the browser's own copy of the scripts runs beside it:
+/// its scripts are stopped, its `chrome` taken out, and it serves the extension no more.
+pub(super) async fn retire_relay(
+    shared: &Shared,
+    tab: &Tab<'_>,
+    inspector: &mut Session,
+    relay: &Relay,
+) -> Result<()> {
+    let extension_id = shared.extension.id.as_str();
+    let stops = stop_expressions(all_scripts(tab.loaded, World::Isolated), extension_id);
+    inspector
+        .shut_down_world(relay.context_id, &stops, WorldKind::Linked)
+        .await?;
+    evaluate(
+        shared,
+        tab.session,
+        relay.context_id,
+        relay::RESET_EXPRESSION,
+    )
+    .await?;
+    inspector.run_in(relay.context_id, RETIRE_RELAY).await?;
+    let mut state = shared.state();
+    state.relays.retain(|kept| kept != relay);
+    state
+        .stopped
+        .insert((tab.session.to_owned(), relay.context_id));
+    Ok(())
+}
+
 /// Stops what serves a frame whose host access is gone: its live isolated worlds and its page
 /// scripts. Each stopped world is remembered, so it is neither stopped twice nor counted as serving.
 pub(super) async fn stop_frame(

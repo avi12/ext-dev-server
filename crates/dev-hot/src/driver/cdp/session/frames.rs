@@ -157,6 +157,15 @@ impl Session {
         }
     }
 
+    /// Whether the document whose own context is `context_id` is still loading.
+    pub(in crate::driver::cdp) async fn is_loading(&mut self, context_id: u64) -> Result<bool> {
+        let state = self.value_in("document.readyState", context_id).await?;
+        Ok(state
+            .as_ref()
+            .and_then(Value::as_str)
+            .is_some_and(|state| state != "complete"))
+    }
+
     /// Runs `expression` in one context; a thrown exception is logged.
     pub(in crate::driver::cdp) async fn run_in(
         &mut self,

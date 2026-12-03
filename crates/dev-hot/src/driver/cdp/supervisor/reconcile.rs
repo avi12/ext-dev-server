@@ -12,6 +12,7 @@
 //! edit them), so a stopped frame keeps them until it reloads.
 
 mod frame;
+mod loading;
 mod state;
 mod worlds;
 
@@ -21,7 +22,8 @@ use std::time::Duration;
 use serde_json::Value;
 use tokio::time::timeout;
 
-use self::frame::{restart_relay, start_frame, stop_frame};
+use self::frame::{restart_relay, retire_relay, start_frame, stop_frame};
+use self::loading::{after_loading, Loading};
 use self::state::{extension_state, merge_registered, ExtensionState};
 use self::worlds::sort_worlds;
 use crate::driver::cdp::access::http;
@@ -65,6 +67,8 @@ struct Tab<'tab> {
     /// The build's messages, by locale, and the locale the browser chose.
     locales: &'tab Value,
     locale: Option<&'tab str>,
+    /// The frames left to be relayed once their documents have loaded.
+    loading: &'tab Loading,
 }
 
 impl Tab<'_> {
@@ -92,9 +96,27 @@ async fn sync_frame(
         (true, true) => stop_frame(shared, tab, inspector, &worlds)
             .await
             .map(|()| true),
-        (false, false) => start_frame(shared, tab, inspector, &worlds, &wanted)
-            .await
-            .map(|()| true),
+        (false, false) => {
+            // A loading document may yet get the browser's own copy of the scripts
+            let is_relayed_now = worlds.stopped_linked.is_empty();
+            let is_waiting = is_relayed_now && inspector.is_loading(page).await?;
+            if is_waiting {
+                tab.loading.wait_for(tab.session, page);
+                return Ok(false);
+            }
+            start_frame(shared, tab, inspector, &worlds, &wanted)
+                .await
+                .map(|()| true)
+        }
+        (false, true) if !worlds.live.is_empty() => {
+            // The browser ran its own copy in a frame that was relayed while it loaded
+            let Some(relay) = worlds.relay.as_ref() else {
+                return Ok(false);
+            };
+            retire_relay(shared, tab, inspector, relay)
+                .await
+                .map(|()| true)
+        }
         (false, true) => {
             let Some(relay) = worlds.relay.as_ref().filter(|_| tab.is_after_reload) else {
                 return Ok(false);
@@ -128,7 +150,11 @@ async fn sync_target(shared: &Shared, tab: Tab<'_>, target: &CdpTarget) -> Resul
     outcome.map(|()| changed)
 }
 
-async fn reconcile(shared: &Shared, reloading: Option<&PageRefresh>) -> Result<usize> {
+async fn reconcile(
+    shared: &Shared,
+    reloading: Option<&PageRefresh>,
+    loading: &Loading,
+) -> Result<usize> {
     let ExtensionState {
         access,
         registered,
@@ -161,6 +187,7 @@ async fn reconcile(shared: &Shared, reloading: Option<&PageRefresh>) -> Result<u
         is_after_reload: reloading.is_some(),
         locales: &locales,
         locale: locale.as_deref(),
+        loading,
     };
     let mut changed = 0;
     // A tab still loading can be too busy to answer, so the ones that failed get a second turn
@@ -197,7 +224,10 @@ pub(super) async fn run(
     reloading: Option<Arc<PageRefresh>>,
 ) {
     let _one_at_a_time = shared.reconciling.lock().await;
-    let outcome = timeout(RECONCILE_TIMEOUT, reconcile(&shared, reloading.as_deref())).await;
+    let loading = Loading::default();
+    let pass = reconcile(&shared, reloading.as_deref(), &loading);
+    let outcome = timeout(RECONCILE_TIMEOUT, pass).await;
+    after_loading(&shared, &loading);
     let Ok(outcome) = outcome else {
         tracing::warn!(
             "{reason} - open frames were not all brought in line within {}s",
