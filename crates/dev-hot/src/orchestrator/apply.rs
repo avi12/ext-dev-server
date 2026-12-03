@@ -68,8 +68,11 @@ pub(super) async fn apply<B: Builder, D: BrowserDriver>(
         running.manifest_stamp = build.refresh.manifest_stamp;
         return Ok(Applied::Repainted);
     }
-    build.refresh = with_registered(driver, build.refresh).await;
-    let is_busy = is_busy(driver, &running.jobs).await;
+    let (refresh, is_busy) = tokio::join!(
+        with_registered(driver, build.refresh),
+        is_busy(driver, &running.jobs)
+    );
+    build.refresh = refresh;
     let mut pass = Pass {
         build,
         sources,
