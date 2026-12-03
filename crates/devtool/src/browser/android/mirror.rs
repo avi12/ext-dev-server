@@ -4,8 +4,6 @@
 //! install used before, since Firefox keeps serving what it first read from a path. Each session
 //! starts from an empty folder, so nothing stale outlives it.
 
-use std::collections::BTreeMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -16,7 +14,7 @@ use crate::browser::android::adb::{quoted, Adb};
 use crate::browser::android::ownership::explain;
 use crate::browser::android::tar::{archive, TarFile};
 use crate::error::Result;
-use crate::launcher::build::snapshot;
+use crate::snapshot::{read_files, snapshot_in_background, Snapshot};
 
 /// The one folder adb's shell can write and Firefox can read.
 const DEVICE_ROOT: &str = "/data/local/tmp/devtool";
@@ -24,8 +22,6 @@ const MIRROR_FOLDER: &str = "mirror";
 const INSTALL_FOLDER_PREFIX: &str = "install-";
 
 /// Each output file's content hash, by its path in the build.
-type Hashes = BTreeMap<String, u64>;
-
 /// What one sync does to the mirror.
 #[derive(Debug, PartialEq, Eq)]
 struct SyncPlan {
@@ -35,7 +31,7 @@ struct SyncPlan {
     removed: Vec<String>,
 }
 
-fn plan_sync(mirrored: &Hashes, next: &Hashes) -> SyncPlan {
+fn plan_sync(mirrored: &Snapshot, next: &Snapshot) -> SyncPlan {
     let mut written: Vec<String> = next
         .iter()
         .filter(|(file, hash)| mirrored.get(*file) != Some(*hash))
@@ -51,12 +47,6 @@ fn plan_sync(mirrored: &Hashes, next: &Hashes) -> SyncPlan {
     SyncPlan { written, removed }
 }
 
-fn hash_bytes(bytes: &[u8]) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    bytes.hash(&mut hasher);
-    hasher.finish()
-}
-
 /// The device folder of one extension's files.
 fn extension_root(gecko_id: &str) -> String {
     format!("{DEVICE_ROOT}/{gecko_id}")
@@ -70,7 +60,7 @@ fn install_folder(root: &str, milliseconds: u128) -> String {
 #[derive(Debug, Default)]
 struct MirrorState {
     /// The content hash of every file the mirror holds.
-    mirrored: Hashes,
+    mirrored: Snapshot,
     /// The folder Firefox runs the extension from now.
     installed: Option<String>,
 }
@@ -113,11 +103,7 @@ impl DeviceMirror {
     }
 
     async fn sync(&self, state: &mut MirrorState) -> Result<()> {
-        let files = snapshot(&self.local_directory)?;
-        let next: Hashes = files
-            .iter()
-            .map(|(file, bytes)| (file.clone(), hash_bytes(bytes)))
-            .collect();
+        let next = snapshot_in_background(self.local_directory.clone()).await?;
         let SyncPlan { written, removed } = plan_sync(&state.mirrored, &next);
         let mirror = self.mirror_folder();
         if !removed.is_empty() {
@@ -126,12 +112,12 @@ impl DeviceMirror {
             self.adb.shell(&command).await?;
         }
         if !written.is_empty() {
+            // Only the changed files' bytes are held, and only while the archive is written
+            let contents = read_files(self.local_directory.clone(), written.clone()).await?;
             let entries: Vec<TarFile<'_>> = written
                 .iter()
-                .filter_map(|path| {
-                    let bytes = files.get(path)?;
-                    Some(TarFile { path, bytes })
-                })
+                .zip(&contents)
+                .map(|(path, bytes)| TarFile { path, bytes })
                 .collect();
             self.adb.extract(&mirror, &archive(&entries)?).await?;
         }
@@ -203,7 +189,7 @@ impl DeviceMirror {
 mod tests {
     use crate::browser::android::mirror::*;
 
-    fn hashes(entries: &[(&str, u64)]) -> Hashes {
+    fn hashes(entries: &[(&str, u128)]) -> Snapshot {
         entries
             .iter()
             .map(|(file, hash)| ((*file).to_owned(), *hash))
@@ -241,11 +227,5 @@ mod tests {
             "/data/local/tmp/devtool/a@b.c/install-42"
         );
         assert_ne!(install_folder(&root, 1), install_folder(&root, 2));
-    }
-
-    #[test]
-    fn equal_bytes_hash_alike() {
-        assert_eq!(hash_bytes(b"x"), hash_bytes(b"x"));
-        assert_ne!(hash_bytes(b"x"), hash_bytes(b"y"));
     }
 }

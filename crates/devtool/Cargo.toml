@@ -46,6 +46,8 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["r
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 # Local wall-clock time in the "[2:05:33 PM]" log prefix
 jiff = "0.2"
+rayon = "1.12.0"
+xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
 
 # The browser's debugging pipe: handles the child inherits (Windows), file descriptors 3 and 4 (elsewhere)
 [target."cfg(windows)".dependencies]

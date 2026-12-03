@@ -27,7 +27,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 pub use self::arguments::DevArgs;
-use self::build::{ExtensionBuilder, Snapshot};
+use self::build::ExtensionBuilder;
 pub use self::log::log_event;
 use self::log::{install_log_layer, open_dev_log};
 use self::prebuilt::Prebuilt;
@@ -37,6 +37,7 @@ use crate::browser::{android, chromium, firefox, Browser, Launch, ThemeSupport};
 use crate::error::{Error, Result};
 use crate::profile::{self, Environment};
 use crate::project::{package_root, shared_workspace_paths, Project, SidecarSettings};
+use crate::snapshot::Snapshot;
 
 const WATCH_POLL_INTERVAL: Duration = Duration::from_millis(500);
 /// Doubles as the write-settle window, so a build never reads a half-written source.

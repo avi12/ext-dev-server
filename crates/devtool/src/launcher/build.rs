@@ -1,7 +1,5 @@
 //! The development build, and which of its outputs differ byte for byte from the build before.
 
-use std::collections::BTreeMap;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -20,6 +18,7 @@ use crate::launcher::prebuilt::Prebuilt;
 use crate::launcher::restart_notice::LaunchSettings;
 use crate::process::Invocation;
 use crate::project::BuildSettings;
+use crate::snapshot::{changed_files, removed_files, snapshot_in_background, Snapshot};
 
 /// Read by `wxt.config.ts`: inline source maps, which the browser's debugger can always load.
 const INLINE_SOURCEMAPS_VARIABLE: &str = "WXT_INLINE_SOURCEMAPS";
@@ -37,9 +36,6 @@ const SKIPPED_FOLDERS: [&str; 6] = [
     ".wxt",
     "public",
 ];
-
-/// Each output file's bytes by its path in the build, written as the manifest names it.
-pub(crate) type Snapshot = BTreeMap<String, Vec<u8>>;
 
 pub(super) struct ExtensionBuilder {
     pub(super) project_root: PathBuf,
@@ -61,35 +57,6 @@ fn is_retryable(error: &Error, attempt: u32) -> bool {
         && TRANSIENT_LOCK_MARKERS
             .iter()
             .any(|marker| text.contains(marker))
-}
-
-fn manifest_path(path: &Path, directory: &Path) -> String {
-    let relative = path.strip_prefix(directory).unwrap_or(path);
-    relative.to_string_lossy().replace('\\', "/")
-}
-
-/// Every file under `directory` with its bytes: WXT rewrites each output on every build, often
-/// identically, so modified times can't tell a real change from a rewrite.
-pub(crate) fn snapshot(directory: &Path) -> Result<Snapshot> {
-    let mut files = Snapshot::new();
-    let mut pending = vec![directory.to_path_buf()];
-    while let Some(next) = pending.pop() {
-        let entries = match std::fs::read_dir(next) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == ErrorKind::NotFound => continue,
-            Err(error) => return Err(error.into()),
-        };
-        for entry in entries {
-            let path = entry?.path();
-            if path.is_dir() {
-                pending.push(path);
-                continue;
-            }
-            let bytes = std::fs::read(&path)?;
-            files.insert(manifest_path(&path, directory), bytes);
-        }
-    }
-    Ok(files)
 }
 
 /// Whether a folder can hold a build output: not dependencies, history or the dev server's own.
@@ -134,28 +101,10 @@ fn written_output(project_root: &Path, since: SystemTime) -> Option<PathBuf> {
     newest.map(|(_time, folder)| folder)
 }
 
-/// The files removed.
-fn removed_files(before: &Snapshot, after: &Snapshot) -> Vec<String> {
-    let removed = before.keys().filter(|file| !after.contains_key(*file));
-    removed.cloned().collect()
-}
-
-/// The files added, removed or rewritten with other bytes.
-fn changed_files(before: &Snapshot, after: &Snapshot) -> Vec<String> {
-    let written = after
-        .iter()
-        .filter(|(file, bytes)| before.get(*file) != Some(*bytes))
-        .map(|(file, _bytes)| file.clone());
-    removed_files(before, after)
-        .into_iter()
-        .chain(written)
-        .collect()
-}
-
 impl ExtensionBuilder {
     async fn build_once(&self) -> Result<()> {
         if let Some(prebuilt) = &self.prebuilt {
-            return prebuilt.refresh();
+            return prebuilt.refresh().await;
         }
         let Some((program, arguments)) = self.settings.command.split_first() else {
             return Err(Error::Config("the build command is empty".to_owned()));
@@ -200,7 +149,7 @@ impl ExtensionBuilder {
         let started = SystemTime::now();
         self.build_with_lock_retry().await?;
         if self.prebuilt.is_some() {
-            self.built = snapshot(&self.output_directory)?;
+            self.built = snapshot_in_background(self.output_directory.clone()).await?;
             return Ok(());
         }
         let manifest = self.output_directory.join(MANIFEST_FILE);
@@ -213,7 +162,7 @@ impl ExtensionBuilder {
         // An older manifest there may be left over from the other manifest version's build
         let is_configured = found.is_none() && manifest.is_file();
         if is_configured {
-            self.built = snapshot(&self.output_directory)?;
+            self.built = snapshot_in_background(self.output_directory.clone()).await?;
             return Ok(());
         }
         let Some(found) = found else {
@@ -227,18 +176,25 @@ impl ExtensionBuilder {
             found.display()
         ));
         self.output_directory = found;
-        self.built = snapshot(&self.output_directory)?;
+        self.built = snapshot_in_background(self.output_directory.clone()).await?;
         Ok(())
     }
 
     async fn compared_build(&mut self) -> Result<Build> {
         self.build_with_lock_retry().await?;
-        let output = &self.output_directory;
-        let after = snapshot(output)?;
+        // The output is hashed while the manifest is read: neither waits on the other
+        let output = self.output_directory.clone();
+        let swap = Arc::clone(&self.swap);
+        let reading = tokio::task::spawn_blocking(move || PageRefresh::read(&output, swap));
+        let hashing = snapshot_in_background(self.output_directory.clone());
+        let (after, refresh) = tokio::try_join!(hashing, async {
+            let read = reading.await.map_err(std::io::Error::other)?;
+            Ok(read?)
+        })?;
         let build = Build {
             changed_files: changed_files(&self.built, &after),
             removed_files: removed_files(&self.built, &after),
-            refresh: PageRefresh::read(output, Arc::clone(&self.swap))?,
+            refresh,
         };
         self.built = after;
         self.launched.check(self.browser, &self.output_directory);
@@ -334,24 +290,6 @@ mod tests {
         builder.first_build().await?;
         std::fs::remove_dir_all(&root)?;
         assert_eq!(builder.output_directory, root.join("mv2"));
-        Ok(())
-    }
-
-    #[test]
-    fn changes_follow_the_bytes_not_the_rewrite() -> Result<()> {
-        let root = std::env::temp_dir().join(format!("dev-snapshot-{}", std::process::id()));
-        std::fs::create_dir_all(root.join("nested"))?;
-        let file = root.join("nested").join("a.js");
-        std::fs::write(&file, "1")?;
-        let first = snapshot(&root)?;
-        std::fs::write(&file, "1")?;
-        let rewritten = snapshot(&root)?;
-        std::fs::write(&file, "2")?;
-        let edited = snapshot(&root)?;
-        std::fs::remove_dir_all(&root)?;
-        assert_eq!(changed_files(&first, &rewritten), Vec::<String>::new());
-        assert_eq!(changed_files(&first, &edited), ["nested/a.js"]);
-        assert_eq!(changed_files(&first, &Snapshot::new()), ["nested/a.js"]);
         Ok(())
     }
 }

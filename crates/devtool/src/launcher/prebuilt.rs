@@ -7,10 +7,11 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use dev_hot::extension::refresh::MANIFEST_FILE;
+use rayon::prelude::*;
 use zip::ZipArchive;
 
 use crate::error::{Error, Result};
-use crate::launcher::build::snapshot;
+use crate::snapshot::{fingerprint, relative_name, snapshot};
 
 /// A zip to be loaded from the folder `unpacked`.
 #[derive(Debug, Clone)]
@@ -69,12 +70,14 @@ impl Prebuilt {
         }
     }
 
-    /// Brings the loaded folder up to date with the source.
-    pub(crate) fn refresh(&self) -> Result<()> {
-        match self {
-            Self::Folder(_) => Ok(()),
-            Self::Archive(archive) => unpack(archive),
-        }
+    /// Brings the loaded folder up to date with the source, a zip unpacked on a blocking thread.
+    pub(crate) async fn refresh(&self) -> Result<()> {
+        let Self::Archive(archive) = self else {
+            return Ok(());
+        };
+        let archive = archive.clone();
+        let unpacking = tokio::task::spawn_blocking(move || unpack(&archive));
+        unpacking.await.map_err(std::io::Error::other)?
     }
 }
 
@@ -119,24 +122,25 @@ fn unpack(Archive { file, unpacked }: &Archive) -> Result<()> {
     let root = extension_root(&files)
         .ok_or_else(|| unreadable(file, format_args!("it holds no {MANIFEST_FILE}")))?;
     let mut stale = snapshot(unpacked)?;
-    for (path, bytes) in &files {
-        let Ok(relative) = path.strip_prefix(&root) else {
-            continue;
-        };
-        let name = relative.to_string_lossy().replace('\\', "/");
-        let is_unchanged = stale.remove(&name).as_ref() == Some(bytes);
-        if is_unchanged {
-            continue;
-        }
+    let changed: Vec<(&Path, &[u8])> = files
+        .iter()
+        .filter_map(|(path, bytes)| {
+            let relative = path.strip_prefix(&root).ok()?;
+            let name = relative_name(relative, Path::new(""));
+            let is_unchanged = stale.remove(&name) == Some(fingerprint(bytes));
+            (!is_unchanged).then_some((relative, bytes.as_slice()))
+        })
+        .collect();
+    changed.into_par_iter().try_for_each(|(relative, bytes)| {
         let target = unpacked.join(relative);
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(target, bytes)?;
-    }
-    for name in stale.keys() {
-        std::fs::remove_file(unpacked.join(name))?;
-    }
+        std::fs::write(target, bytes)
+    })?;
+    stale
+        .into_par_iter()
+        .try_for_each(|(name, _fingerprint)| std::fs::remove_file(unpacked.join(name)))?;
     Ok(())
 }
 
