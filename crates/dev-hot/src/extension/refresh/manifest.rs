@@ -1,12 +1,15 @@
 //! Reading the built manifest: its entries, its icons, and the stamp of the keys a running
 //! extension reads.
 
+use std::collections::BTreeSet;
+
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::error::Result;
 use crate::extension::content_scripts::ContentScriptEntry;
 use crate::extension::refresh::script::hash_of;
+use crate::extension::refresh::PageRefresh;
 
 /// The manifest in a build output.
 pub const MANIFEST_FILE: &str = "manifest.json";
@@ -20,6 +23,11 @@ const DESCRIPTIVE_MANIFEST_KEYS: [&str; 6] = [
     "author",
     "developer",
 ];
+
+/// Keys the browser adds to the manifest it reports to the extension.
+const REPORTED_ONLY_KEYS: [&str; 1] = ["current_locale"];
+/// Starts a manifest string the browser reports in the user's language.
+const LOCALIZED_PREFIX: &str = "__MSG_";
 
 #[derive(Deserialize)]
 pub(super) struct Manifest {
@@ -67,6 +75,53 @@ pub(super) fn icon_paths(entry: &Value) -> impl Iterator<Item = String> + '_ {
     paths.filter_map(Value::as_str).map(str::to_owned)
 }
 
+/// Whether `built` and `reported` say the same, a localized string in `built` matching whatever
+/// the browser resolved it to and the order of object keys aside.
+fn is_same_value(built: &Value, reported: &Value) -> bool {
+    match (built, reported) {
+        (Value::String(text), _) if text.starts_with(LOCALIZED_PREFIX) => true,
+        (Value::Object(built), Value::Object(reported)) => {
+            let keys: BTreeSet<&String> = built.keys().chain(reported.keys()).collect();
+            keys.into_iter().all(|key| {
+                let value_in = |object: &serde_json::Map<String, Value>| {
+                    object.get(key).cloned().unwrap_or(Value::Null)
+                };
+                is_same_value(&value_in(built), &value_in(reported))
+            })
+        }
+        (Value::Array(built), Value::Array(reported)) => {
+            built.len() == reported.len()
+                && built
+                    .iter()
+                    .zip(reported)
+                    .all(|(built, reported)| is_same_value(built, reported))
+        }
+        _ => built == reported,
+    }
+}
+
+/// Whether the manifest a running extension reports (`chrome.runtime.getManifest()`) is the
+/// built one, so far as the extension reads it.
+fn is_reported_manifest(built: &Value, reported: &Value) -> bool {
+    let without_unread = |manifest: &Value| {
+        let mut manifest = manifest.clone();
+        if let Value::Object(keys) = &mut manifest {
+            for key in DESCRIPTIVE_MANIFEST_KEYS.iter().chain(&REPORTED_ONLY_KEYS) {
+                keys.remove(*key);
+            }
+        }
+        manifest
+    };
+    is_same_value(&without_unread(built), &without_unread(reported))
+}
+
+impl PageRefresh {
+    /// Whether a running extension that reports `manifest` was loaded from this build's manifest.
+    pub fn is_loaded_with(&self, manifest: &Value) -> bool {
+        is_reported_manifest(&self.manifest, manifest)
+    }
+}
+
 /// Hashes the manifest without the keys a running extension never reads. `serde_json` keeps
 /// object keys sorted, so equal manifests always hash alike.
 pub(super) fn manifest_stamp(text: &str) -> Result<u64> {
@@ -77,4 +132,30 @@ pub(super) fn manifest_stamp(text: &str) -> Result<u64> {
         }
     }
     Ok(hash_of(&manifest.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use crate::extension::refresh::manifest::is_reported_manifest;
+
+    #[test]
+    fn a_reported_manifest_matches_its_build_once_localized() {
+        let built = json!({
+            "name": "__MSG_name__",
+            "version": "1.0.0",
+            "content_scripts": [{ "matches": ["https://a.b/*"], "js": ["a.js"] }]
+        });
+        let reported = json!({
+            "content_scripts": [{ "js": ["a.js"], "matches": ["https://a.b/*"] }],
+            "current_locale": "en_US",
+            "name": "Name",
+            "version": "0.9.0"
+        });
+        assert!(is_reported_manifest(&built, &reported));
+        let mut changed = reported;
+        changed["content_scripts"][0]["js"] = json!(["b.js"]);
+        assert!(!is_reported_manifest(&built, &changed));
+    }
 }

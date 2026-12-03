@@ -6,6 +6,7 @@
 
 mod assets;
 mod background;
+mod locales;
 mod manifest;
 mod marks;
 mod script;
@@ -23,6 +24,7 @@ use crate::extension::content_scripts::{
 };
 use crate::extension::pages::{read_pages, ExtensionPage};
 
+pub use locales::I18N_FACTORY;
 pub use manifest::MANIFEST_FILE;
 use manifest::{icon_paths, manifest_stamp, Manifest};
 use marks::style_expression;
