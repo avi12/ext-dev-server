@@ -1,7 +1,7 @@
 //! The expressions a document is handed: the stylesheets put in place, and the mark on `<html>`
 //! telling which build it already has.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::error::Result;
 use crate::extension::refresh::script::{hash_of, Script};
@@ -34,6 +34,22 @@ pub(super) fn style_expression<'sheet>(
     ))
 }
 
+/// The marks of a refresh, hashed from every script's text on first use rather than per frame.
+/// Equal whatever they hold, as they follow from the rest of the refresh.
+#[derive(Debug, Clone, Default)]
+pub struct Stamps {
+    handed: OnceLock<u64>,
+    installed: OnceLock<u64>,
+}
+
+impl PartialEq for Stamps {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Stamps {}
+
 impl PageRefresh {
     /// Puts the stylesheets of `files` in place.
     pub fn style_expression_for(&self, files: &[&str]) -> Result<String> {
@@ -46,7 +62,10 @@ impl PageRefresh {
 
     /// Identifies what a document was handed.
     fn stamp(&self) -> u64 {
-        self.stamp_with(&self.isolated_scripts)
+        *self
+            .stamps
+            .handed
+            .get_or_init(|| self.stamp_with(&self.isolated_scripts))
     }
 
     /// The stamp of this refresh handed with `isolated_scripts` as its isolated scripts.
@@ -63,7 +82,7 @@ impl PageRefresh {
     /// that starts every content script in the open tabs as it installs the extension (Firefox)
     /// did for it.
     pub fn installed_mark_expression(&self) -> String {
-        let stamp = self.stamp_with(&[]);
+        let stamp = *self.stamps.installed.get_or_init(|| self.stamp_with(&[]));
         format!(r#"document.documentElement.setAttribute("{DEV_BUILD_ATTRIBUTE}", "{stamp}")"#)
     }
 

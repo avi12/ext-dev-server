@@ -28,6 +28,7 @@ pub use locales::I18N_FACTORY;
 pub use manifest::MANIFEST_FILE;
 use manifest::{icon_paths, manifest_stamp, Manifest};
 use marks::style_expression;
+pub use marks::Stamps;
 use script::Known;
 pub use script::{is_same_source, Script, BUILD_QUERY};
 
@@ -80,6 +81,8 @@ pub struct PageRefresh {
     pub manifest_entry_count: usize,
     /// The build every copy is named after.
     pub build_tag: u64,
+    /// The marks a document is handed, kept once worked out.
+    pub stamps: Stamps,
 }
 
 /// What one frame runs, by file.
@@ -145,6 +148,7 @@ impl PageRefresh {
         self.isolated_scripts.clear();
         self.style_sheets.clear();
         self.style_files.clear();
+        self.stamps = Stamps::default();
         let entries = std::mem::take(&mut self.entries);
         for entry in &entries {
             self.matches.extend(entry.matches.iter().cloned());
@@ -342,6 +346,7 @@ impl PageRefresh {
     pub fn without_isolated(self) -> Self {
         Self {
             isolated_scripts: Vec::new(),
+            stamps: Stamps::default(),
             ..self
         }
     }

@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::error::Result;
-use crate::extension::refresh::PageRefresh;
+use crate::extension::refresh::{marks, PageRefresh};
 
 /// Tags the file name of a copy the dev server hands a page with the build it came from, so each
 /// copy's code is told apart by its script URL.
@@ -112,6 +112,7 @@ impl PageRefresh {
             .collect();
         let tag = hash_of(&(&self.style_sheets, texts));
         self.build_tag = tag;
+        self.stamps = marks::Stamps::default();
         for script in self.scripts_mut() {
             script.tag(tag);
         }
