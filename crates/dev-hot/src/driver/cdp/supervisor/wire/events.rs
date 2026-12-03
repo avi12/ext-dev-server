@@ -13,7 +13,6 @@ use crate::driver::cdp::supervisor::wire::protocol::{
 use crate::driver::cdp::supervisor::{relay, requests::intercept, starts, worker, Shared};
 use crate::driver::ledger;
 use crate::error::Result;
-use crate::extension::content_scripts::World;
 use crate::extension::refresh::PageRefresh;
 
 const PAGE_TARGET: &str = "page";
@@ -38,8 +37,9 @@ pub(in crate::driver::cdp::supervisor) fn auto_attach_parameters() -> Value {
 /// Has every document of a page or frame keep a ledger in its own world from its first script on,
 /// so the extension's copies there are known from the start.
 fn keep_page_ledger(shared: &Shared, session: &str, loaded: &PageRefresh) {
-    let origin = Some(shared.extension.origin.as_str());
-    let source = match ledger::install(origin, World::Main, &loaded.swap.restored_globals) {
+    let origin = shared.extension.origin.as_str();
+    let globals = &loaded.swap.restored_globals;
+    let source = match ledger::install_in_web_documents(origin, globals) {
         Ok(source) => source,
         Err(error) => {
             tracing::warn!("a page was left without a ledger: {error}");

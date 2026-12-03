@@ -36,6 +36,12 @@ const REPLAY_WINDOW_MS: u32 = 5000;
 pub(crate) const LEDGER_URL: &str = "ext-dev-server-ledger.js";
 /// What Firefox names the add-on's own page-world code in a stack, which has no script URL.
 const UNNAMED_COPY: &str = "<anonymous code>";
+/// The protocols of the documents content scripts reach. The browser's own pages are none of them,
+/// and wrapping their globals can break them: Edge's error reporting there recurses until the
+/// stack overflows, which leaves `edge://extensions` blank.
+const WEB_PROTOCOLS: &[&str] = &[
+    "http:", "https:", "file:", "ftp:", "about:", "data:", "blob:",
+];
 
 mod script;
 
@@ -50,6 +56,8 @@ struct LedgerConfig<'config> {
     self_url: &'static str,
     build: &'static str,
     unnamed: Option<Unnamed<'config>>,
+    /// The only protocols to install under, or any.
+    protocols: Option<&'static [&'static str]>,
 }
 
 /// The add-on's copies a stack names with no script URL: `frame` is what it names them, `file` the
@@ -64,7 +72,24 @@ struct Unnamed<'config> {
 /// (`chrome-extension://<id>/`) when known, else any extension's scripts count; `globals` are the
 /// dotted paths restored when the copy that overwrote them is released.
 pub(crate) fn install(origin: Option<&str>, world: World, globals: &[String]) -> Result<String> {
+    install_with(&world_config(origin, world, globals))
+}
+
+/// [`install`] for the page's own world, as a script every new document of a tab runs: one tab
+/// goes between web pages and the browser's own, so the script itself stays out of the latter.
+pub(crate) fn install_in_web_documents(origin: &str, globals: &[String]) -> Result<String> {
     install_with(&LedgerConfig {
+        protocols: Some(WEB_PROTOCOLS),
+        ..world_config(Some(origin), World::Main, globals)
+    })
+}
+
+fn world_config<'config>(
+    origin: Option<&'config str>,
+    world: World,
+    globals: &'config [String],
+) -> LedgerConfig<'config> {
+    LedgerConfig {
         key: LEDGER_KEY,
         origin,
         is_isolated: world == World::Isolated,
@@ -72,7 +97,8 @@ pub(crate) fn install(origin: Option<&str>, world: World, globals: &[String]) ->
         self_url: LEDGER_URL,
         build: BUILD_QUERY,
         unnamed: None,
-    })
+        protocols: None,
+    }
 }
 
 /// Installs the ledger in a page's own world where the add-on's own copies run with no script URL
@@ -80,16 +106,11 @@ pub(crate) fn install(origin: Option<&str>, world: World, globals: &[String]) ->
 /// page-world file, or for every file when it has several.
 pub(crate) fn install_unnamed(globals: &[String], unnamed_file: Option<&str>) -> Result<String> {
     install_with(&LedgerConfig {
-        key: LEDGER_KEY,
-        origin: None,
-        is_isolated: false,
-        globals,
-        self_url: LEDGER_URL,
-        build: BUILD_QUERY,
         unnamed: Some(Unnamed {
             frame: UNNAMED_COPY,
             file: unnamed_file,
         }),
+        ..world_config(None, World::Main, globals)
     })
 }
 

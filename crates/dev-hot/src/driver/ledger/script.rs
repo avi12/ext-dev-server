@@ -3,7 +3,8 @@
 /// Installs the ledger in a world unless it has one; true when it was installed now. Its config
 /// replaces `__CONFIG__`.
 pub(super) const INSTALL: &str = r#"(() => {
-  const { key, origin, isIsolated, globals, self, build, unnamed } = __CONFIG__;
+  const { key, origin, isIsolated, globals, self, build, unnamed, protocols } = __CONFIG__;
+  if (protocols && !protocols.includes(location.protocol)) return false;
   const UNNAMED = unnamed?.frame;
   const KEY = Symbol.for(key);
   if (globalThis[KEY]) return false;
