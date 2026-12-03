@@ -51,7 +51,8 @@ impl DevLog {
     fn append(&mut self, line: &str) -> std::io::Result<()> {
         let is_full = self.bytes + line.len() > MAX_LOG_BYTES;
         if is_full {
-            std::fs::copy(&self.path, &self.previous_path)?;
+            // The open handle shares deletion, so the full log moves aside without a copy
+            std::fs::rename(&self.path, &self.previous_path)?;
             self.file = File::create(&self.path)?;
             self.bytes = 0;
         }
