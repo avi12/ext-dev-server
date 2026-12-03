@@ -2,6 +2,7 @@
 //! the next dev session, plus the prefs the dev server needs.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
@@ -127,9 +128,11 @@ fn user_prefs(gecko_id: &str, uuid: &str, marionette_port: u16) -> Result<String
         ("browser.startup.homepage_override.mstone", json!("ignore")),
         ("browser.tabs.warnOnClose", json!(false)),
     ];
-    Ok(prefs.iter().fold(String::new(), |lines, (name, value)| {
-        format!("{lines}user_pref(\"{name}\", {value});\n")
-    }))
+    let mut lines = String::new();
+    for (name, value) in prefs {
+        writeln!(lines, "user_pref(\"{name}\", {value});").map_err(std::io::Error::other)?;
+    }
+    Ok(lines)
 }
 
 /// Prepares the dev profile; `marionette_port` is the free port automation attaches to, so a
