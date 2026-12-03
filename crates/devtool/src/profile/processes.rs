@@ -98,12 +98,14 @@ async fn list_processes() -> Result<Vec<RunningProcess>> {
     Ok(parse_windows_listing(&listing))
 }
 
-async fn terminate(pid: u32) -> std::result::Result<(), String> {
-    let id = pid.to_string();
+/// Stops every process in `pids` with one command; an error when any of them was not stopped.
+async fn terminate(pids: &[u32]) -> std::result::Result<(), String> {
+    let ids = pids.iter().map(u32::to_string);
     let invocation = if cfg!(windows) {
-        Invocation::new("taskkill").args(["/PID", &id, "/F"])
+        let arguments = ids.flat_map(|id| ["/PID".to_owned(), id]);
+        Invocation::new("taskkill").args(arguments).args(["/F"])
     } else {
-        Invocation::new("kill").args(["-TERM", &id])
+        Invocation::new("kill").args(["-TERM".to_owned()].into_iter().chain(ids))
     };
     match invocation.capture_checked().await {
         Ok(_) => Ok(()),
@@ -122,21 +124,17 @@ async fn running_on_profile(profile: &Path) -> Result<Vec<u32>> {
 
 /// Stops the browsers left over on `profile` from an earlier session.
 pub(crate) async fn stop_on_profile(profile: &Path) -> Result<()> {
-    let mut failures = Vec::new();
-    for pid in running_on_profile(profile).await? {
-        if let Err(error) = terminate(pid).await {
-            failures.push((pid, error));
-        }
-    }
-    if failures.is_empty() {
+    let running = running_on_profile(profile).await?;
+    if running.is_empty() {
         return Ok(());
     }
+    let Err(error) = terminate(&running).await else {
+        return Ok(());
+    };
     // A browser's child processes end with it, often before their own turn: that is no failure
     let still_running = running_on_profile(profile).await?;
-    for (pid, error) in failures {
-        if still_running.contains(&pid) {
-            tracing::debug!("could not stop process {pid}: {error}");
-        }
+    for pid in running.iter().filter(|pid| still_running.contains(pid)) {
+        tracing::debug!("could not stop process {pid}: {error}");
     }
     Ok(())
 }
