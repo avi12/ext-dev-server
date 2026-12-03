@@ -17,6 +17,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::future::join_all;
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -155,11 +156,15 @@ impl CdpClient {
 
     /// Opens the new tab page again in `tabs`, which a reload leaves on the browser's own.
     async fn reopen_new_tabs(&self, tabs: &[CdpTarget]) {
-        for tab in tabs {
-            let Some(url) = tab.debugger_url() else {
-                continue;
-            };
-            match timeout(PAGE_REFRESH_TIMEOUT, Session::navigate(url, &tab.url)).await {
+        let reopening = tabs.iter().filter_map(|tab| {
+            let url = tab.debugger_url()?;
+            Some(timeout(
+                PAGE_REFRESH_TIMEOUT,
+                Session::navigate(url, &tab.url),
+            ))
+        });
+        for outcome in join_all(reopening).await {
+            match outcome {
                 Ok(Ok(())) => {}
                 Ok(Err(error)) => tracing::warn!("a new tab was not opened again: {error}"),
                 Err(_elapsed) => tracing::warn!("a new tab stopped answering"),
@@ -302,9 +307,11 @@ impl CdpClient {
         let urls = workers
             .filter(|worker| self.is_own_worker(worker))
             .filter_map(|worker| worker.web_socket_debugger_url);
-        for url in urls {
+        let outcomes =
+            join_all(urls.map(|url| timeout(PAGE_REFRESH_TIMEOUT, operation(url)))).await;
+        for outcome in outcomes {
             // One worker that can't be reached never fails the others
-            match timeout(PAGE_REFRESH_TIMEOUT, operation(url)).await {
+            match outcome {
                 Ok(Ok(is_ours)) => is_reached |= is_ours,
                 Ok(Err(error)) => tracing::warn!("a background worker was skipped: {error}"),
                 Err(_elapsed) => tracing::warn!("a background worker stopped answering"),
