@@ -262,14 +262,14 @@ impl BrowserDriver for RdpClient {
 
     /// Installing an installed temporary add-on again is how Firefox reloads it.
     async fn reload_extension(&self, loaded: &PageRefresh) -> Result<usize> {
-        self.write_hot_scripts()?;
+        self.write_hot_scripts().await?;
         let directory = self.extension_directory.to_string_lossy();
         let install = async { self.install_temporary_addon(&directory).await.map(drop) };
         self.reinstall(loaded, install).await
     }
 
     fn publish_build(&self) -> impl Future<Output = Result<()>> + Send {
-        ready(self.write_hot_scripts())
+        self.write_hot_scripts()
     }
 
     /// Firefox applies a static theme as it installs it.
