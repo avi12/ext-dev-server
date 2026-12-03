@@ -21,13 +21,13 @@ use dev_hot::extension::pages::PagePlan;
 use dev_hot::extension::refresh::{PageRefresh, Script};
 use dev_hot::types::Port;
 use serde_json::Value;
-use tokio::time::{sleep, Instant};
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use self::adb::Adb;
 use self::mirror::DeviceMirror;
 use crate::browser::firefox::gecko_id;
-use crate::browser::startup::{CONNECT_RETRY_DELAY, STARTUP_TIMEOUT};
+use crate::browser::startup::{Backoff, CONNECT_RETRY_DELAY, STARTUP_TIMEOUT};
 use crate::browser::Launch;
 use crate::error::{Error, Result};
 use crate::launcher::log_event;
@@ -208,10 +208,11 @@ async fn replace_prefs_when_ready(
 ) -> Result<()> {
     let [(first_name, first_value), rest @ ..] = session_prefs();
     let deadline = Instant::now() + STARTUP_TIMEOUT;
+    let mut backoff = Backoff::new(CONNECT_RETRY_DELAY);
     let previous = loop {
         match client.replace_pref(first_name, &first_value).await {
             Ok(previous) => break previous,
-            Err(_) if Instant::now() < deadline => sleep(CONNECT_RETRY_DELAY).await,
+            Err(_) if Instant::now() < deadline => backoff.wait().await,
             Err(error) => return Err(Error::Device(format!("{DEBUGGING_OFF_HINT} ({error})"))),
         }
     };
@@ -232,7 +233,7 @@ async fn replace_prefs_when_ready(
         match joined {
             Ok((name, Ok(previous))) => replaced.push((name, previous)),
             Ok((_, Err(error))) => {
-                failure = Some(Error::Device(format!("{DEBUGGING_OFF_HINT} ({error})")))
+                failure = Some(Error::Device(format!("{DEBUGGING_OFF_HINT} ({error})")));
             }
             Err(error) => failure = Some(std::io::Error::other(error).into()),
         }

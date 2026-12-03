@@ -12,9 +12,9 @@ use dev_hot::extension::refresh::{PageRefresh, MANIFEST_FILE};
 use dev_hot::types::Port;
 use serde::Deserialize;
 use tokio::process::{Child, Command};
-use tokio::time::{sleep, Instant};
+use tokio::time::Instant;
 
-use crate::browser::startup::{claim_port, CONNECT_RETRY_DELAY, STARTUP_TIMEOUT};
+use crate::browser::startup::{claim_port, Backoff, CONNECT_RETRY_DELAY, STARTUP_TIMEOUT};
 use crate::browser::{language_argument, Browser, Launch};
 use crate::error::{Error, Result};
 use crate::launcher::log_event;
@@ -88,6 +88,7 @@ async fn install_when_ready(
     loaded: &PageRefresh,
 ) -> Result<()> {
     let deadline = Instant::now() + STARTUP_TIMEOUT;
+    let mut backoff = Backoff::new(CONNECT_RETRY_DELAY);
     loop {
         let Err(error) = driver.reload_extension(loaded).await else {
             return Ok(());
@@ -98,7 +99,7 @@ async fn install_when_ready(
         if is_hopeless {
             return Err(error.into());
         }
-        sleep(CONNECT_RETRY_DELAY).await;
+        backoff.wait().await;
     }
 }
 

@@ -11,8 +11,33 @@ use crate::launcher::log_event;
 const MAX_PORT_PROBES: u16 = 50;
 /// How long a browser gets to open its debugger and take the extension.
 pub(super) const STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
-/// How long to wait before asking a starting browser's debugger again.
+/// The longest wait before asking a starting browser's debugger again.
 pub(super) const CONNECT_RETRY_DELAY: Duration = Duration::from_millis(500);
+/// The first wait of a [`Backoff`]: most waits end within a few of them.
+const FIRST_RETRY_DELAY: Duration = Duration::from_millis(50);
+
+/// Waits between tries that start short and double up to a ceiling, so a quick answer is seen at
+/// once and a slow one isn't asked too often.
+pub(in crate::browser) struct Backoff {
+    delay: Duration,
+    ceiling: Duration,
+}
+
+impl Backoff {
+    /// Waits starting at 50 milliseconds and growing to `ceiling`.
+    pub(in crate::browser) fn new(ceiling: Duration) -> Self {
+        Self {
+            delay: FIRST_RETRY_DELAY.min(ceiling),
+            ceiling,
+        }
+    }
+
+    /// Sleeps the current wait and doubles the next one.
+    pub(in crate::browser) async fn wait(&mut self) {
+        tokio::time::sleep(self.delay).await;
+        self.delay = self.delay.saturating_mul(2).min(self.ceiling);
+    }
+}
 
 fn is_port_free(port: u16) -> bool {
     TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok()

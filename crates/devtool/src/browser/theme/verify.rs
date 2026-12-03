@@ -5,7 +5,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use dev_hot::driver::cdp::CdpClient;
-use tokio::time::{sleep, Instant};
+use tokio::time::Instant;
+
+use crate::browser::startup::Backoff;
 
 const THEME_PACK: &str = "Cached Theme.pak";
 const REPAINT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -34,9 +36,12 @@ pub(super) async fn is_repainted(
     declarations: &[String],
 ) -> bool {
     let deadline = Instant::now() + REPAINT_TIMEOUT;
+    let mut backoff = Backoff::new(POLL_INTERVAL);
     loop {
-        let is_repainted =
-            directory.join(THEME_PACK).is_file() && is_painting(client, declarations).await;
+        let is_built = tokio::fs::try_exists(directory.join(THEME_PACK))
+            .await
+            .unwrap_or(false);
+        let is_repainted = is_built && is_painting(client, declarations).await;
         if is_repainted {
             return true;
         }
@@ -44,6 +49,6 @@ pub(super) async fn is_repainted(
         if is_out_of_time {
             return false;
         }
-        sleep(POLL_INTERVAL).await;
+        backoff.wait().await;
     }
 }
