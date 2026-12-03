@@ -1,64 +1,110 @@
-//! Telling which of the browser's tabs a relayed world is in.
+//! Telling which of the browser's tabs a relayed world is in, without touching anything the page
+//! can see: a frame in a process of its own belongs to the tab of the page above it, and a tab is
+//! told among the background's by its address, title and window. Tabs alike in all three are told
+//! apart by the order they are asked for in, each taking an id no other has taken.
 
+use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::driver::cdp::access::http;
+use crate::driver::cdp::access::target::CdpTarget;
 use crate::driver::cdp::supervisor::relay::outcome_in_worker;
-use crate::driver::cdp::supervisor::wire::protocol::EvaluationReply;
 use crate::driver::cdp::supervisor::Shared;
 
-/// The ids of the open tabs whose address is `url`, as the background sees them.
-const TABS_AT_URL: &str = "(async url => (await chrome.tabs.query({})).filter(tab => tab.url === url).map(tab => tab.id))";
-/// The ids of the open tabs titled `title`, once the browser has caught up with a new title.
-const TABS_TITLED: &str = r"(async title => {
-  for (let attempt = 0; attempt < 20; attempt++) {
-    const ids = (await chrome.tabs.query({})).filter(tab => tab.title === title).map(tab => tab.id);
-    if (ids.length > 0) return ids;
-    await new Promise(resolve => setTimeout(resolve, 50));
-  }
-  return [];
-})";
-/// Titles the document `title` for a moment, answering the title it had.
-const RETITLE: &str =
-    "(title => { const previous = document.title; document.title = title; return previous; })";
+const TARGETS_PATH: &str = "/json/list";
+/// The background's open tabs, as far as it can see them.
+const OPEN_TABS: &str =
+    "(async () => (await chrome.tabs.query({})).map(({ id, url, title, windowId }) => ({ id, url, title, windowId })))()";
 
-/// The browser's id of the tab at `url` in session `session`, whose top frame's own context is
-/// `top_page`: told by its address, or by a title it is given for a moment when another tab has
-/// the same address.
+/// One open tab, as the background sees it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenTab {
+    id: i64,
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    title: String,
+    window_id: i64,
+}
+
+/// The page session the frame of `session` belongs to: the session itself, or the one of the page
+/// above a frame in a process of its own.
+fn page_session(shared: &Shared, session: &str) -> String {
+    let state = shared.state();
+    let mut current = session;
+    while let Some(parent) = state.parents.get(current) {
+        current = parent;
+    }
+    current.to_owned()
+}
+
+/// The browser window `target_id` is in.
+async fn window_of(shared: &Shared, target_id: &str) -> Option<i64> {
+    let reply = shared
+        .connection
+        .call(
+            None,
+            "Browser.getWindowForTarget",
+            json!({ "targetId": target_id }),
+        )
+        .await
+        .ok()?;
+    reply.get("windowId").and_then(Value::as_i64)
+}
+
+async fn look_up(shared: &Shared, page: &str) -> Option<i64> {
+    let target_id = shared.state().documents.get(page).cloned()?;
+    let list = http::get(&shared.endpoint, TARGETS_PATH).await.ok()?;
+    let targets: Vec<CdpTarget> = serde_json::from_str(&list).ok()?;
+    let target = targets
+        .into_iter()
+        .find(|target| target.id.0 == target_id)?;
+    let window = window_of(shared, &target_id).await?;
+    let tabs = outcome_in_worker(shared, Ok(OPEN_TABS.to_owned()))
+        .await
+        .ok()?;
+    let tabs: Vec<OpenTab> = serde_json::from_value(tabs).ok()?;
+    let state = shared.state();
+    let untaken = |tab: &&OpenTab| !state.tab_ids.values().any(|taken| *taken == tab.id);
+    let at_address: Vec<&OpenTab> = tabs
+        .iter()
+        .filter(|tab| tab.window_id == window && tab.url == target.url)
+        .filter(untaken)
+        .collect();
+    // A title tells tabs at one address apart, unless it changed while they were read
+    let titled: Vec<&OpenTab> = at_address
+        .iter()
+        .copied()
+        .filter(|tab| tab.title == target.title)
+        .collect();
+    let candidates = if titled.is_empty() {
+        at_address
+    } else {
+        titled
+    };
+    let mut alike: Vec<i64> = candidates.iter().map(|tab| tab.id).collect();
+    alike.sort_unstable();
+    let is_tied = alike.len() > 1;
+    if is_tied {
+        tracing::debug!(
+            "{} tabs are alike - told apart by the order they were asked for",
+            alike.len()
+        );
+    }
+    alike.first().copied()
+}
+
+/// The browser's id of the tab the frame of `session` is in, asked once per tab.
 pub(in crate::driver::cdp::supervisor) async fn tab_of(
     shared: &Shared,
     session: &str,
-    url: &str,
-    top_page: u64,
 ) -> Option<i64> {
-    let ids_of = |outcome: Result<Value, String>| {
-        outcome
-            .ok()
-            .and_then(|ids| serde_json::from_value::<Vec<i64>>(ids).ok())
-    };
-    let at_url = format!("{TABS_AT_URL}({})", serde_json::to_string(url).ok()?);
-    let ids = ids_of(outcome_in_worker(shared, Ok(at_url)).await)?;
-    if let [id] = ids.as_slice() {
+    let page = page_session(shared, session);
+    if let Some(id) = shared.state().tab_ids.get(&page) {
         return Some(*id);
     }
-    if ids.is_empty() {
-        return None;
-    }
-    let token = serde_json::to_string(&format!("dev-server tab {session}")).ok()?;
-    let retitle = |title: &str| json!({ "expression": format!("{RETITLE}({title})"), "contextId": top_page, "returnByValue": true });
-    let reply = shared
-        .call(session, "Runtime.evaluate", retitle(&token))
-        .await
-        .ok()?;
-    let previous = serde_json::from_value::<EvaluationReply>(reply)
-        .ok()?
-        .outcome()
-        .ok()?;
-    let titled = format!("{TABS_TITLED}({token})");
-    let ids = ids_of(outcome_in_worker(shared, Ok(titled)).await);
-    let restore = retitle(&serde_json::to_string(&previous).ok()?);
-    shared.notify(session, "Runtime.evaluate", &restore);
-    match ids?.as_slice() {
-        [id] => Some(*id),
-        _ => None,
-    }
+    let id = look_up(shared, &page).await?;
+    shared.state().tab_ids.insert(page, id);
+    Some(id)
 }

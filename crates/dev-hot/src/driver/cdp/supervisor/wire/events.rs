@@ -52,7 +52,7 @@ fn keep_page_ledger(shared: &Shared, session: &str, loaded: &PageRefresh) {
     shared.notify(session, "Page.addScriptToEvaluateOnNewDocument", &script);
 }
 
-fn on_attached(shared: &Arc<Shared>, event: AttachedToTarget) {
+fn on_attached(shared: &Arc<Shared>, parent: Option<String>, event: AttachedToTarget) {
     let AttachedToTarget {
         session_id: session,
         target_info,
@@ -72,6 +72,9 @@ fn on_attached(shared: &Arc<Shared>, event: AttachedToTarget) {
             state
                 .documents
                 .insert(session.clone(), target_info.target_id);
+            if let Some(parent) = parent.filter(|_| target_info.kind == FRAME_TARGET) {
+                state.parents.insert(session.clone(), parent);
+            }
             (state.is_instrumented, Arc::clone(&state.loaded))
         };
         if is_instrumented {
@@ -94,6 +97,8 @@ fn on_detached(shared: &Shared, event: &DetachedFromTarget) {
     state.documents.remove(session);
     state.armed.remove(session);
     state.relays.retain(|relay| relay.session != *session);
+    state.parents.remove(session);
+    state.tab_ids.remove(session);
     state.stopped.retain(|(stopped, _)| stopped != session);
     let is_background = state.worker.as_ref() == Some(session);
     if is_background {
@@ -128,7 +133,7 @@ pub(in crate::driver::cdp::supervisor) fn on_event(
         parameters,
     } = event;
     match method.as_str() {
-        ATTACHED_EVENT => on_attached(shared, serde_json::from_value(parameters)?),
+        ATTACHED_EVENT => on_attached(shared, session, serde_json::from_value(parameters)?),
         DETACHED_EVENT => on_detached(shared, &serde_json::from_value(parameters)?),
         PAUSED_EVENT => on_paused(
             shared,

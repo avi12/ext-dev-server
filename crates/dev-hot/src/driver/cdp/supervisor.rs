@@ -126,6 +126,10 @@ struct State {
     worker_waiters: Vec<oneshot::Sender<String>>,
     armed: HashMap<String, Armed>,
     relays: Vec<Relay>,
+    /// The session each frame in a process of its own was attached from.
+    parents: HashMap<String, String>,
+    /// The browser's tab id of each page session, once a relayed world asked for it.
+    tab_ids: HashMap<String, i64>,
     /// The events relayed worlds listen to.
     events: BTreeSet<String>,
     /// Contexts whose scripts the dev server stopped, by session.

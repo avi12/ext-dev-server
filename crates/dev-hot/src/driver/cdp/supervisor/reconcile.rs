@@ -19,14 +19,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
-use tokio::sync::OnceCell;
 use tokio::time::timeout;
 
 use self::frame::{restart_relay, start_frame, stop_frame};
 use self::state::{extension_state, merge_registered, ExtensionState};
 use self::worlds::sort_worlds;
 use crate::driver::cdp::access::http;
-use crate::driver::cdp::access::target::{CdpTarget, TargetKind};
+use crate::driver::cdp::access::target::CdpTarget;
 use crate::driver::cdp::session::frames::FrameWorlds;
 use crate::driver::cdp::session::Session;
 use crate::driver::cdp::supervisor::{relay, Shared};
@@ -66,20 +65,12 @@ struct Tab<'tab> {
     /// The build's messages, by locale, and the locale the browser chose.
     locales: &'tab Value,
     locale: Option<&'tab str>,
-    /// The tab's address and its top frame's own context, when the target is a tab.
-    page: Option<(&'tab str, u64)>,
-    /// The browser's id of the tab, asked once a relayed world needs it.
-    browser_id: &'tab OnceCell<Option<i64>>,
 }
 
 impl Tab<'_> {
     /// The browser's id of the tab, when it can be told.
     async fn tab_id(&self, shared: &Shared) -> Option<i64> {
-        let ask = || async {
-            let (url, top_page) = self.page?;
-            relay::tab_of(shared, self.session, url, top_page).await
-        };
-        *self.browser_id.get_or_init(ask).await
+        relay::tab_of(shared, self.session).await
     }
 }
 
@@ -122,22 +113,11 @@ async fn sync_target(shared: &Shared, tab: Tab<'_>, target: &CdpTarget) -> Resul
         .ok_or(Error::Protocol("a target has no socket".to_owned()))?;
     let mut inspector = Session::open(url).await?;
     let mut changed = 0;
-    let browser_id = OnceCell::new();
     let outcome = async {
         let extension = &shared.extension;
         let frames = inspector
             .frame_worlds(&extension.name, &extension.origin)
             .await?;
-        let is_tab = target.kind == TargetKind::Page;
-        let top = frames.iter().find(|frame| frame.is_top);
-        let page = top
-            .filter(|_| is_tab)
-            .and_then(|frame| Some((frame.url.as_str(), frame.page?)));
-        let tab = Tab {
-            page,
-            browser_id: &browser_id,
-            ..tab
-        };
         for frame in &frames {
             changed += usize::from(sync_frame(shared, &tab, &mut inspector, frame).await?);
         }
@@ -173,7 +153,6 @@ async fn reconcile(shared: &Shared, reloading: Option<&PageRefresh>) -> Result<u
         })
         .collect();
     let locales = loaded.locales();
-    let no_browser_id = OnceCell::new();
     // Each open tab is this one with its own session
     let any_tab = Tab {
         session: "",
@@ -182,8 +161,6 @@ async fn reconcile(shared: &Shared, reloading: Option<&PageRefresh>) -> Result<u
         is_after_reload: reloading.is_some(),
         locales: &locales,
         locale: locale.as_deref(),
-        page: None,
-        browser_id: &no_browser_id,
     };
     let mut changed = 0;
     // A tab still loading can be too busy to answer, so the ones that failed get a second turn

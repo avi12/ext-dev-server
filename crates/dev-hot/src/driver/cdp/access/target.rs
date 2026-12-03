@@ -55,6 +55,9 @@ pub struct CdpTarget {
     /// The target URL.
     #[serde(default)]
     pub url: String,
+    /// The target's title, a tab's as its strip shows it.
+    #[serde(default)]
+    pub title: String,
     /// Where to open a session; missing when another client holds the target.
     #[serde(default)]
     pub web_socket_debugger_url: Option<String>,

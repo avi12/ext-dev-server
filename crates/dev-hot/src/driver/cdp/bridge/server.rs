@@ -82,6 +82,7 @@ async fn list(upstream: &Upstream, endpoint: &Endpoint) -> Result<Value> {
             "id": id,
             "type": target.get("type")?,
             "url": target.get("url")?,
+            "title": target.get("title").cloned().unwrap_or_default(),
             "webSocketDebuggerUrl": socket_url(endpoint, &format!("{PAGE_PATH}{id}")),
         }))
     });
