@@ -8,6 +8,7 @@
 
 mod adopt;
 mod messaging;
+mod pages;
 mod requests;
 mod shim;
 mod tabs;
@@ -29,7 +30,7 @@ pub(super) use self::requests::RESET_EXPRESSION;
 use self::requests::{
     answer_expression, call_expression, emit_expression, listen_expression, Relayed, Request,
 };
-pub(super) use self::shim::{page_shim, worker_prelude, ShimConfig};
+pub(super) use self::shim::{page_messaging, page_shim, worker_prelude, ShimConfig};
 pub(super) use self::tabs::tab_of;
 
 /// What a relayed world calls with its requests.

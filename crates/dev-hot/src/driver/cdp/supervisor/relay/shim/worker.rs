@@ -41,10 +41,11 @@ pub(super) const WORKER_HELPERS: &str = r#"(registrationEvent => {
   return true;
 })"#;
 
-/// Called with [`DISPATCH`](super::dispatch::DISPATCH): keeps the background's `runtime.onMessage`
+/// Called with [`DISPATCH`](super::dispatch::DISPATCH): keeps the context's `runtime.onMessage`
 /// and `runtime.onConnect` listeners from its first statement on, so a relayed world's messages and
 /// ports reach them as a content script's would (`__devRelayInbound`), and hands the relayed tabs
-/// (`__devRelayTabs`) what `tabs.sendMessage` sends them over the dev server.
+/// (`__devRelayTabs`) what `tabs.sendMessage` sends them over the dev server. The background runs
+/// it, and so does each of the extension's pages a relayed world's message is handed to.
 pub(super) const WORKER_MESSAGING: &str = r#"(dispatch => {
   if (globalThis.__devRelayInbound) return;
   const api = globalThis.chrome;
@@ -133,12 +134,8 @@ pub(super) const WORKER_MESSAGING: &str = r#"(dispatch => {
     registry.connect.forEach(listener => listener(port));
   };
   const handlers = {
-    async message(request) {
-      if (registry.message.size === 0) throw receivingEnd();
-      const outcome = await dispatch(registry.message, request.message, await senderOf(request));
-      if (outcome.error != null) throw new Error(outcome.error);
-      return outcome.value ?? null;
-    },
+    sender: request => senderOf(request),
+    deliver: ({ message, sender }) => dispatch(registry.message, message, sender),
     connect: request => inOrder(keyOf(request), 0, () => openPort(request)),
     portMessage: request => inOrder(keyOf(request), request.seq, () => ports.get(keyOf(request))?.deliver(request.message)),
     portDisconnect: request => inOrder(keyOf(request), request.seq, () => {
@@ -168,6 +165,7 @@ pub(super) const WORKER_MESSAGING: &str = r#"(dispatch => {
       return null;
     }
   };
+  globalThis.__devRelaySenderOf = senderOf;
   globalThis.__devRelayInbound = async request => (await handlers[request.kind]?.(request)) ?? null;
   const tabs = api?.tabs;
   const original = tabs?.sendMessage;

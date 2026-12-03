@@ -39,6 +39,11 @@ pub(in crate::driver::cdp::supervisor) fn page_shim(config: &ShimConfig<'_>) -> 
     Ok(format!("{PAGE_SHIM}({config}, {I18N_FACTORY}, {DISPATCH})"))
 }
 
+/// Keeps an extension page's message listeners, so a relayed world's messages reach them.
+pub(in crate::driver::cdp::supervisor) fn page_messaging() -> String {
+    format!("{WORKER_MESSAGING}({DISPATCH});")
+}
+
 /// Defines the background's helpers, then follows `events` there and routes what the extension
 /// sends the relayed `tabs` to their relayed worlds.
 pub(in crate::driver::cdp::supervisor) fn worker_prelude<'path>(
