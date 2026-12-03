@@ -33,6 +33,8 @@ pub(in crate::driver::cdp) struct FrameWorlds {
     pub(in crate::driver::cdp) page: Option<u64>,
     /// The extension's isolated contexts, each with whether it still reaches the extension.
     pub(in crate::driver::cdp) extension: Vec<(u64, bool)>,
+    /// Those of `extension` that are relayed worlds, the server's or an earlier run's.
+    pub(in crate::driver::cdp) relayed: Vec<u64>,
 }
 
 /// The frames of `tree`, top first, each with the URL it inherits.
@@ -63,6 +65,7 @@ fn flatten(tree: FrameTree) -> Vec<FrameWorlds> {
             is_top,
             page: None,
             extension: Vec::new(),
+            relayed: Vec::new(),
         });
     }
     frames
@@ -80,6 +83,7 @@ impl Session {
         let mut frames = flatten(frame_tree);
         self.call(Method::RuntimeEnable, &NoParams {}).await?;
         let contexts = std::mem::take(&mut self.contexts);
+        let relayed_name = relayed_world_name(origin);
         for frame in &mut frames {
             let of_frame = contexts.iter().filter(|context| {
                 context.aux_data.frame_id.as_deref() == Some(frame.frame_id.as_str())
@@ -95,6 +99,10 @@ impl Session {
                     frame
                         .extension
                         .push((context.id, is_linked == Value::Bool(true)));
+                    let is_relayed = context.name == relayed_name;
+                    if is_relayed {
+                        frame.relayed.push(context.id);
+                    }
                 }
             }
         }

@@ -11,7 +11,8 @@ pub(super) struct Worlds<'frame> {
     pub(super) live: Vec<u64>,
     /// Isolated worlds that reach the extension, whose scripts the dev server stopped.
     pub(super) stopped_linked: Vec<u64>,
-    /// Isolated worlds a reload cut off, not yet shut down.
+    /// Isolated worlds a reload cut off, not yet shut down, and relayed worlds of an earlier run
+    /// of the dev server, whose binding no longer reaches it.
     pub(super) cut_off: Vec<u64>,
     pub(super) relay: Option<Relay>,
     pub(super) is_page_stopped: bool,
@@ -43,6 +44,8 @@ pub(super) fn sort_worlds<'frame>(
         let is_relay = relay
             .as_ref()
             .is_some_and(|relay| relay.context_id == context_id);
+        let is_unserved_relay = !is_relay && worlds.relayed.contains(&context_id);
+        let is_linked = is_linked && !is_unserved_relay;
         match (is_relay, is_linked, is_stopped(context_id)) {
             (true, _, false) => sorted.relay.clone_from(&relay),
             (false, false, true) => {}

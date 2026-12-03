@@ -22,6 +22,8 @@ use crate::extension::refresh::PageRefresh;
 const STARTED_EVENT: &str = "wxt:content-script-started";
 const PAGE_WORLD_ID: &str = "undefined";
 const STOP_MESSAGE_ID: &str = "dev-server";
+/// Takes the extension's APIs out of a relayed world no run of the dev server serves.
+const RETIRE_RELAY: &str = "delete globalThis.chrome; delete globalThis.browser;";
 
 /// Tells each of `files` a newer copy of it started, in the world it runs in.
 fn stop_expressions<'file>(
@@ -95,6 +97,8 @@ async fn start_relayed(
     let tab_id = tab.tab_id(shared).await;
     {
         let mut state = shared.state();
+        // The browser hands back the world of the same name an earlier run made, which was stopped
+        state.stopped.remove(&(session.to_owned(), context_id));
         state.relays.push(Relay {
             session: session.to_owned(),
             frame_id: frame.frame_id.clone(),
@@ -245,6 +249,10 @@ pub(super) async fn start_frame(
             inspector
                 .shut_down_world(context_id, &isolated_stops, WorldKind::CutOff)
                 .await?;
+            // An earlier run's relayed world stops answering as the extension's
+            if frame.frame.relayed.contains(&context_id) {
+                inspector.run_in(context_id, RETIRE_RELAY).await?;
+            }
         }
         shared.state().stopped.extend(
             frame
