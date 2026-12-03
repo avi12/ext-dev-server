@@ -27,7 +27,7 @@ pub use manifest::MANIFEST_FILE;
 use manifest::{icon_paths, manifest_stamp, Manifest};
 use marks::style_expression;
 use script::Known;
-pub use script::{Script, BUILD_QUERY};
+pub use script::{is_same_source, Script, BUILD_QUERY};
 
 /// What the running browser is handed, and the files it came from.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

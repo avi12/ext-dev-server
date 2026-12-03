@@ -11,6 +11,9 @@ use crate::extension::refresh::PageRefresh;
 /// copy's code is told apart by its script URL.
 pub const BUILD_QUERY: &str = "ext-dev-build";
 
+/// What a built script's copy name is appended as.
+const SOURCE_URL_LINE: &str = "\n//# sourceURL=";
+
 /// Ends a built script that has a source map.
 const SOURCE_MAP_COMMENT: &str = "//# sourceMappingURL=";
 
@@ -37,8 +40,17 @@ impl Script {
     /// Names the copy after the build `tag`.
     pub(super) fn tag(&mut self, tag: u64) {
         self.copy = format!("{}?{BUILD_QUERY}={tag:x}", self.file);
-        self.source = format!("{}\n//# sourceURL={}", self.source, self.copy);
+        self.source = format!("{}{SOURCE_URL_LINE}{}", self.source, self.copy);
     }
+}
+
+/// Whether `built`, which may name its copy after its text, is the script the browser runs as
+/// `running`.
+pub fn is_same_source(built: &str, running: &str) -> bool {
+    let built = built.trim_start_matches('\u{feff}');
+    built
+        .strip_prefix(running.trim_start_matches('\u{feff}'))
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(SOURCE_URL_LINE))
 }
 
 /// What an earlier refresh already read, reused when its entries are collected again.
@@ -102,5 +114,19 @@ impl PageRefresh {
         for script in self.scripts_mut() {
             script.tag(tag);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::extension::refresh::script::is_same_source;
+
+    #[test]
+    fn a_stored_script_of_an_earlier_build_is_told_apart() {
+        let built = "run(2);\n//# sourceURL=background.js?ext-dev-build=1";
+        assert!(is_same_source(built, "run(2);"));
+        assert!(is_same_source("run(2);", "run(2);"));
+        assert!(!is_same_source(built, "run(1);"));
+        assert!(!is_same_source(built, "run("));
     }
 }

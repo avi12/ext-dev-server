@@ -9,18 +9,7 @@ use std::sync::Arc;
 use serde_json::json;
 
 use crate::driver::cdp::supervisor::{reconcile, Shared};
-
-/// What a built script's copy name is appended as.
-const SOURCE_URL_LINE: &str = "\n//# sourceURL=";
-
-/// Whether `built`, which may name its copy after its text, is the script the browser is about to
-/// run.
-fn is_same_script(built: &str, running: &str) -> bool {
-    let built = built.trim_start_matches('\u{feff}');
-    built
-        .strip_prefix(running.trim_start_matches('\u{feff}'))
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with(SOURCE_URL_LINE))
-}
+use crate::extension::refresh::is_same_source;
 
 /// The latest build of `file` when the starting script differs from it.
 async fn newer_source(
@@ -40,7 +29,7 @@ async fn newer_source(
         .await
         .ok()?;
     let running = reply.get("scriptSource")?.as_str()?;
-    (!is_same_script(&latest, running)).then_some(latest)
+    (!is_same_source(&latest, running)).then_some(latest)
 }
 
 /// Whether the starting background `file` is stale and the extension is to reload for it. Asked
@@ -91,18 +80,4 @@ pub(super) fn finish_reload(shared: &Arc<Shared>) {
         "the extension reloaded",
         Some(loaded),
     ));
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::driver::cdp::supervisor::starts::stale::is_same_script;
-
-    #[test]
-    fn a_stored_script_of_an_earlier_build_is_told_apart() {
-        let built = "run(2);\n//# sourceURL=background.js?ext-dev-build=1";
-        assert!(is_same_script(built, "run(2);"));
-        assert!(is_same_script("run(2);", "run(2);"));
-        assert!(!is_same_script(built, "run(1);"));
-        assert!(!is_same_script(built, "run("));
-    }
 }
