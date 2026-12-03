@@ -72,6 +72,7 @@ fn shim_of(shared: &Shared, tab: &Tab<'_>) -> Result<String> {
         manifest: &tab.loaded.manifest,
         locales: tab.locales,
         locale: tab.locale,
+        server: std::process::id(),
     })
 }
 

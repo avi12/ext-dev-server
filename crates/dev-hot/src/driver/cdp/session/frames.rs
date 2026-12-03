@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use crate::driver::cdp::protocol::{
-    relayed_world_name, FrameTree, FrameTreeResult, Method, NoParams,
+    relayed_world_name, FrameTree, FrameTreeResult, Method, NoParams, RELAYED_WORLD_PREFIX,
 };
 use crate::driver::cdp::session::{Session, LINKED_CHECK};
 use crate::error::Result;
@@ -35,6 +35,8 @@ pub(in crate::driver::cdp) struct FrameWorlds {
     pub(in crate::driver::cdp) extension: Vec<(u64, bool)>,
     /// Those of `extension` that are relayed worlds, the server's or an earlier run's.
     pub(in crate::driver::cdp) relayed: Vec<u64>,
+    /// Relayed worlds a dev server made for another extension.
+    pub(in crate::driver::cdp) foreign_relays: Vec<u64>,
 }
 
 /// The frames of `tree`, top first, each with the URL it inherits.
@@ -66,6 +68,7 @@ fn flatten(tree: FrameTree) -> Vec<FrameWorlds> {
             page: None,
             extension: Vec::new(),
             relayed: Vec::new(),
+            foreign_relays: Vec::new(),
         });
     }
     frames
@@ -103,6 +106,8 @@ impl Session {
                     if is_relayed {
                         frame.relayed.push(context.id);
                     }
+                } else if context.name.starts_with(RELAYED_WORLD_PREFIX) {
+                    frame.foreign_relays.push(context.id);
                 }
             }
         }
@@ -155,6 +160,15 @@ impl Session {
             WorldKind::Linked => self.release_world(context_id, true).await,
             WorldKind::CutOff => self.release_world(context_id, false).await,
         }
+    }
+
+    /// The value of `expression` in one context; nothing when it threw or the context is gone.
+    pub(in crate::driver::cdp) async fn value_of(
+        &mut self,
+        expression: &str,
+        context_id: u64,
+    ) -> Result<Option<Value>> {
+        self.value_in(expression, context_id).await
     }
 
     /// Whether the document whose own context is `context_id` is still loading.

@@ -9,6 +9,7 @@
 /// [`I18N_FACTORY`]: crate::extension::refresh::I18N_FACTORY
 /// [`DISPATCH`]: super::dispatch::DISPATCH
 pub(super) const PAGE_SHIM: &str = r#"((config, makeI18n, dispatch) => {
+  globalThis.__devRelayServer = { pid: config.server };
   const waiting = new Map();
   const listeners = new Map();
   const ports = new Map();

@@ -11,5 +11,5 @@ pub use self::commands::{
 pub use self::replies::{
     relayed_world_name, AuxData, ContextCreated, EventListener, EventListeners, ExecutionContext,
     Frame, FrameTree, FrameTreeResult, Incoming, QueriedObjects, RemoteObject, ScriptParsed,
-    ScriptSource, CONTEXT_CREATED_EVENT, SCRIPT_PARSED_EVENT,
+    ScriptSource, CONTEXT_CREATED_EVENT, RELAYED_WORLD_PREFIX, SCRIPT_PARSED_EVENT,
 };

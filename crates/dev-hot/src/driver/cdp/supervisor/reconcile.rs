@@ -11,6 +11,7 @@
 //! The stylesheets the browser injected can't be removed (they have no key and the protocol can't
 //! edit them), so a stopped frame keeps them until it reloads.
 
+mod foreign;
 mod frame;
 mod loading;
 mod state;
@@ -21,6 +22,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
+use tokio::sync::OnceCell;
 use tokio::time::timeout;
 
 use self::frame::{restart_relay, retire_relay, start_frame, stop_frame};
@@ -71,6 +73,8 @@ struct Tab<'tab> {
     locale: Option<&'tab str>,
     /// The frames left to be relayed once their documents have loaded.
     loading: &'tab Loading,
+    /// The other dev servers running, listed once a pass meets another extension's relayed world.
+    other_servers: &'tab OnceCell<Vec<u32>>,
 }
 
 impl Tab<'_> {
@@ -142,6 +146,12 @@ async fn sync_target(shared: &Shared, tab: Tab<'_>, target: &CdpTarget) -> Resul
         let frames = inspector
             .frame_worlds(&extension.name, &extension.origin)
             .await?;
+        let retired =
+            foreign::retire_left_behind(&mut inspector, &frames, tab.other_servers).await?;
+        let is_any_retired = retired > 0;
+        if is_any_retired {
+            tracing::info!("retired {retired} relayed world(s) a stopped dev server left for another extension");
+        }
         for frame in &frames {
             changed += usize::from(sync_frame(shared, &tab, &mut inspector, frame).await?);
         }
@@ -181,6 +191,7 @@ async fn reconcile(
         })
         .collect();
     let locales = loaded.locales();
+    let other_servers = OnceCell::new();
     // Each open tab is this one with its own session
     let any_tab = Tab {
         session: "",
@@ -190,6 +201,7 @@ async fn reconcile(
         locales: &locales,
         locale: locale.as_deref(),
         loading,
+        other_servers: &other_servers,
     };
     let mut changed = 0;
     // A tab still loading can be too busy to answer, so the ones that failed get a second turn

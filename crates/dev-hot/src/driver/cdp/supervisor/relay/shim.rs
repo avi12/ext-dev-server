@@ -31,6 +31,9 @@ pub(in crate::driver::cdp::supervisor) struct ShimConfig<'config> {
     pub(in crate::driver::cdp::supervisor) locales: &'config Value,
     /// The locale the browser chose for the extension, when it told.
     pub(in crate::driver::cdp::supervisor) locale: Option<&'config str>,
+    /// The process id of the dev server that serves the world, which tells another run whether
+    /// the world was left behind.
+    pub(in crate::driver::cdp::supervisor) server: u32,
 }
 
 /// The shim of one relayed world.

@@ -139,8 +139,11 @@ pub struct ExecutionContext {
 /// The name of the relayed world the dev server makes for the extension served from `origin`. The
 /// world has its page's origin, so only its name can tell whose it is.
 pub fn relayed_world_name(origin: &str) -> String {
-    format!("dev-relay {}", origin.trim_end_matches('/'))
+    format!("{RELAYED_WORLD_PREFIX}{}", origin.trim_end_matches('/'))
 }
+
+/// What every relayed world's name starts with, whichever extension it is for.
+pub const RELAYED_WORLD_PREFIX: &str = "dev-relay ";
 
 impl ExecutionContext {
     /// Whether this is an isolated world the extension's content scripts run in: the browser's
