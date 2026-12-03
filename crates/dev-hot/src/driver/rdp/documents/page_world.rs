@@ -97,6 +97,25 @@ pub(in crate::driver::rdp) async fn tab_console(
     text_at(&target, "/frame/consoleActor")
 }
 
+/// Runs `expressions` one after another in a single evaluation, each as its own step: one that
+/// throws leaves the next to run, as separate evaluations did. Nothing is sent for none.
+async fn evaluate_in_order(
+    connection: &mut Connection,
+    console: &str,
+    expressions: &[String],
+) -> Result<()> {
+    if expressions.is_empty() {
+        return Ok(());
+    }
+    let mut steps = String::new();
+    for expression in expressions {
+        steps.push_str("try { ");
+        steps.push_str(expression);
+        steps.push_str("\n; } catch {}\n");
+    }
+    evaluate(connection, console, &steps).await.map(drop)
+}
+
 /// Installs the ledger in one open tab and releases the copies it knows of the extension's
 /// page-world files.
 async fn release_tab(
@@ -107,10 +126,11 @@ async fn release_tab(
 ) -> Result<()> {
     let console = tab_console(connection, tab).await?;
     evaluate(connection, &console, &page_ledger(refresh)?).await?;
-    for file in files {
-        evaluate(connection, &console, &ledger::release(Some(file), None)?).await?;
-    }
-    Ok(())
+    let releases = files
+        .iter()
+        .map(|file| ledger::release(Some(file), None))
+        .collect::<Result<Vec<_>>>()?;
+    evaluate_in_order(connection, &console, &releases).await
 }
 
 /// Readies the open tabs' own worlds for an install of `loaded`, when they keep a ledger: new
@@ -188,13 +208,33 @@ async fn page_copies<'refresh>(
         return Ok(scripts);
     }
     evaluate(connection, console, &page_ledger(refresh)?).await?;
-    for script in &refresh.injected_scripts {
-        let is_running = evaluate(connection, console, &ledger::has(&script.file)?).await?;
-        let is_present = is_running.get("result") == Some(&Value::Bool(true));
-        if is_present {
-            scripts.push(script);
-        }
+    if refresh.injected_scripts.is_empty() {
+        return Ok(scripts);
     }
+    // One evaluation answers for every injected script, one `1` or `0` each, in order
+    let lookups = refresh
+        .injected_scripts
+        .iter()
+        .map(|script| {
+            let has = ledger::has(&script.file)?;
+            Ok(format!(
+                "(() => {{ try {{ return ({has}\n) === true; }} catch {{ return false; }} }})()"
+            ))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let answer = format!("[{}].map(Number).join(\"\")", lookups.join(", "));
+    let reply = evaluate(connection, console, &answer).await?;
+    let present = reply
+        .get("result")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let running = refresh
+        .injected_scripts
+        .iter()
+        .zip(present.chars())
+        .filter(|(_script, flag)| *flag == '1')
+        .map(|(script, _flag)| script);
+    scripts.extend(running);
     Ok(scripts)
 }
 
@@ -205,16 +245,14 @@ async fn release_old_copies(
     scripts: &[&Script],
     is_new_kept: bool,
 ) -> Result<()> {
-    for script in scripts {
-        let keep = is_new_kept.then_some(script.copy.as_str());
-        evaluate(
-            connection,
-            console,
-            &ledger::release(Some(&script.file), keep)?,
-        )
-        .await?;
-    }
-    Ok(())
+    let releases = scripts
+        .iter()
+        .map(|script| {
+            let keep = is_new_kept.then_some(script.copy.as_str());
+            ledger::release(Some(&script.file), keep)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    evaluate_in_order(connection, console, &releases).await
 }
 
 /// Hands the page's own world of the tab at `url` its scripts as the project's swap settings say.
@@ -242,10 +280,12 @@ pub(in crate::driver::rdp) async fn hand_over(
     if is_released_after {
         release_old_copies(connection, console, &scripts, true).await?;
     }
-    for script in &scripts {
-        for event in swap.replays_of(&script.file) {
-            evaluate(connection, console, &ledger::replay(&script.copy, event)?).await?;
-        }
-    }
-    Ok(())
+    let replays = scripts
+        .iter()
+        .flat_map(|script| {
+            swap.replays_of(&script.file)
+                .map(|event| ledger::replay(&script.copy, event))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    evaluate_in_order(connection, console, &replays).await
 }
