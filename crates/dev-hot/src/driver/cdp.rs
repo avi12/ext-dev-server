@@ -240,10 +240,11 @@ impl CdpClient {
 
     /// Hands the open tabs `loaded` as a swap, and whatever starts from now on, in a browser that
     /// runs its manifest and background but may hold earlier content scripts; returns how many
-    /// pages were handed it.
+    /// pages were handed it. A frame whose scripts only an earlier run's relayed world could take
+    /// is left to be relayed afresh, and not counted.
     pub async fn swap_into_loaded(&self, loaded: &PageRefresh) -> Result<usize> {
         self.intercept_loads(Some(Arc::new(loaded.clone())));
-        self.refresh_pages(loaded).await
+        self.refresh_open_pages(loaded, true).await
     }
 
     /// What an extension context evaluates to `true` when it is the server's: its origin once

@@ -26,6 +26,31 @@ use tokio::time::timeout;
 
 const BACKGROUND_START_ATTEMPTS: u32 = 3;
 
+impl CdpClient {
+    /// Hands `refresh` to every open page the content scripts run on; returns how many took it.
+    /// `is_relay_unserved` as [`Handover`] tells.
+    pub(super) async fn refresh_open_pages(
+        &self,
+        refresh: &PageRefresh,
+        is_relay_unserved: bool,
+    ) -> Result<usize> {
+        let pages = self
+            .list_targets()
+            .await?
+            .into_iter()
+            .filter(|target| target.kind.is_frame_host() && refresh.is_matching(&target.url));
+        let handover = Handover {
+            refresh,
+            origin: self.origin.as_deref(),
+            is_top_target: false,
+            is_relay_unserved,
+        };
+        let refreshing = pages.map(|target| refresh_target(target, handover, &self.extension_name));
+        let outcomes = join_all(refreshing).await;
+        Ok(outcomes.into_iter().filter(|reached| *reached).count())
+    }
+}
+
 impl BrowserDriver for CdpClient {
     fn is_extension_reachable(&self) -> bool {
         true
@@ -139,19 +164,7 @@ impl BrowserDriver for CdpClient {
     }
 
     async fn refresh_pages(&self, refresh: &PageRefresh) -> Result<usize> {
-        let pages = self
-            .list_targets()
-            .await?
-            .into_iter()
-            .filter(|target| target.kind.is_frame_host() && refresh.is_matching(&target.url));
-        let handover = Handover {
-            refresh,
-            origin: self.origin.as_deref(),
-            is_top_target: false,
-        };
-        let refreshing = pages.map(|target| refresh_target(target, handover, &self.extension_name));
-        let outcomes = join_all(refreshing).await;
-        Ok(outcomes.into_iter().filter(|reached| *reached).count())
+        self.refresh_open_pages(refresh, false).await
     }
 
     /// In the pages that can reach the extension's files: its own and those its scripts run on.

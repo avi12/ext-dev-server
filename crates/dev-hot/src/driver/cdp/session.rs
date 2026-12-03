@@ -22,9 +22,9 @@ use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
 use self::handover::Handover;
 use self::worker::REMOVE_LISTENERS_FUNCTION;
 use crate::driver::cdp::protocol::{
-    encode_command, CallArgument, CallFunctionParams, ContextCreated, EvaluateParams,
-    EventListeners, EventListenersParams, ExecutionContext, Frame, FrameTree, FrameTreeResult,
-    Incoming, Method, NavigateParams, NoParams, ObjectGroupParams, QueriedObjects,
+    encode_command, relayed_world_name, CallArgument, CallFunctionParams, ContextCreated,
+    EvaluateParams, EventListeners, EventListenersParams, ExecutionContext, Frame, FrameTree,
+    FrameTreeResult, Incoming, Method, NavigateParams, NoParams, ObjectGroupParams, QueriedObjects,
     QueryObjectsParams, RemoteObject, ScriptParsed, CONTEXT_CREATED_EVENT, SCRIPT_PARSED_EVENT,
 };
 use crate::driver::net::within;
@@ -124,12 +124,15 @@ struct FrameContexts {
     isolated: Option<u64>,
 }
 
+/// The contexts of `frame`; a relayed world is left out with `is_relay_skipped`.
 fn frame_contexts(
     contexts: &[ExecutionContext],
     frame: &str,
     extension_name: &str,
     origin: Option<&str>,
+    is_relay_skipped: bool,
 ) -> Option<FrameContexts> {
+    let relayed_name = origin.map(relayed_world_name);
     let of_frame = || {
         contexts
             .iter()
@@ -139,6 +142,9 @@ fn frame_contexts(
     // A context created later is listed beside an orphaned one, and is the one to use
     let isolated = of_frame()
         .filter(|context| context.is_content_script_of(extension_name, origin))
+        .filter(|context| {
+            !is_relay_skipped || relayed_name.as_deref() != Some(context.name.as_str())
+        })
         .map(|context| context.id)
         .max();
     Some(FrameContexts { page, isolated })
@@ -345,7 +351,14 @@ impl Session {
             .into_iter()
             .filter_map(|(frame, is_top)| {
                 let origin = handover.origin;
-                let contexts = frame_contexts(&self.contexts, &frame.id, extension_name, origin)?;
+                let is_relay_skipped = handover.is_relay_unserved;
+                let contexts = frame_contexts(
+                    &self.contexts,
+                    &frame.id,
+                    extension_name,
+                    origin,
+                    is_relay_skipped,
+                )?;
                 Some((contexts, frame, is_top))
             })
             .collect();

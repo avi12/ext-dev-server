@@ -22,6 +22,10 @@ pub(in crate::driver::cdp) struct Handover<'refresh> {
     /// Whether the target is a tab, whose root frame is its top frame, rather than a frame in
     /// another process.
     pub(in crate::driver::cdp) is_top_target: bool,
+    /// Whether no run of the dev server serves the relayed worlds open now, as when it attaches:
+    /// they are left out, and a frame whose isolated scripts have no world that reaches the
+    /// extension is left to be relayed afresh rather than swapped and counted.
+    pub(in crate::driver::cdp) is_relay_unserved: bool,
 }
 
 /// The copies one world of a frame is handed.
@@ -57,6 +61,18 @@ impl Session {
         }
         // Only what this frame's entries run, besides the scripts the extension injects itself
         let in_frame = refresh.frame_scripts(frame_url, None);
+        let is_isolated_checked = handover.is_relay_unserved && !in_frame.isolated.is_empty();
+        if is_isolated_checked {
+            let is_linked = match frame.isolated {
+                Some(context_id) => {
+                    is_true(self.value_in(LINKED_CHECK, context_id).await?.as_ref())
+                }
+                None => false,
+            };
+            if !is_linked {
+                return Ok(false);
+            }
+        }
         let is_in_frame = |file: &str| {
             in_frame.page.contains(&file)
                 || in_frame.isolated.contains(&file)
