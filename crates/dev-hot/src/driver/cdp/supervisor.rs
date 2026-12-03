@@ -91,6 +91,17 @@ pub(super) struct Relay {
     pub(super) session: String,
     pub(super) frame_id: String,
     pub(super) context_id: u64,
+    /// The browser's id of its tab, when it could be told.
+    pub(super) tab_id: Option<i64>,
+    /// Whether it is its tab's top frame.
+    pub(super) is_top: bool,
+}
+
+impl Relay {
+    /// Names the relayed world across the background and the dev server.
+    pub(super) fn key(&self) -> String {
+        format!("{}/{}", self.session, self.context_id)
+    }
 }
 
 /// A breakpoint on a starting script's first statement, waiting to be hit.

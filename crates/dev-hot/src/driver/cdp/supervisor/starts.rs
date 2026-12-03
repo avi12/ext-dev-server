@@ -102,7 +102,8 @@ fn plan(shared: &Shared, session: &str, paused: &Paused) -> Result<Option<(Start
             .iter()
             .map(String::as_str)
             .chain(PERMISSION_EVENTS);
-        let mut prelude = relay::worker_prelude(events)?;
+        let tabs = state.relays.iter().filter_map(|relay| relay.tab_id);
+        let mut prelude = relay::worker_prelude(events, tabs)?;
         if shared.restart.is_enabled() {
             prelude.push_str(&shared.restart.capture()?);
         }

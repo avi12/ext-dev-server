@@ -1,5 +1,5 @@
-//! What the extension holds right now: its host access and the content scripts it registered at
-//! runtime.
+//! What the extension holds right now: its host access, the content scripts it registered at
+//! runtime, and the locale the browser chose for it.
 
 use std::sync::Arc;
 
@@ -9,11 +9,22 @@ use crate::error::{Error, Result};
 use crate::extension::content_scripts::{ContentScriptEntry, HostAccess};
 use crate::extension::refresh::PageRefresh;
 
-/// The extension's host access and the content scripts it registered at runtime, read together.
+/// The extension's host access, the content scripts it registered at runtime and its locale, read
+/// together.
 const EXTENSION_STATE: &str = r"Promise.all([
   chrome.permissions.getAll(),
   chrome.scripting?.getRegisteredContentScripts?.() ?? [],
+  chrome.runtime.getManifest().current_locale ?? null,
 ])";
+
+/// What the extension holds right now.
+#[derive(Debug, Default)]
+pub(super) struct ExtensionState {
+    pub(super) access: HostAccess,
+    pub(super) registered: Vec<ContentScriptEntry>,
+    /// The locale the browser chose for the extension, when it told.
+    pub(super) locale: Option<String>,
+}
 
 /// Merges `registered` into the loaded and the swapped build alike, and keeps it for the builds
 /// still to come; returns the build that runs now. A build the client swapped in meanwhile is left
@@ -53,13 +64,10 @@ pub(super) fn merge_registered(
         .unwrap_or_else(|| Arc::clone(&state.loaded)))
 }
 
-/// The host access the extension holds and the content scripts it registered at runtime. Only a
-/// service worker can be asked: an extension without one (no background at all, or a Manifest V2
-/// background page, which this driver doesn't reach) is taken to hold what its content scripts
-/// match.
-pub(super) async fn extension_state(
-    shared: &Shared,
-) -> Result<(HostAccess, Vec<ContentScriptEntry>)> {
+/// What the extension holds right now. Only a service worker can be asked: an extension without
+/// one (no background at all, or a Manifest V2 background page, which this driver doesn't reach)
+/// is taken to hold what its content scripts match, in its default locale.
+pub(super) async fn extension_state(shared: &Shared) -> Result<ExtensionState> {
     let unasked = {
         let state = shared.state();
         let loaded = &state.loaded;
@@ -68,10 +76,18 @@ pub(super) async fn extension_state(
         })
     };
     if let Some(access) = unasked {
-        return Ok((access, Vec::new()));
+        return Ok(ExtensionState {
+            access,
+            ..ExtensionState::default()
+        });
     }
     let read = relay::in_worker(shared, EXTENSION_STATE)
         .await?
         .map_err(Error::Protocol)?;
-    Ok(serde_json::from_value(read)?)
+    let (access, registered, locale) = serde_json::from_value(read)?;
+    Ok(ExtensionState {
+        access,
+        registered,
+        locale,
+    })
 }

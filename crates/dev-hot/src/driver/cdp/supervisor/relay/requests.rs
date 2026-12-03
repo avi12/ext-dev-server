@@ -2,9 +2,19 @@
 //! the background and hand back its answer or an event.
 
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 
+use crate::driver::cdp::supervisor::Relay;
 use crate::error::{Error, Result};
+
+/// The requests that carry messages and ports to the background, handed to it as they are.
+const MESSAGING_KINDS: [&str; 5] = [
+    "message",
+    "connect",
+    "portMessage",
+    "portDisconnect",
+    "tabAnswer",
+];
 
 /// Whether `path` names an extension API member: dot-separated identifiers, nothing else, since it
 /// is written into the background's code.
@@ -32,13 +42,27 @@ pub(super) enum Request {
     },
     /// The first listener of an event.
     Listen { path: String },
+    /// A message, a port's traffic, or an answer to a message the background sent the tab.
+    #[serde(skip_deserializing)]
+    Messaging(Value),
 }
 
 impl Request {
     /// Reads a request, refusing a path that isn't an API member.
     pub(super) fn parse(payload: &str) -> Result<Self> {
-        let request: Self = serde_json::from_str(payload)?;
-        let (Self::Call { path, .. } | Self::Listen { path }) = &request;
+        let value: Value = serde_json::from_str(payload)?;
+        let kind = value
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if MESSAGING_KINDS.contains(&kind) {
+            return Ok(Self::Messaging(value));
+        }
+        let request: Self = serde_json::from_value(value)?;
+        let path = match &request {
+            Self::Call { path, .. } | Self::Listen { path } => path,
+            Self::Messaging(_) => return Ok(request),
+        };
         if !is_api_path(path) {
             return Err(Error::Protocol(format!("not an extension API: {path}")));
         }
@@ -63,6 +87,30 @@ pub(super) fn listen_expression(path: &str) -> Result<String> {
     ))
 }
 
+/// The background-side expression that hands it a relayed world's messaging `request`, told where
+/// it came from.
+pub(super) fn inbound_expression(request: &Value, relay: &Relay) -> Result<String> {
+    let mut request = request.clone();
+    if let Value::Object(fields) = &mut request {
+        fields.insert("relay".to_owned(), json!(relay.key()));
+        fields.insert("tab".to_owned(), json!(relay.tab_id));
+        fields.insert("isTop".to_owned(), json!(relay.is_top));
+    }
+    Ok(format!(
+        "__devRelayInbound({})",
+        serde_json::to_string(&request)?
+    ))
+}
+
+/// The background-side expression that tells it how many relayed worlds message `id` reached.
+pub(super) fn delivered_expression(id: &Value, count: usize) -> Result<String> {
+    let request = json!({ "kind": "tabCount", "messageId": id, "count": count });
+    Ok(format!(
+        "__devRelayInbound({})",
+        serde_json::to_string(&request)?
+    ))
+}
+
 /// The relayed-world expression that answers call `id`.
 pub(super) fn answer_expression(
     id: u64,
@@ -79,12 +127,34 @@ pub(super) fn answer_expression(
     ))
 }
 
-/// An event the background relays.
+/// An event the background relays: to every relayed world, or to one (`relay`), or to the
+/// relayed worlds of one tab (`tab`, its top frame alone with `frame_id` 0).
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Relayed {
     pub(super) path: String,
     #[serde(default)]
     pub(super) args: Vec<Value>,
+    #[serde(default)]
+    pub(super) relay: Option<String>,
+    #[serde(default)]
+    pub(super) tab: Option<i64>,
+    #[serde(default)]
+    pub(super) frame_id: Option<i64>,
+}
+
+impl Relayed {
+    /// Whether `relay` is one the event is for.
+    pub(super) fn is_for(&self, relay: &Relay) -> bool {
+        if let Some(key) = &self.relay {
+            return *key == relay.key();
+        }
+        let Some(tab) = self.tab else {
+            return true;
+        };
+        let is_frame = self.frame_id != Some(0) || relay.is_top;
+        relay.tab_id == Some(tab) && is_frame
+    }
 }
 
 /// The relayed-world expression that hands it an event.
@@ -122,6 +192,31 @@ mod tests {
             let payload = json!({"kind": "listen", "path": path}).to_string();
             assert!(Request::parse(&payload).is_err(), "{path} was accepted");
         }
+    }
+
+    const CONTEXT: u64 = 3;
+    const TAB: i64 = 9;
+
+    #[test]
+    fn messaging_requests_pass_through_and_events_find_their_worlds() -> Result<()> {
+        let request = Request::parse(r#"{"kind":"message","id":1,"message":{"a":1}}"#)?;
+        assert!(matches!(request, Request::Messaging(_)));
+        let relay = Relay {
+            session: "s".to_owned(),
+            frame_id: "f".to_owned(),
+            context_id: CONTEXT,
+            tab_id: Some(TAB),
+            is_top: false,
+        };
+        let event = |text: &str| serde_json::from_str::<Relayed>(text);
+        assert!(event(r#"{"path":"__port","relay":"s/3"}"#)?.is_for(&relay));
+        assert!(!event(r#"{"path":"__port","relay":"s/4"}"#)?.is_for(&relay));
+        assert!(event(r#"{"path":"__tabMessage","tab":9}"#)?.is_for(&relay));
+        assert!(!event(r#"{"path":"__tabMessage","tab":9,"frameId":0}"#)?.is_for(&relay));
+        assert!(event(r#"{"path":"runtime.onInstalled"}"#)?.is_for(&relay));
+        let inbound = inbound_expression(&json!({"kind": "message"}), &relay)?;
+        assert!(inbound.contains(r#""relay":"s/3""#) && inbound.contains(r#""tab":9"#));
+        Ok(())
     }
 
     #[test]

@@ -10,7 +10,7 @@ use crate::driver::cdp::session::tracking::isolated_ledger;
 use crate::driver::cdp::session::Session;
 use crate::driver::cdp::supervisor::reconcile::worlds::Worlds;
 use crate::driver::cdp::supervisor::reconcile::{Tab, Wanted};
-use crate::driver::cdp::supervisor::relay::{self, PAGE_BINDING};
+use crate::driver::cdp::supervisor::relay::{self, ShimConfig, PAGE_BINDING};
 use crate::driver::cdp::supervisor::wire::protocol::{CreatedWorld, EvaluationReply};
 use crate::driver::cdp::supervisor::{Relay, Shared};
 use crate::error::Result;
@@ -61,14 +61,26 @@ async fn evaluate(shared: &Shared, session: &str, context_id: u64, expression: &
     Ok(())
 }
 
+/// The relayed world's `chrome` for `tab`.
+fn shim_of(shared: &Shared, tab: &Tab<'_>) -> Result<String> {
+    let extension = &shared.extension;
+    relay::page_shim(&ShimConfig {
+        id: &extension.id,
+        origin: &extension.origin,
+        manifest: &tab.loaded.manifest,
+        locales: tab.locales,
+        locale: tab.locale,
+    })
+}
+
 /// Makes the frame's relayed world and starts the isolated scripts in it.
 async fn start_relayed(
     shared: &Shared,
-    session: &str,
+    tab: &Tab<'_>,
     frame: &FrameWorlds,
-    loaded: &PageRefresh,
     wanted: &Wanted<'_>,
 ) -> Result<()> {
+    let (session, loaded) = (tab.session, tab.loaded);
     let world_name = relayed_world_name(&shared.extension.origin);
     let parameters = json!({ "frameId": frame.frame_id, "worldName": world_name });
     let reply = shared
@@ -79,15 +91,20 @@ async fn start_relayed(
     } = serde_json::from_value(reply)?;
     let binding = json!({ "name": PAGE_BINDING, "executionContextId": context_id });
     shared.call(session, "Runtime.addBinding", binding).await?;
-    shared.state().relays.push(Relay {
-        session: session.to_owned(),
-        frame_id: frame.frame_id.clone(),
-        context_id,
-    });
-    let extension = &shared.extension;
-    let shim = relay::page_shim(&extension.id, &extension.origin, &loaded.manifest)?;
-    evaluate(shared, session, context_id, &shim).await?;
-    let ledger = isolated_ledger(Some(&extension.origin), loaded)?;
+    // Told before the world joins the relays, so a world never goes without its tab
+    let tab_id = tab.tab_id(shared).await;
+    {
+        let mut state = shared.state();
+        state.relays.push(Relay {
+            session: session.to_owned(),
+            frame_id: frame.frame_id.clone(),
+            context_id,
+            tab_id,
+            is_top: frame.is_top,
+        });
+    }
+    evaluate(shared, session, context_id, &shim_of(shared, tab)?).await?;
+    let ledger = isolated_ledger(Some(&shared.extension.origin), loaded)?;
     evaluate(shared, session, context_id, &ledger).await?;
     // The world shares the document, so its stylesheets apply to the page
     let styles = loaded.style_expression_for(&wanted.style_sheets)?;
@@ -124,8 +141,9 @@ async fn run_isolated(
     Ok(())
 }
 
-/// Retires the copies in a relayed world and starts the loaded build's there: a world made after an
-/// earlier reload still reaches the extension, so it would otherwise keep that build's scripts.
+/// Retires the copies in a relayed world and starts the loaded build's there, with the build's
+/// messages: a world made after an earlier reload still reaches the extension, so it would
+/// otherwise keep that build's scripts.
 pub(super) async fn restart_relay(
     shared: &Shared,
     tab: &Tab<'_>,
@@ -143,6 +161,13 @@ pub(super) async fn restart_relay(
         tab.session,
         relay.context_id,
         relay::RESET_EXPRESSION,
+    )
+    .await?;
+    evaluate(
+        shared,
+        tab.session,
+        relay.context_id,
+        &shim_of(shared, tab)?,
     )
     .await?;
     run_isolated(shared, inspector, relay.context_id, tab.loaded, wanted).await
@@ -227,7 +252,7 @@ pub(super) async fn start_frame(
                 .iter()
                 .map(|&context_id| (tab.session.to_owned(), context_id)),
         );
-        start_relayed(shared, tab.session, frame.frame, loaded, wanted).await?;
+        start_relayed(shared, tab, frame.frame, wanted).await?;
     }
     let is_page_due = frame.is_page_stopped || frame.frame.extension.is_empty();
     if is_page_due {

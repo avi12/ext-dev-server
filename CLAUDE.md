@@ -48,7 +48,7 @@ Never work in a copy or sibling directory of the repository. Parallel work happe
 # Known gaps
 - Android: right after a reinstall an alarm reads as missing for a few seconds, and an open popup tab stays stale until its page next changes
 - Chromium loses `storage.session` and alarms when the manifest forces an extension reload (Firefox carries them)
-- Chromium: an extension reload closes an open popup tab, and a relayed content script lacks `chrome.runtime.connect` until its tab reloads
+- Chromium: an extension reload closes an open popup tab. A relayed content script's messages reach the background alone, not the extension's open pages, and the background's `tabs.connect` doesn't reach it; a relayed world in a frame of its own process has no tab in its messages' sender
 - Native messaging connections across a swap are untested
 - Not built yet: Firefox background swap by terminate and wake, restoring side panel and tabs after a reload, rebuilding offscreen documents and native hosts, hot swap for user scripts, DevTools pages and module backgrounds, opt-in `_locales` and DNR rules
 - Opera applies no extension themes and is refused up front

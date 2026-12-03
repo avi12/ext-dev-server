@@ -17,14 +17,17 @@ mod worlds;
 
 use std::sync::Arc;
 
+use serde_json::Value;
+use tokio::sync::OnceCell;
+
 use self::frame::{restart_relay, start_frame, stop_frame};
-use self::state::{extension_state, merge_registered};
+use self::state::{extension_state, merge_registered, ExtensionState};
 use self::worlds::sort_worlds;
 use crate::driver::cdp::access::http;
-use crate::driver::cdp::access::target::CdpTarget;
+use crate::driver::cdp::access::target::{CdpTarget, TargetKind};
 use crate::driver::cdp::session::frames::FrameWorlds;
 use crate::driver::cdp::session::Session;
-use crate::driver::cdp::supervisor::Shared;
+use crate::driver::cdp::supervisor::{relay, Shared};
 use crate::error::{Error, Result};
 use crate::extension::content_scripts::{FrameUrl, HostAccess};
 use crate::extension::refresh::{FrameScripts, PageRefresh};
@@ -55,6 +58,24 @@ struct Tab<'tab> {
     access: &'tab HostAccess,
     /// Whether the extension has just reloaded, so a relayed world runs an earlier build.
     is_after_reload: bool,
+    /// The build's messages, by locale, and the locale the browser chose.
+    locales: &'tab Value,
+    locale: Option<&'tab str>,
+    /// The tab's address and its top frame's own context, when the target is a tab.
+    page: Option<(&'tab str, u64)>,
+    /// The browser's id of the tab, asked once a relayed world needs it.
+    browser_id: &'tab OnceCell<Option<i64>>,
+}
+
+impl Tab<'_> {
+    /// The browser's id of the tab, when it can be told.
+    async fn tab_id(&self, shared: &Shared) -> Option<i64> {
+        let ask = || async {
+            let (url, top_page) = self.page?;
+            relay::tab_of(shared, self.session, url, top_page).await
+        };
+        *self.browser_id.get_or_init(ask).await
+    }
 }
 
 /// Brings one frame in line; tells whether anything changed.
@@ -90,14 +111,28 @@ async fn sync_frame(
     }
 }
 
-async fn sync_target(shared: &Shared, tab: Tab<'_>, url: &str) -> Result<usize> {
+async fn sync_target(shared: &Shared, tab: Tab<'_>, target: &CdpTarget) -> Result<usize> {
+    let url = target
+        .debugger_url()
+        .ok_or(Error::Protocol("a target has no socket".to_owned()))?;
     let mut inspector = Session::open(url).await?;
     let mut changed = 0;
+    let browser_id = OnceCell::new();
     let outcome = async {
         let extension = &shared.extension;
         let frames = inspector
             .frame_worlds(&extension.name, &extension.origin)
             .await?;
+        let is_tab = target.kind == TargetKind::Page;
+        let top = frames.iter().find(|frame| frame.is_top);
+        let page = top
+            .filter(|_| is_tab)
+            .and_then(|frame| Some((frame.url.as_str(), frame.page?)));
+        let tab = Tab {
+            page,
+            browser_id: &browser_id,
+            ..tab
+        };
         for frame in &frames {
             changed += usize::from(sync_frame(shared, &tab, &mut inspector, frame).await?);
         }
@@ -109,7 +144,11 @@ async fn sync_target(shared: &Shared, tab: Tab<'_>, url: &str) -> Result<usize> 
 }
 
 async fn reconcile(shared: &Shared, reloading: Option<&PageRefresh>) -> Result<usize> {
-    let (access, registered) = extension_state(shared).await?;
+    let ExtensionState {
+        access,
+        registered,
+        locale,
+    } = extension_state(shared).await?;
     // What a frame starts is the build that runs now, the swapped one once there is one
     let loaded = merge_registered(shared, registered)?;
     let documents = {
@@ -119,41 +158,48 @@ async fn reconcile(shared: &Shared, reloading: Option<&PageRefresh>) -> Result<u
     };
     let list = http::get(&shared.endpoint, TARGETS_PATH).await?;
     let targets: Vec<CdpTarget> = serde_json::from_str(&list)?;
-    let open: Vec<(String, &str)> = documents
+    let open: Vec<(String, &CdpTarget)> = documents
         .into_iter()
         .filter_map(|(session, target_id)| {
             let target = targets.iter().find(|target| target.id.0 == target_id)?;
             let is_reloading = reloading.is_some_and(|refresh| refresh.is_reloaded_on(&target.url));
-            Some((session, target.debugger_url().filter(|_| !is_reloading)?))
+            let is_open = target.debugger_url().is_some() && !is_reloading;
+            is_open.then_some((session, target))
         })
         .collect();
+    let locales = loaded.locales();
+    let no_browser_id = OnceCell::new();
     // Each open tab is this one with its own session
     let any_tab = Tab {
         session: "",
         loaded: &loaded,
         access: &access,
         is_after_reload: reloading.is_some(),
+        locales: &locales,
+        locale: locale.as_deref(),
+        page: None,
+        browser_id: &no_browser_id,
     };
     let mut changed = 0;
     // A tab still loading can be too busy to answer, so the ones that failed get a second turn
     // once the rest are done
     let mut busy = Vec::new();
-    for (session, url) in open {
+    for (session, target) in open {
         let tab = Tab {
             session: &session,
             ..any_tab
         };
-        match sync_target(shared, tab, url).await {
+        match sync_target(shared, tab, target).await {
             Ok(count) => changed += count,
-            Err(_) => busy.push((session, url)),
+            Err(_) => busy.push((session, target)),
         }
     }
-    for (session, url) in busy {
+    for (session, target) in busy {
         let tab = Tab {
             session: &session,
             ..any_tab
         };
-        match sync_target(shared, tab, url).await {
+        match sync_target(shared, tab, target).await {
             Ok(count) => changed += count,
             Err(error) => tracing::warn!("a tab was left as it was: {error}"),
         }
