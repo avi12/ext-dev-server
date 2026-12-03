@@ -38,7 +38,7 @@ pub(crate) struct ThemeDriver(Arc<Shared>);
 /// relaunched.
 pub(crate) async fn launch(launch: ThemeLaunch) -> Result<(ThemeDriver, mpsc::Receiver<()>)> {
     let (closed, closing) = mpsc::channel(1);
-    let running = launch.start(None, closed.clone()).await?;
+    let running = launch.start(launch.stage()?, None, closed.clone()).await?;
     let shared = Shared {
         launch,
         client: std::sync::Mutex::new(running.client.clone()),
@@ -61,8 +61,9 @@ impl ThemeDriver {
     /// that one shows the new theme.
     async fn relaunch(&self, running: Running, declarations: &[String]) -> Result<(Running, bool)> {
         let Shared { launch, closed, .. } = &*self.0;
-        let tabs = launch.stop(running).await?;
-        let running = launch.start(Some(&tabs), closed.clone()).await?;
+        // The copy goes to a new folder, so it is made while the old browser closes
+        let (tabs, staged) = tokio::try_join!(launch.stop(running), async { launch.stage() })?;
+        let running = launch.start(staged, Some(&tabs), closed.clone()).await?;
         running.client.clone_into(&mut self.current());
         let is_repainted =
             verify::is_repainted(&running.client, &running.theme, declarations).await;

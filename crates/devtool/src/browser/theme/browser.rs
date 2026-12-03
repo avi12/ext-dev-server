@@ -73,15 +73,20 @@ async fn watch(mut process: Child, stop: oneshot::Receiver<()>, closed: mpsc::Se
 }
 
 impl ThemeLaunch {
-    /// Launches the browser on a fresh copy of the theme.
+    /// A fresh copy of the theme, in a folder no earlier load used.
+    pub(super) fn stage(&self) -> Result<PathBuf> {
+        Ok(self
+            .stages
+            .stage(&self.extension_directory, ThemeIdentity::Folder)?)
+    }
+
+    /// Launches the browser on `staged`, a fresh copy of the theme.
     pub(super) async fn start(
         &self,
+        staged: PathBuf,
         reopened: Option<&[String]>,
         closed: mpsc::Sender<()>,
     ) -> Result<Running> {
-        let staged = self
-            .stages
-            .stage(&self.extension_directory, ThemeIdentity::Folder)?;
         let launch = Launch {
             browser: self.browser,
             project: &self.project,
