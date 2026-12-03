@@ -6,7 +6,6 @@ use std::collections::BTreeSet;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::error::Result;
 use crate::extension::content_scripts::ContentScriptEntry;
 use crate::extension::refresh::script::hash_of;
 use crate::extension::refresh::PageRefresh;
@@ -124,14 +123,14 @@ impl PageRefresh {
 
 /// Hashes the manifest without the keys a running extension never reads. `serde_json` keeps
 /// object keys sorted, so equal manifests always hash alike.
-pub(super) fn manifest_stamp(text: &str) -> Result<u64> {
-    let mut manifest: Value = serde_json::from_str(text)?;
+pub(super) fn manifest_stamp(manifest: &Value) -> u64 {
+    let mut manifest = manifest.clone();
     if let Value::Object(keys) = &mut manifest {
         for key in DESCRIPTIVE_MANIFEST_KEYS {
             keys.remove(key);
         }
     }
-    Ok(hash_of(&manifest.to_string()))
+    hash_of(&manifest.to_string())
 }
 
 #[cfg(test)]

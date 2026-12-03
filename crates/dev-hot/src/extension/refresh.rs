@@ -15,6 +15,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::continuity::swap::SwapSettings;
@@ -24,6 +25,7 @@ use crate::extension::content_scripts::{
 };
 use crate::extension::pages::{read_pages, ExtensionPage};
 
+use locales::read_locales;
 pub use locales::I18N_FACTORY;
 pub use manifest::MANIFEST_FILE;
 use manifest::{icon_paths, manifest_stamp, Manifest};
@@ -81,6 +83,8 @@ pub struct PageRefresh {
     pub manifest_entry_count: usize,
     /// The build every copy is named after.
     pub build_tag: u64,
+    /// Every locale's messages in the build, by locale, read once with it.
+    pub messages: Arc<Value>,
     /// The marks a document is handed, kept once worked out.
     pub stamps: Stamps,
 }
@@ -101,9 +105,11 @@ impl PageRefresh {
     /// says.
     pub fn read(output_directory: &Path, swap: Arc<SwapSettings>) -> Result<Self> {
         let manifest_text = std::fs::read_to_string(output_directory.join(MANIFEST_FILE))?;
-        let manifest: Manifest = serde_json::from_str(&manifest_text)?;
+        let manifest_value: Value = serde_json::from_str(&manifest_text)?;
+        let manifest = Manifest::deserialize(&manifest_value)?;
         let mut refresh = Self {
-            manifest_stamp: manifest_stamp(&manifest_text)?,
+            manifest_stamp: manifest_stamp(&manifest_value),
+            messages: Arc::new(read_locales(output_directory)),
             is_theme: manifest.theme.is_some(),
             ..Self::default()
         };
@@ -125,7 +131,7 @@ impl PageRefresh {
         if let Some(file) = service_worker.and_then(|entry| entry.service_worker.as_deref()) {
             refresh.background = Some(Script::read(output_directory, file)?);
         }
-        refresh.manifest = serde_json::from_str(&manifest_text)?;
+        refresh.manifest = manifest_value;
         let scripts = refresh
             .content_scripts()
             .chain(&refresh.background)
@@ -202,6 +208,10 @@ impl PageRefresh {
     /// those merged in before, so every frame they run in is matched, swapped and started like a
     /// manifest script's. An entry naming files the build no longer has is left out.
     pub fn with_registered(&self, registered: Vec<ContentScriptEntry>) -> Result<Self> {
+        let is_same_list = self.registered() == registered.as_slice();
+        if is_same_list {
+            return Ok(self.clone());
+        }
         let present: Vec<ContentScriptEntry> = registered
             .into_iter()
             .filter(|entry| {

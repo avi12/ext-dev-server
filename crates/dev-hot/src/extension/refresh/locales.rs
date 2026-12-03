@@ -2,6 +2,9 @@
 //! that can't reach the extension, and the check that the running extension has the build's
 //! messages.
 
+use std::path::Path;
+use std::sync::LazyLock;
+
 use serde_json::{Map, Value};
 
 use crate::error::Result;
@@ -52,21 +55,33 @@ pub const I18N_FACTORY: &str = r#"((locales, defaultLocale, current, extensionId
   return { getMessage, uiLanguage: chosen.replace("_", "-"), keys: Object.keys(messages) };
 })"#;
 
+/// What a refresh not read from a build has for messages.
+static NO_LOCALES: LazyLock<Value> = LazyLock::new(|| Value::Object(Map::new()));
+
+/// Every locale's messages in the build at `output_directory`, by locale; empty without
+/// `_locales`. A file that can't be read or parsed is left out, as the browser would refuse the
+/// extension anyway.
+pub(super) fn read_locales(output_directory: &Path) -> Value {
+    let directory = output_directory.join(LOCALES_DIRECTORY);
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return Value::Object(Map::new());
+    };
+    let locales = entries.filter_map(|entry| {
+        let entry = entry.ok()?;
+        let locale = entry.file_name().to_str()?.to_owned();
+        let text = std::fs::read_to_string(entry.path().join(MESSAGES_FILE)).ok()?;
+        Some((locale, serde_json::from_str::<Value>(&text).ok()?))
+    });
+    Value::Object(locales.collect())
+}
+
 impl PageRefresh {
-    /// Every locale's messages in the build, by locale; empty without `_locales`. A file that
-    /// can't be read or parsed is left out, as the browser would refuse the extension anyway.
-    pub fn locales(&self) -> Value {
-        let directory = self.output_directory.join(LOCALES_DIRECTORY);
-        let Ok(entries) = std::fs::read_dir(directory) else {
-            return Value::Object(Map::new());
-        };
-        let locales = entries.filter_map(|entry| {
-            let entry = entry.ok()?;
-            let locale = entry.file_name().to_str()?.to_owned();
-            let text = std::fs::read_to_string(entry.path().join(MESSAGES_FILE)).ok()?;
-            Some((locale, serde_json::from_str::<Value>(&text).ok()?))
-        });
-        Value::Object(locales.collect())
+    /// Every locale's messages in the build, by locale, as read with it.
+    pub fn locales(&self) -> &Value {
+        if self.messages.is_null() {
+            return &NO_LOCALES;
+        }
+        &self.messages
     }
 
     /// The manifest's `default_locale`.
@@ -78,7 +93,7 @@ impl PageRefresh {
     /// manifest it was loaded with (`manifest`) and the keys of the build's messages that the
     /// running extension answers otherwise (`staleMessages`).
     pub fn loaded_state_expression(&self) -> Result<String> {
-        let locales = serde_json::to_string(&self.locales())?;
+        let locales = serde_json::to_string(self.locales())?;
         let default_locale = serde_json::to_string(&self.default_locale())?;
         Ok(format!(
             r"globalThis.chrome?.runtime?.id ? (() => {{

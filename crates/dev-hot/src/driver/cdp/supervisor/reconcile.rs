@@ -198,7 +198,7 @@ async fn reconcile(
         loaded: &loaded,
         access: &access,
         is_after_reload: reloading.is_some(),
-        locales: &locales,
+        locales,
         locale: locale.as_deref(),
         loading,
         other_servers: &other_servers,
