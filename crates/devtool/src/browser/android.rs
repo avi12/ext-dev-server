@@ -10,7 +10,6 @@ mod ownership;
 mod tar;
 
 use std::future::Future;
-use std::path::Path;
 use std::sync::Arc;
 
 use dev_hot::continuity::swap::SwapSettings;
@@ -201,25 +200,44 @@ fn previous_to_restore(previous: Option<PrefValue>, session: &PrefValue) -> Opti
 }
 
 /// Sets the session prefs, once the debugger answers: Firefox opens it some time after it starts.
-/// Each one set is recorded in `replaced` at once, so a start cut short puts it back.
+/// The first one waits for the debugger, the rest then go at once. Each one set is recorded in
+/// `replaced`, so a start cut short puts it back.
 async fn replace_prefs_when_ready(
     client: &RdpClient,
     replaced: &mut Vec<(&'static str, Option<PrefValue>)>,
 ) -> Result<()> {
+    let [(first_name, first_value), rest @ ..] = session_prefs();
     let deadline = Instant::now() + STARTUP_TIMEOUT;
-    for (name, value) in session_prefs() {
-        loop {
-            match client.replace_pref(name, &value).await {
-                Ok(previous) => {
-                    replaced.push((name, previous_to_restore(previous, &value)));
-                    break;
-                }
-                Err(_) if Instant::now() < deadline => sleep(CONNECT_RETRY_DELAY).await,
-                Err(error) => return Err(Error::Device(format!("{DEBUGGING_OFF_HINT} ({error})"))),
+    let previous = loop {
+        match client.replace_pref(first_name, &first_value).await {
+            Ok(previous) => break previous,
+            Err(_) if Instant::now() < deadline => sleep(CONNECT_RETRY_DELAY).await,
+            Err(error) => return Err(Error::Device(format!("{DEBUGGING_OFF_HINT} ({error})"))),
+        }
+    };
+    replaced.push((first_name, previous_to_restore(previous, &first_value)));
+    let mut pending = tokio::task::JoinSet::new();
+    for (name, value) in rest {
+        let client = client.clone();
+        pending.spawn(async move {
+            let previous = client.replace_pref(name, &value).await;
+            (
+                name,
+                previous.map(|previous| previous_to_restore(previous, &value)),
+            )
+        });
+    }
+    let mut failure = None;
+    while let Some(joined) = pending.join_next().await {
+        match joined {
+            Ok((name, Ok(previous))) => replaced.push((name, previous)),
+            Ok((_, Err(error))) => {
+                failure = Some(Error::Device(format!("{DEBUGGING_OFF_HINT} ({error})")))
             }
+            Err(error) => failure = Some(std::io::Error::other(error).into()),
         }
     }
-    Ok(())
+    failure.map_or(Ok(()), Err)
 }
 
 /// Opens Firefox on the device `serial` names, or the only one connected, mutes it and installs
@@ -240,8 +258,11 @@ pub(crate) async fn launch(
     let package = project.android.package.as_str();
     let adb = Adb::connect(environment, serial).await?;
     log_event(&format!("Opening {package} on {}", adb.serial()));
-    adb.open_url(package, project.android_start_url()).await?;
-    let port = adb.forward_debugger(package).await?;
+    // A forward does not need the app's socket yet, so both go at once
+    let ((), port) = tokio::try_join!(
+        adb.open_url(package, project.android_start_url()),
+        adb.forward_debugger(package)
+    )?;
     let client = RdpClient::new(Port::new(port)?, extension_directory.to_path_buf())
         .resuming(project.resume.settings());
     let mut session = DeviceSession {
@@ -251,8 +272,13 @@ pub(crate) async fn launch(
         replaced: Vec::new(),
     };
     let starting = async {
-        replace_prefs_when_ready(&client, &mut session.replaced).await?;
-        install_first(adb, client.clone(), extension_directory, loaded).await
+        let gecko_id = gecko_id(extension_directory)?;
+        // Emptying the device folder needs no debugger, so it runs while the prefs wait for one
+        let ((), mirror) = tokio::try_join!(
+            replace_prefs_when_ready(&client, &mut session.replaced),
+            DeviceMirror::create(adb, extension_directory.to_path_buf(), &gecko_id)
+        )?;
+        install_first(mirror, client.clone(), loaded).await
     };
     let started = interrupted.run_until_cancelled(starting).await;
     match started {
@@ -269,15 +295,12 @@ pub(crate) async fn launch(
     }
 }
 
-/// Installs the extension from a fresh device folder.
+/// Installs the extension from the fresh device folder `mirror`.
 async fn install_first(
-    adb: Adb,
+    mirror: DeviceMirror,
     client: RdpClient,
-    extension_directory: &Path,
     loaded: &PageRefresh,
 ) -> Result<AndroidDriver> {
-    let gecko_id = gecko_id(extension_directory)?;
-    let mirror = DeviceMirror::create(adb, extension_directory.to_path_buf(), &gecko_id).await?;
     let driver = AndroidDriver {
         client,
         mirror: Arc::new(mirror),

@@ -127,7 +127,11 @@ fn forget_last_session(profile: &Path) -> std::io::Result<()> {
     }
 }
 
-pub(crate) async fn setup(profile: &Path, browser: Browser, environment: &Environment) -> Result<()> {
+pub(crate) async fn setup(
+    profile: &Path,
+    browser: Browser,
+    environment: &Environment,
+) -> Result<()> {
     let default = profile.join(CHROMIUM_PROFILE_NAME);
     let sentinel = default.join(SEEDED_SENTINEL);
     let source = user_data_directory(browser, environment);
