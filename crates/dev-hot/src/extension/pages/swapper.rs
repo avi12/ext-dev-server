@@ -105,25 +105,32 @@ impl PageSwapper {
     }
 
     /// The script the source of `page` starts, under the entrypoints directory.
-    fn source_entry(&self, page: &str) -> Option<PathBuf> {
+    async fn source_entry(&self, page: &str) -> Option<PathBuf> {
         let name = page.strip_suffix(PAGE_EXTENSION)?;
-        let directory = &self.settings.entrypoints_directory;
+        let directory = self.settings.entrypoints_directory.clone();
         let candidates = [format!("{name}/{SOURCE_INDEX_PAGE}"), page.to_owned()];
-        candidates.into_iter().find_map(|source| {
-            let html = std::fs::read_to_string(directory.join(&source)).ok()?;
-            let links = scan::page_links(&source, &html);
-            links.scripts.first().map(|script| directory.join(script))
-        })
+        let finding = tokio::task::spawn_blocking(move || {
+            candidates.into_iter().find_map(|source| {
+                let html = std::fs::read_to_string(directory.join(&source)).ok()?;
+                let links = scan::page_links(&source, &html);
+                links.scripts.first().map(|script| directory.join(script))
+            })
+        });
+        finding.await.ok().flatten()
     }
 
     /// Bundles every hot page of `refresh` and serves the bundles in place of their entry scripts.
     async fn bundle(&mut self, refresh: &PageRefresh) {
-        let hot_pages: Vec<(&ExtensionPage, PathBuf)> = refresh
-            .pages
-            .iter()
-            .filter(|page| self.settings.policy(&page.file) == PagePolicy::Hot)
-            .filter_map(|page| Some((page, self.source_entry(&page.file)?)))
-            .collect();
+        let mut hot_pages: Vec<(&ExtensionPage, PathBuf)> = Vec::new();
+        for page in &refresh.pages {
+            let is_hot = self.settings.policy(&page.file) == PagePolicy::Hot;
+            if !is_hot {
+                continue;
+            }
+            if let Some(entry) = self.source_entry(&page.file).await {
+                hot_pages.push((page, entry));
+            }
+        }
         let Some(hot) = &mut self.hot else {
             return;
         };
