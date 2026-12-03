@@ -251,9 +251,6 @@ pub async fn run(args: DevArgs) -> Result<()> {
     let environment = Arc::new(Environment::read(&project_root, browser));
     let profile_directory =
         profile::directory(&project_root.join(&project.profiles_directory), browser);
-    if !args.is_attached {
-        profile::stop_leftover_instances(&profile_directory).await?;
-    }
 
     let prebuilt = match &args.extension {
         Some(path) => {
@@ -286,7 +283,14 @@ pub async fn run(args: DevArgs) -> Result<()> {
         built: Snapshot::default(),
         launched: LaunchSettings::new(Arc::clone(&environment)),
     };
-    builder.first_build().await?;
+    // The old browser only holds the profile, which the build never touches, so it stops meanwhile
+    let stop_leftovers = async {
+        if args.is_attached {
+            return Ok(());
+        }
+        profile::stop_leftover_instances(&profile_directory).await
+    };
+    tokio::try_join!(builder.first_build(), stop_leftovers)?;
     let extension_directory = builder.output_directory.clone();
     let loaded = PageRefresh::read(&extension_directory, project.swap.settings())?;
     let is_theme = loaded.is_theme;
