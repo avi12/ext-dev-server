@@ -79,7 +79,7 @@ Without `output-directory`, a build that writes elsewhere (a WXT `outDir` of its
 2. Run `devtool dev --attach`, and allow the connection when the browser asks (it asks on every start)
 3. The first time, the extensions page opens: turn on developer mode and **Load unpacked** the folder the log names. The server carries on as soon as it is there
 
-The extension is reloaded once on every start, so the browser runs the build just made. A later reload opens the extensions page in a background tab for a moment. `CHROME_USER_DATA_DIR` (`EDGE_...`, `OPERA_...`) names a user data folder other than the default. A store copy of the same extension runs beside the unpacked one, so switch it off.
+On every start the server asks the running extension what it was loaded with. When its manifest, messages and background match the build just made, the build is swapped into the open tabs and nothing reloads, so their content scripts stay linked to the extension; otherwise the extension is reloaded once, and the open tabs get relayed content scripts (see [What swaps](#what-swaps-per-browser)). A later reload opens the extensions page in a background tab for a moment. `CHROME_USER_DATA_DIR` (`EDGE_...`, `OPERA_...`) names a user data folder other than the default. A store copy of the same extension runs beside the unpacked one, so switch it off.
 
 **Firefox**: in `about:config` set `devtools.debugger.remote-enabled` to `true` and `devtools.debugger.prompt-connection` to `false`, then start Firefox with `-start-debugger-server 6000` (`FIREFOX_DEBUGGER_PORT` names another port). The server installs the build as a temporary add-on, which stands in for an installed copy of the same id until Firefox restarts.
 

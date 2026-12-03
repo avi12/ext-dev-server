@@ -17,6 +17,8 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
+use serde::Deserialize;
+use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio::time::{sleep, timeout, Instant};
 
@@ -30,13 +32,30 @@ use self::session::Session;
 use self::supervisor::Command;
 pub use self::supervisor::LoadHold;
 use crate::continuity::resume::{RestartSettings, ResumeSettings};
-use crate::driver::PAGE_REFRESH_TIMEOUT;
+use crate::driver::{BrowserDriver, PAGE_REFRESH_TIMEOUT};
 use crate::error::Result;
-use crate::extension::refresh::PageRefresh;
+use crate::extension::refresh::{is_same_source, PageRefresh};
 
 const BACKGROUND_START_TIMEOUT: Duration = Duration::from_secs(5);
 const BACKGROUND_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const CLOSE_PATH: &str = "/json/close/";
+/// How long the running extension may take to tell what it was loaded with.
+const LOADED_CHECK_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// What the running extension was loaded with, as [`PageRefresh::loaded_state_expression`] tells.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LoadedState {
+    manifest: Value,
+    #[serde(default)]
+    stale_messages: Vec<String>,
+}
+
+/// What an extension context evaluates to `true` in when it is served from `origin`.
+fn origin_check(origin: &str) -> Result<String> {
+    let origin = serde_json::to_string(origin.trim_end_matches('/'))?;
+    Ok(format!("globalThis.location?.origin === {origin}"))
+}
 
 /// A CDP client for one browser's debug port, driving the extension of one name.
 #[derive(Debug, Clone)]
@@ -148,12 +167,90 @@ impl CdpClient {
         }
     }
 
+    /// Whether the browser already runs the manifest, messages and background of `loaded`, the extension
+    /// being `extension_id`, so the open tabs can take the build as a swap: a reload cuts every
+    /// open tab's content scripts off from the extension, and without `scripting` nothing can link
+    /// a tab to it again. Asked of the running background, else of a content script in an open
+    /// tab; with neither to ask, or anything that differs, the answer is no. A background asleep
+    /// is compared as it starts (`supervisor/starts/stale.rs`).
+    pub async fn runs_build(&self, extension_id: &str, loaded: &PageRefresh) -> bool {
+        let origin = supervisor::origin_of(extension_id);
+        let state = timeout(LOADED_CHECK_TIMEOUT, self.loaded_state(&origin, loaded)).await;
+        match state {
+            Ok(Ok(Some(state))) => {
+                let LoadedState {
+                    manifest,
+                    stale_messages,
+                } = state;
+                if !stale_messages.is_empty() {
+                    tracing::debug!("the running extension has other messages: {stale_messages:?}");
+                }
+                stale_messages.is_empty() && loaded.is_loaded_with(&manifest)
+            }
+            Ok(Ok(None)) | Err(_) => false,
+            Ok(Err(error)) => {
+                tracing::debug!("the loaded extension could not be read: {error}");
+                false
+            }
+        }
+    }
+
+    /// What the extension served from `origin` was loaded with; none when its running background
+    /// is not `loaded`'s, or nothing of it answers.
+    async fn loaded_state(
+        &self,
+        origin: &str,
+        loaded: &PageRefresh,
+    ) -> Result<Option<LoadedState>> {
+        let targets = self.list_targets().await?;
+        let probe = loaded.loaded_state_expression()?;
+        let read = |state: Value| serde_json::from_value::<LoadedState>(state).ok();
+        if let Some(background) = &loaded.background {
+            let script_url = format!("{origin}{}", background.file);
+            let worker = targets.iter().find(|target| {
+                target.kind == TargetKind::ServiceWorker && target.url == script_url
+            });
+            if let Some(url) = worker.and_then(CdpTarget::debugger_url) {
+                let ownership = origin_check(origin)?;
+                let running =
+                    Session::running_background(url, &ownership, &script_url, &probe).await?;
+                let current =
+                    running.filter(|running| is_same_source(&background.source, &running.source));
+                return Ok(current.and_then(|running| read(running.state)));
+            }
+        }
+        let pages = targets
+            .iter()
+            .filter(|target| target.kind.is_frame_host() && loaded.is_matching(&target.url))
+            .filter_map(CdpTarget::debugger_url);
+        for url in pages {
+            let mut session = Session::open(url).await?;
+            let state = session
+                .loaded_state(&self.extension_name, origin, &probe)
+                .await;
+            session.close().await;
+            match state {
+                Ok(Some(state)) => return Ok(read(state)),
+                Ok(None) => {}
+                Err(error) => tracing::debug!("an open tab did not tell its manifest: {error}"),
+            }
+        }
+        Ok(None)
+    }
+
+    /// Hands the open tabs `loaded` as a swap, and whatever starts from now on, in a browser that
+    /// runs its manifest and background but may hold earlier content scripts; returns how many
+    /// pages were handed it.
+    pub async fn swap_into_loaded(&self, loaded: &PageRefresh) -> Result<usize> {
+        self.intercept_loads(Some(Arc::new(loaded.clone())));
+        self.refresh_pages(loaded).await
+    }
+
     /// What an extension context evaluates to `true` when it is the server's: its origin once
     /// known, which holds across a rebuild that renames the extension, else its name.
     fn ownership_check(&self) -> Result<String> {
         if let Some(origin) = &self.origin {
-            let origin = serde_json::to_string(origin.trim_end_matches('/'))?;
-            return Ok(format!("globalThis.location?.origin === {origin}"));
+            return origin_check(origin);
         }
         let name = serde_json::to_string(&self.extension_name)?;
         // A browser's own workers can lack `chrome` altogether

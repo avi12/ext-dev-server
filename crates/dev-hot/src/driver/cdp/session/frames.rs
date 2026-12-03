@@ -2,7 +2,9 @@
 
 use serde_json::Value;
 
-use crate::driver::cdp::protocol::{FrameTree, FrameTreeResult, Method, NoParams};
+use crate::driver::cdp::protocol::{
+    relayed_world_name, FrameTree, FrameTreeResult, Method, NoParams,
+};
 use crate::driver::cdp::session::{Session, LINKED_CHECK};
 use crate::error::Result;
 
@@ -97,6 +99,35 @@ impl Session {
             }
         }
         Ok(frames)
+    }
+
+    /// What `probe` answers in one of the browser's own isolated worlds of the target that still
+    /// reaches the extension. A relayed world is left out: it answers for the build that relayed
+    /// it, not the one the browser loaded.
+    pub(in crate::driver::cdp) async fn loaded_state(
+        &mut self,
+        extension_name: &str,
+        origin: &str,
+        probe: &str,
+    ) -> Result<Option<Value>> {
+        self.call(Method::RuntimeEnable, &NoParams {}).await?;
+        let relayed = relayed_world_name(origin);
+        let own: Vec<u64> = self
+            .contexts
+            .iter()
+            .filter(|context| {
+                context.is_content_script_of(extension_name, Some(origin))
+                    && context.name != relayed
+            })
+            .map(|context| context.id)
+            .collect();
+        for context_id in own {
+            let state = self.value_in(probe, context_id).await?;
+            if let Some(state) = state.filter(Value::is_object) {
+                return Ok(Some(state));
+            }
+        }
+        Ok(None)
     }
 
     /// Stops the content scripts running in one context: each is told a newer copy started (how

@@ -94,10 +94,21 @@ pub(crate) async fn attach(launch: Launch<'_>) -> Result<(Bridge, CdpClient)> {
     let client =
         CdpClient::new(bridge.endpoint(), name, loader.clone()).resuming(project.resume.settings());
     let hold = client.holding_loads().await?;
-    // The browser may still run what it loaded before this build. Reloaded before supervision
-    // starts, which then brings the open tabs in line
-    loader.load().await?;
+    // The browser may still run what it loaded before this build. A reload would cut the open
+    // tabs' content scripts off, so it happens only for a manifest or background that differs,
+    // before supervision starts, which then brings the open tabs in line
+    let is_build_loaded = client.runs_build(&id, loaded).await;
+    if !is_build_loaded {
+        loader.load().await?;
+    }
     let client = client.supervising_loads(hold, &id, loaded.clone());
+    if is_build_loaded {
+        let pages = client.swap_into_loaded(loaded).await?;
+        log_event(&format!(
+            "{} runs this build's manifest - swapped {pages} open page(s) instead of reloading",
+            browser.name()
+        ));
+    }
     Ok((bridge, client))
 }
 

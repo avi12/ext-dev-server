@@ -4,7 +4,9 @@
 //! The new script then gets the `onInstalled` a reload would have fired, unless the project turns
 //! it off.
 
-use crate::driver::cdp::protocol::EvaluateParams;
+use crate::driver::cdp::protocol::{
+    EvaluateParams, Method, NoParams, ScriptSource, ScriptSourceParams,
+};
 use crate::driver::cdp::session::Session;
 use crate::error::Result;
 use crate::extension::refresh::Script;
@@ -74,7 +76,62 @@ const REDRAW_ICON: &str = r"(async () => {
   await draw(shown).catch(() => draw(built));
 })()";
 
+/// What the extension's running background was loaded with.
+pub(in crate::driver::cdp) struct RunningBackground {
+    /// What the probe answered there.
+    pub(in crate::driver::cdp) state: Value,
+    /// The text of its background script.
+    pub(in crate::driver::cdp) source: String,
+}
+
 impl Session {
+    /// What `probe` answers in the worker at `url`, and its script, if it is the extension's
+    /// background, whose script is served from `script_url`.
+    pub(in crate::driver::cdp) async fn running_background(
+        url: &str,
+        ownership: &str,
+        script_url: &str,
+        probe: &str,
+    ) -> Result<Option<RunningBackground>> {
+        let Some(mut session) = Self::open_background(url, ownership).await? else {
+            return Ok(None);
+        };
+        let outcome = session.read_background(script_url, probe).await;
+        session.close().await;
+        outcome
+    }
+
+    async fn read_background(
+        &mut self,
+        script_url: &str,
+        probe: &str,
+    ) -> Result<Option<RunningBackground>> {
+        let state = self
+            .evaluated(&EvaluateParams::by_value(probe))
+            .await?
+            .value
+            .filter(Value::is_object);
+        let Some(state) = state else {
+            return Ok(None);
+        };
+        self.call(Method::DebuggerEnable, &NoParams {}).await?;
+        let script = self.scripts.iter().find(|script| script.url == script_url);
+        let Some(script_id) = script.map(|script| script.script_id.clone()) else {
+            return Ok(None);
+        };
+        let parameters = ScriptSourceParams {
+            script_id: &script_id,
+        };
+        let reply = self
+            .call(Method::DebuggerGetScriptSource, &parameters)
+            .await?;
+        let ScriptSource { script_source } = serde_json::from_value(reply)?;
+        Ok(Some(RunningBackground {
+            state,
+            source: script_source,
+        }))
+    }
+
     /// An open session on the context at `url`, if `ownership` is true there.
     async fn open_extension_worker(url: &str, ownership: &str) -> Result<Option<Self>> {
         let mut session = Self::open(url).await?;

@@ -25,7 +25,7 @@ use crate::driver::cdp::protocol::{
     encode_command, CallArgument, CallFunctionParams, ContextCreated, EvaluateParams,
     EventListeners, EventListenersParams, ExecutionContext, Frame, FrameTree, FrameTreeResult,
     Incoming, Method, NavigateParams, NoParams, ObjectGroupParams, QueriedObjects,
-    QueryObjectsParams, RemoteObject, CONTEXT_CREATED_EVENT,
+    QueryObjectsParams, RemoteObject, ScriptParsed, CONTEXT_CREATED_EVENT, SCRIPT_PARSED_EVENT,
 };
 use crate::driver::net::within;
 use crate::error::{Error, Result};
@@ -84,11 +84,13 @@ fn is_gone_context(message: &str) -> bool {
         .any(|gone| message.contains(gone))
 }
 
-/// One CDP session: a WebSocket to one target, a command counter and the contexts reported so far.
+/// One CDP session: a WebSocket to one target, a command counter and the contexts and scripts
+/// reported so far.
 pub(super) struct Session {
     socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
     next_id: u64,
     contexts: Vec<ExecutionContext>,
+    scripts: Vec<ScriptParsed>,
 }
 
 /// The frames in `tree` whose document the content scripts run on, and whether each is the tab's
@@ -154,6 +156,7 @@ impl Session {
             socket,
             next_id: 1,
             contexts: Vec::new(),
+            scripts: Vec::new(),
         })
     }
 
@@ -174,13 +177,23 @@ impl Session {
         within(REPLY_TIMEOUT, "a CDP reply", self.reply_to(id)).await
     }
 
-    fn remember_context(&mut self, event: Incoming) {
-        let is_context_event = event.method.as_deref() == Some(CONTEXT_CREATED_EVENT);
-        let Some(parameters) = event.parameters.filter(|_| is_context_event) else {
+    /// Keeps the contexts and scripts an event reports.
+    fn remember(&mut self, event: Incoming) {
+        let Some(parameters) = event.parameters else {
             return;
         };
-        if let Ok(ContextCreated { context }) = serde_json::from_value(parameters) {
-            self.contexts.push(context);
+        match event.method.as_deref() {
+            Some(CONTEXT_CREATED_EVENT) => {
+                if let Ok(ContextCreated { context }) = serde_json::from_value(parameters) {
+                    self.contexts.push(context);
+                }
+            }
+            Some(SCRIPT_PARSED_EVENT) => {
+                if let Ok(script) = serde_json::from_value(parameters) {
+                    self.scripts.push(script);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -192,7 +205,7 @@ impl Session {
             let reply: Incoming = serde_json::from_str(text.as_str())?;
             let is_other_reply = reply.id != Some(id);
             if is_other_reply {
-                self.remember_context(reply);
+                self.remember(reply);
                 continue;
             }
             if let Some(error) = reply.error {

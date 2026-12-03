@@ -53,6 +53,12 @@ pub enum Method {
     /// Closes the browser.
     #[serde(rename = "Browser.close")]
     BrowserClose,
+    /// Reports each script the target has parsed, one event each, before it replies.
+    #[serde(rename = "Debugger.enable")]
+    DebuggerEnable,
+    /// The text of one parsed script.
+    #[serde(rename = "Debugger.getScriptSource")]
+    DebuggerGetScriptSource,
 }
 
 /// The parameters of `DOMDebugger.getEventListeners`.
@@ -130,6 +136,14 @@ pub struct CallFunctionParams<'request> {
 pub struct NavigateParams<'request> {
     /// Where the tab goes.
     pub url: &'request str,
+}
+
+/// The parameters of `Debugger.getScriptSource`.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptSourceParams<'request> {
+    /// The script, as its parse event named it.
+    pub script_id: &'request str,
 }
 
 /// A command with no parameters.

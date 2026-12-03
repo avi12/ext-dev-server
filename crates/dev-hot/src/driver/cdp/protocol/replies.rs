@@ -6,6 +6,9 @@ use serde_json::Value;
 /// The event naming each execution context of a target.
 pub const CONTEXT_CREATED_EVENT: &str = "Runtime.executionContextCreated";
 
+/// The event naming each script a target has parsed, once its debugger is on.
+pub const SCRIPT_PARSED_EVENT: &str = "Debugger.scriptParsed";
+
 const ISOLATED_CONTEXT_KIND: &str = "isolated";
 
 /// What `DOMDebugger.getEventListeners` returns.
@@ -44,6 +47,25 @@ pub struct RemoteObject {
     pub value: Option<Value>,
     /// The handle, when it was asked for by reference.
     pub object_id: Option<String>,
+}
+
+/// The parameters of the script-parsed event.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptParsed {
+    /// The id its text is asked for by.
+    pub script_id: String,
+    /// Where it was loaded from.
+    #[serde(default)]
+    pub url: String,
+}
+
+/// What `Debugger.getScriptSource` returns.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptSource {
+    /// The script's text.
+    pub script_source: String,
 }
 
 /// One message from a target: the reply to a command (`id`) or an event (no `id`).

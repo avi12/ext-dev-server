@@ -6,10 +6,10 @@ mod replies;
 
 pub use self::commands::{
     encode_command, CallArgument, CallFunctionParams, EvaluateParams, EventListenersParams, Method,
-    NavigateParams, NoParams, ObjectGroupParams, QueryObjectsParams,
+    NavigateParams, NoParams, ObjectGroupParams, QueryObjectsParams, ScriptSourceParams,
 };
 pub use self::replies::{
     relayed_world_name, AuxData, ContextCreated, EventListener, EventListeners, ExecutionContext,
-    Frame, FrameTree, FrameTreeResult, Incoming, QueriedObjects, RemoteObject,
-    CONTEXT_CREATED_EVENT,
+    Frame, FrameTree, FrameTreeResult, Incoming, QueriedObjects, RemoteObject, ScriptParsed,
+    ScriptSource, CONTEXT_CREATED_EVENT, SCRIPT_PARSED_EVENT,
 };
