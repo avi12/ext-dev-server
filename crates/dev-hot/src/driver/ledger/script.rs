@@ -38,12 +38,16 @@ pub(super) const INSTALL: &str = r#"(() => {
     let entry = copies.get(url);
     if (!entry) {
       const file = url === UNNAMED ? unnamed.file ?? UNNAMED : url.replace(ORIGIN, "").replace(/\?.*$/, "");
-      entry = { file, steps: new Set(), listeners: new Set() };
+      entry = { file, steps: new Set(), listeners: new Set(), nodes: [] };
       copies.set(url, entry);
     }
     return entry;
   };
   const record = (url, step) => entryOf(url).steps.add(step);
+  // A released copy's code may still run (a promise it awaited, a callback the page holds): what
+  // it would start then is refused, so nothing it took down comes back
+  const releasedCopies = new Set();
+  const isReleased = url => url !== null && releasedCopies.has(url);
   const replays = [];
   const fire = (registration, type) => {
     const { target, listener } = registration;
@@ -59,6 +63,7 @@ pub(super) const INSTALL: &str = r#"(() => {
   const registered = new WeakMap();
   listeners.addEventListener = function addEventListener(type, listener, options) {
     const url = listener ? copyOf() : null;
+    if (isReleased(url)) return undefined;
     const outcome = apply(add, this, [type, listener, options]);
     if (!url) return outcome;
     const entry = entryOf(url);
@@ -96,6 +101,7 @@ pub(super) const INSTALL: &str = r#"(() => {
     if (typeof observe !== "function") continue;
     const seen = new WeakSet();
     prototype.observe = function (...args) {
+      if (isReleased(copyOf())) return undefined;
       if (!seen.has(this)) {
         seen.add(this);
         const url = copyOf();
@@ -113,6 +119,7 @@ pub(super) const INSTALL: &str = r#"(() => {
     globalThis[start] = function (callback, ...rest) {
       const url = copyOf();
       if (!url) return apply(original, globalThis, [callback, ...rest]);
+      if (isReleased(url)) return 0;
       const entry = entryOf(url);
       let step;
       const run = isOnce && typeof callback === "function"
@@ -131,6 +138,35 @@ pub(super) const INSTALL: &str = r#"(() => {
   timer("setInterval", "clearInterval", false);
   timer("requestAnimationFrame", "cancelAnimationFrame", true);
   timer("requestIdleCallback", "cancelIdleCallback", true);
+
+  // The nodes a copy puts in the document, removed when it is released, after what could put them
+  // back has stopped. Held weakly, so a copy that inserts often keeps no detached node alive
+  const NODE_PRUNE_AT = 512;
+  const insertedBy = node => node instanceof DocumentFragment ? [...node.childNodes] : node instanceof Node ? [node] : [];
+  const refused = { appendChild: args => args[0], insertBefore: args => args[0], replaceChild: args => args[1], insertAdjacentElement: () => null };
+  const insertion = (prototype, name, nodesOf) => {
+    const original = prototype?.[name];
+    if (typeof original !== "function") return;
+    prototype[name] = function (...args) {
+      const url = copyOf();
+      if (!url) return apply(original, this, args);
+      if (isReleased(url)) return refused[name]?.(args);
+      const nodes = nodesOf(args).flatMap(insertedBy);
+      const outcome = apply(original, this, args);
+      const entry = entryOf(url);
+      for (const node of nodes) entry.nodes.push(new WeakRef(node));
+      if (entry.nodes.length > NODE_PRUNE_AT) entry.nodes = entry.nodes.filter(node => node.deref()?.isConnected);
+      return outcome;
+    };
+  };
+  for (const name of ["appendChild", "insertBefore", "replaceChild"]) insertion(Node.prototype, name, args => [args[0]]);
+  for (const owner of [globalThis.Element, globalThis.Document, globalThis.DocumentFragment]) {
+    for (const name of ["append", "prepend"]) insertion(owner?.prototype, name, args => args);
+  }
+  for (const owner of [globalThis.Element, globalThis.CharacterData, globalThis.DocumentType]) {
+    for (const name of ["before", "after", "replaceWith"]) insertion(owner?.prototype, name, args => args);
+  }
+  insertion(globalThis.Element?.prototype, "insertAdjacentElement", args => [args[1]]);
 
   for (const name of ["BroadcastChannel", "WebSocket", "EventSource"]) {
     const Original = globalThis[name];
@@ -230,7 +266,15 @@ pub(super) const INSTALL: &str = r#"(() => {
             safely(step);
             released++;
           }
+          for (const node of entry.nodes) {
+            const inserted = node.deref();
+            if (inserted?.isConnected) {
+              safely(() => inserted.remove());
+              released++;
+            }
+          }
           copies.delete(url);
+          releasedCopies.add(url);
         }
         return released;
       },
