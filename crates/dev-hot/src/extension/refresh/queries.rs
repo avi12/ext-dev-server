@@ -1,0 +1,142 @@
+//! What a built file is to the extension, and which pages a change to it touches.
+
+use serde_json::Value;
+
+use crate::extension::content_scripts::{is_pattern_match, FrameUrl};
+use crate::extension::refresh::{assets, PageRefresh, Stamps, MANIFEST_FILE};
+
+impl PageRefresh {
+    /// The source of the content script or background built as `file`.
+    pub fn script_source(&self, file: &str) -> Option<&str> {
+        self.content_scripts()
+            .chain(&self.background)
+            .find(|script| script.file == file)
+            .map(|script| &*script.source)
+    }
+
+    /// Whether `file` is the background's.
+    pub fn is_background(&self, file: &str) -> bool {
+        self.background
+            .as_ref()
+            .is_some_and(|background| background.file == file)
+    }
+
+    /// Whether a new copy of `file` can be put in place in the running browser, with the
+    /// extension's own contexts in reach or not, and the loaded manifest's stamp.
+    pub fn is_swappable(
+        &self,
+        file: &str,
+        is_extension_reachable: bool,
+        loaded_stamp: u64,
+    ) -> bool {
+        let is_page_file = self.style_files.contains(file)
+            || self
+                .page_scripts
+                .iter()
+                .chain(&self.injected_scripts)
+                .any(|script| script.file == file);
+        let is_extension_file = self.is_background(file)
+            || self.icon_files.contains(file)
+            || self
+                .isolated_scripts
+                .iter()
+                .any(|script| script.file == file);
+        let is_descriptive_manifest_change =
+            file == MANIFEST_FILE && self.manifest_stamp == loaded_stamp;
+        // The browser runs the copy it loaded in a reloaded tab until the extension is reloaded,
+        // and a background document until then too
+        // Chromium, whose contexts are in reach, ignores a document beside its service worker
+        let is_document_file = !is_extension_reachable && self.background_files.contains(file);
+        let is_loaded_copy_kept = self.is_tab_reloading_script(file) || is_document_file;
+        if is_loaded_copy_kept {
+            return false;
+        }
+        is_page_file
+            || self.is_asset(file)
+            || self.is_extension_page_file(file)
+            || is_descriptive_manifest_change
+            || (is_extension_reachable && is_extension_file)
+    }
+
+    /// Whether the browser reads `file` off disk each time it is asked for, so a new copy needs
+    /// neither a swap nor a reload.
+    pub fn is_asset(&self, file: &str) -> bool {
+        let is_handed_over = self.style_files.contains(file) || self.is_extension_page_file(file);
+        !is_handed_over && assets::is_asset(file, &self.loaded_files)
+    }
+
+    /// Whether `file` is a content script whose tabs are reloaded instead of swapped.
+    pub fn is_tab_reloading_script(&self, file: &str) -> bool {
+        self.swap.is_reloaded_for(file)
+            && self
+                .entries
+                .iter()
+                .any(|entry| entry.scripts.iter().any(|script| script == file))
+    }
+
+    /// Whether `file` is one of the extension's own pages or something one loads: the open pages
+    /// take it in place, each the way the project asks.
+    pub fn is_extension_page_file(&self, file: &str) -> bool {
+        self.pages.iter().any(|page| page.files.contains(file))
+    }
+
+    /// The same refresh for pages whose isolated context is out of reach.
+    #[must_use]
+    pub fn without_isolated(self) -> Self {
+        Self {
+            isolated_scripts: Vec::new(),
+            stamps: Stamps::default(),
+            ..self
+        }
+    }
+
+    /// The same refresh for an extension reload that applies `changed_files`: the tabs running a
+    /// never-swapped script among them are reloaded after it, or, when the reload itself starts
+    /// every content script in the open tabs again, the tabs running any never-swapped script.
+    #[must_use]
+    pub fn for_reload(&self, changed_files: &[String], is_every_script_restarted: bool) -> Self {
+        let reload_files = self
+            .entries
+            .iter()
+            .flat_map(|entry| &entry.scripts)
+            .filter(|file| self.swap.is_reloaded_for(file))
+            .filter(|file| is_every_script_restarted || changed_files.contains(file))
+            .cloned()
+            .collect();
+        Self {
+            reload_files,
+            ..self.clone()
+        }
+    }
+
+    /// Whether a tab whose top frame is at `url` runs one of `reload_files`, so the tab is
+    /// reloaded.
+    pub fn is_reloaded_on(&self, url: &str) -> bool {
+        let frame = FrameUrl {
+            url,
+            parent_url: None,
+            is_top: true,
+        };
+        self.entries.iter().any(|entry| {
+            let is_reloading = entry
+                .scripts
+                .iter()
+                .any(|file| self.reload_files.contains(file));
+            is_reloading && entry.is_on(frame)
+        })
+    }
+
+    /// The page the extension shows in place of the browser's new tab, if any.
+    pub fn new_tab_page(&self) -> Option<&str> {
+        self.manifest
+            .pointer("/chrome_url_overrides/newtab")
+            .and_then(Value::as_str)
+    }
+
+    /// Whether the content scripts run on `url`.
+    pub fn is_matching(&self, url: &str) -> bool {
+        self.matches
+            .iter()
+            .any(|pattern| is_pattern_match(pattern, url))
+    }
+}
