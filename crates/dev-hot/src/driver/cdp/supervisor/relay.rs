@@ -6,8 +6,10 @@
 //! their calls sent back to every relayed world. Everything is the extension's own state: storage,
 //! permissions and the rest are read and written by the extension itself.
 
+mod messaging;
 mod requests;
 mod shim;
+mod tabs;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,12 +22,13 @@ use crate::driver::cdp::supervisor::wire::protocol::{BindingCalled, EvaluationRe
 use crate::driver::cdp::supervisor::{reconcile, Relay, Shared};
 use crate::error::{Error, Result};
 
+use self::messaging::{deliver_tab_message, forward_messaging, TAB_MESSAGE_EVENT};
 pub(super) use self::requests::RESET_EXPRESSION;
 use self::requests::{
-    answer_expression, call_expression, delivered_expression, emit_expression, inbound_expression,
-    listen_expression, Relayed, Request,
+    answer_expression, call_expression, emit_expression, listen_expression, Relayed, Request,
 };
 pub(super) use self::shim::{page_shim, worker_prelude, ShimConfig};
+pub(super) use self::tabs::tab_of;
 
 /// What a relayed world calls with its requests.
 pub(super) const PAGE_BINDING: &str = "__devRelay";
@@ -39,23 +42,6 @@ pub(super) const PERMISSION_EVENTS: [&str; 2] = ["permissions.onAdded", "permiss
 const REGISTRATION_EVENT: &str = "scripting.registrationChanged";
 /// How long a sleeping background may take to start.
 const WORKER_START_TIMEOUT: Duration = Duration::from_secs(5);
-/// What the background sends a relayed tab with `tabs.sendMessage`.
-const TAB_MESSAGE_EVENT: &str = "__tabMessage";
-/// The ids of the open tabs whose address is `url`, as the background sees them.
-const TABS_AT_URL: &str = "(async url => (await chrome.tabs.query({})).filter(tab => tab.url === url).map(tab => tab.id))";
-/// The ids of the open tabs titled `title`, once the browser has caught up with a new title.
-const TABS_TITLED: &str = r"(async title => {
-  for (let attempt = 0; attempt < 20; attempt++) {
-    const ids = (await chrome.tabs.query({})).filter(tab => tab.title === title).map(tab => tab.id);
-    if (ids.length > 0) return ids;
-    await new Promise(resolve => setTimeout(resolve, 50));
-  }
-  return [];
-})";
-/// Titles the document `title` for a moment, answering the title it had.
-const RETITLE: &str =
-    "(title => { const previous = document.title; document.title = title; return previous; })";
-
 /// The background's session, starting it first when it sleeps.
 pub(super) async fn worker(shared: &Shared) -> Result<String> {
     let (waiter, started) = oneshot::channel();
@@ -166,91 +152,6 @@ fn emit(shared: &Shared, event: &Relayed) -> Result<()> {
         shared.notify(&relay.session, "Runtime.evaluate", &parameters);
     }
     Ok(())
-}
-
-/// Hands a message the background sent a relayed tab to the tab's relayed worlds, then tells the
-/// background how many it reached, so it knows when every one has answered.
-async fn deliver_tab_message(shared: Arc<Shared>, event: Relayed) {
-    let Some(message_id) = event.args.first().cloned() else {
-        return;
-    };
-    let expression = match emit_expression(&event) {
-        Ok(expression) => expression,
-        Err(error) => {
-            tracing::debug!("a message to a relayed tab was not handed on: {error}");
-            return;
-        }
-    };
-    let relays = shared.state().relays.clone();
-    let mut reached = 0;
-    for relay in relays.iter().filter(|relay| event.is_for(relay)) {
-        let parameters = json!({ "expression": expression, "contextId": relay.context_id });
-        let reply = shared
-            .call(&relay.session, "Runtime.evaluate", parameters)
-            .await;
-        let is_reached = reply
-            .ok()
-            .and_then(|reply| serde_json::from_value::<EvaluationReply>(reply).ok())
-            .is_some_and(|reply| reply.outcome().is_ok());
-        reached += usize::from(is_reached);
-    }
-    let told = delivered_expression(&message_id, reached);
-    tell_worker(&shared, told, "a relayed tab's message count").await;
-}
-
-/// Hands the background a relayed world's message or port traffic, and the world the answer to a
-/// message.
-async fn forward_messaging(shared: Arc<Shared>, relay: Relay, request: Value) {
-    let outcome = outcome_in_worker(&shared, inbound_expression(&request, &relay)).await;
-    let Some(id) = request.get("id").and_then(Value::as_u64) else {
-        if let Err(error) = outcome {
-            tracing::debug!("a relayed world's message went unanswered: {error}");
-        }
-        return;
-    };
-    answer(&shared, &relay, id, &outcome);
-}
-
-/// The browser's id of the tab at `url` in session `session`, whose top frame's own context is
-/// `top_page`: told by its address, or by a title it is given for a moment when another tab has
-/// the same address.
-pub(super) async fn tab_of(
-    shared: &Shared,
-    session: &str,
-    url: &str,
-    top_page: u64,
-) -> Option<i64> {
-    let ids_of = |outcome: std::result::Result<Value, String>| {
-        outcome
-            .ok()
-            .and_then(|ids| serde_json::from_value::<Vec<i64>>(ids).ok())
-    };
-    let at_url = format!("{TABS_AT_URL}({})", serde_json::to_string(url).ok()?);
-    let ids = ids_of(outcome_in_worker(shared, Ok(at_url)).await)?;
-    if let [id] = ids.as_slice() {
-        return Some(*id);
-    }
-    if ids.is_empty() {
-        return None;
-    }
-    let token = serde_json::to_string(&format!("dev-server tab {session}")).ok()?;
-    let retitle = |title: &str| json!({ "expression": format!("{RETITLE}({title})"), "contextId": top_page, "returnByValue": true });
-    let reply = shared
-        .call(session, "Runtime.evaluate", retitle(&token))
-        .await
-        .ok()?;
-    let previous = serde_json::from_value::<EvaluationReply>(reply)
-        .ok()?
-        .outcome()
-        .ok()?;
-    let titled = format!("{TABS_TITLED}({token})");
-    let ids = ids_of(outcome_in_worker(shared, Ok(titled)).await);
-    let restore = retitle(&serde_json::to_string(&previous).ok()?);
-    shared.notify(session, "Runtime.evaluate", &restore);
-    match ids?.as_slice() {
-        [id] => Some(*id),
-        _ => None,
-    }
 }
 
 /// A relayed world's request, or one of the background's events.
