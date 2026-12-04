@@ -44,10 +44,17 @@ pub(super) struct Carried {
     /// A second copy, for a new background no prelude reached.
     fallback_session: Option<Map<String, Value>>,
     runtime: Option<RuntimeState>,
+    /// The statements that create the alarms, until the new background takes them.
+    alarms: String,
     pages: OpenPages,
 }
 
 impl Carried {
+    /// The alarms' statements, handed out once.
+    pub(super) fn take_alarms(&mut self) -> String {
+        std::mem::take(&mut self.alarms)
+    }
+
     /// `storage.session`, handed out once.
     pub(super) fn take_session(&mut self) -> Option<Map<String, Value>> {
         self.session.take()
@@ -117,12 +124,19 @@ pub(super) async fn save(shared: &Shared, old: Option<String>) {
     } else {
         HashMap::new()
     };
+    let alarms = runtime.as_ref().map(RuntimeState::alarm_prelude);
+    let alarms = alarms.and_then(|prelude| {
+        prelude
+            .inspect_err(|error| tracing::warn!("the alarms come back late: {error}"))
+            .ok()
+    });
     let mut state = shared.state();
     state.frames.extend(frames);
     state.carried = Carried {
         session: items.clone(),
         fallback_session: items,
         runtime: runtime.filter(|runtime| !runtime.is_empty()),
+        alarms: alarms.unwrap_or_default(),
         pages: open,
     };
 }
@@ -171,6 +185,7 @@ pub(super) async fn restore(shared: &Shared) {
         session: _,
         fallback_session,
         runtime,
+        alarms: _,
         pages,
     } = carried;
     if has_background {

@@ -116,10 +116,12 @@ fn plan(shared: &Shared, session: &str, paused: &Paused) -> Result<Option<(Start
         if shared.restart.is_enabled() {
             prelude.push_str(&shared.restart.capture()?);
         }
-        // A reloaded extension's `storage.session` is back before its first statement
+        // A reloaded extension's `storage.session` and alarms are back before its first
+        // statement
         if let Some(items) = state.carried.take_session() {
             prelude.push_str(&carry::session_prelude(&items)?);
         }
+        prelude.push_str(&state.carried.take_alarms());
         Some(Start {
             file: file.to_owned(),
             prelude: Some(prelude),
