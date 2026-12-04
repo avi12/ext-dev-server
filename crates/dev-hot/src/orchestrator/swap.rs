@@ -11,11 +11,14 @@ use crate::orchestrator::apply::Pass;
 use crate::orchestrator::report::Applied;
 use crate::orchestrator::{Build, Running};
 
-async fn swap<D: BrowserDriver>(
+/// Brings what the pages call into up to date: the background and the toolbar icon. Returns the
+/// build that pages loading from now on get, and the one the open pages are handed, which also
+/// reruns the scripts tied to the old background.
+async fn prepare_swap<D: BrowserDriver>(
     driver: &D,
     mut refresh: PageRefresh,
     changed_files: &[String],
-) -> Result<usize> {
+) -> Result<(Arc<PageRefresh>, PageRefresh)> {
     let background = refresh
         .background
         .as_ref()
@@ -42,9 +45,33 @@ async fn swap<D: BrowserDriver>(
     }
     // Before the pages: a tab reloaded instead of swapped starts the latest build
     let rerun_files = std::mem::take(&mut refresh.rerun_files);
-    driver.intercept_loads(Some(Arc::new(refresh.clone())));
+    let settled = Arc::new(refresh.clone());
+    driver.intercept_loads(Some(Arc::clone(&settled)));
     refresh.rerun_files = rerun_files;
-    driver.refresh_pages(&refresh).await
+    Ok((settled, refresh))
+}
+
+/// Hands the open web pages the swap and the open extension pages their `plan` at once, the two
+/// never being the same documents; returns how many of each were reached.
+async fn update_open_pages<D: BrowserDriver>(
+    driver: &D,
+    refresh: Option<&PageRefresh>,
+    plan: &PagePlan,
+) -> Result<(usize, usize)> {
+    let web_pages = async {
+        let Some(refresh) = refresh else {
+            return Ok(0);
+        };
+        driver.refresh_pages(refresh).await
+    };
+    let extension_pages = async {
+        if plan.is_empty() {
+            return Ok(0);
+        }
+        driver.refresh_extension_pages(plan).await
+    };
+    let (web_pages, extension_pages) = tokio::join!(web_pages, extension_pages);
+    Ok((web_pages?, extension_pages?))
 }
 
 /// Holds back what of a swappable build would cut a running job off: the background swap and
@@ -106,21 +133,16 @@ pub(super) async fn swap_build<D: BrowserDriver>(
         .pages
         .plan(&pass.build.refresh, &changed, pass.sources)
         .await;
-    let is_content_change = pass
-        .build
-        .changed_files
-        .iter()
-        .filter(|file| !pass.build.removed_files.contains(file))
-        .any(|file| {
-            let refresh = &pass.build.refresh;
-            !refresh.is_extension_page_file(file) && !refresh.is_asset(file)
-        });
-    let is_asset_change = pass
-        .build
-        .changed_files
-        .iter()
-        .filter(|file| !pass.build.removed_files.contains(file))
-        .any(|file| pass.build.refresh.is_asset(file));
+    let written = || {
+        let build = &pass.build;
+        let files = build.changed_files.iter();
+        files.filter(|file| !build.removed_files.contains(file))
+    };
+    let is_content_change = written().any(|file| {
+        let refresh = &pass.build.refresh;
+        !refresh.is_extension_page_file(file) && !refresh.is_asset(file)
+    });
+    let is_asset_change = written().any(|file| pass.build.refresh.is_asset(file));
     let offscreen = if pass.is_busy {
         driver.offscreen_documents().await.unwrap_or_else(|error| {
             tracing::warn!("the offscreen documents could not be listed: {error}");
@@ -137,17 +159,18 @@ pub(super) async fn swap_build<D: BrowserDriver>(
             tracing::warn!("open pages may show the cached copy of a changed file: {error}");
         }
     }
-    let mut pages = 0;
-    if is_content_change {
-        let refresh_for_polling = (!driver.is_load_intercepted()).then(|| build.refresh.clone());
-        pages = swap(driver, build.refresh, &build.changed_files).await?;
-        running.swapped = refresh_for_polling.map(Arc::new);
-    }
-    let extension_pages = if plan.is_empty() {
-        0
+    // What the pages call into comes before any page
+    let prepared = if is_content_change {
+        Some(prepare_swap(driver, build.refresh, &build.changed_files).await?)
     } else {
-        driver.refresh_extension_pages(&plan).await?
+        None
     };
+    let open = prepared.as_ref().map(|(_settled, open)| open);
+    let (pages, extension_pages) = update_open_pages(driver, open, &plan).await?;
+    let polled = prepared.filter(|_prepared| !driver.is_load_intercepted());
+    if let Some((settled, _open)) = polled {
+        running.swapped = Some(settled);
+    }
     Ok(Applied::Swapped {
         pages,
         extension_pages,
