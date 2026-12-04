@@ -77,7 +77,7 @@ async fn update_open_pages<D: BrowserDriver>(
 
 /// Hands the browser the rebuilt user scripts among `written`, and the scripts and stylesheets
 /// nothing holds, for where the old copies are; returns how many open pages took them.
-async fn swap_ran_files<'file, D: BrowserDriver>(
+pub(super) async fn swap_ran_files<'file, D: BrowserDriver>(
     driver: &D,
     refresh: &PageRefresh,
     written: impl Iterator<Item = &'file String>,

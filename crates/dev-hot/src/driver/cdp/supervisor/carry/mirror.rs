@@ -18,6 +18,7 @@ use tokio::time::sleep;
 pub(in crate::driver::cdp::supervisor) use self::hooks::report_changes;
 use crate::continuity::state::RuntimeState;
 use crate::driver::cdp::access::target::TargetKind;
+use crate::driver::cdp::supervisor::carry::devtools;
 use crate::driver::cdp::supervisor::carry::offscreen::{self, OffscreenDocument};
 use crate::driver::cdp::supervisor::carry::pages::{self, OpenPages};
 use crate::driver::cdp::supervisor::carry::{Carried, RESTORE_SESSION};
@@ -88,6 +89,8 @@ pub(in crate::driver::cdp::supervisor) struct Mirror {
     jobs: Option<Value>,
     pages: OpenPages,
     offscreen: Option<OffscreenDocument>,
+    /// The tabs being inspected.
+    inspected: Vec<String>,
     /// The stylesheet files the extension inserted.
     pub(in crate::driver::cdp::supervisor) insertions: sheets::Insertions,
     /// The extension's open documents, by target id, with their addresses.
@@ -128,6 +131,7 @@ impl Mirror {
             self.offscreen.take(),
             self.jobs.take(),
         )
+        .with_inspected(std::mem::take(&mut self.inspected))
     }
 }
 
@@ -248,17 +252,19 @@ async fn read_open(shared: &Shared, change: u64) -> Result<()> {
     let Some(worker) = worker else {
         return Ok(());
     };
-    let (pages, offscreen) = tokio::join!(
+    let (pages, offscreen, inspected) = tokio::join!(
         pages::list(shared, &worker),
-        offscreen::describe(shared, &worker)
+        offscreen::describe(shared, &worker),
+        devtools::inspected(shared)
     );
-    let (pages, offscreen) = (pages?, offscreen?);
+    let (pages, offscreen, inspected) = (pages?, offscreen?, inspected?);
     let mut state = shared.state();
     // A reload may have replaced the background while it was asked
     let is_still_running = state.worker.as_ref() == Some(&worker);
     if is_still_running {
         state.mirror.pages = pages;
         state.mirror.offscreen = offscreen;
+        state.mirror.inspected = inspected;
     }
     Ok(())
 }

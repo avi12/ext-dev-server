@@ -13,7 +13,7 @@ use crate::extension::pages::PageUpdate;
 use crate::extension::refresh::{PageRefresh, MANIFEST_FILE};
 use crate::orchestrator::overlay::forget_own_files;
 use crate::orchestrator::report::{report, Applied};
-use crate::orchestrator::swap::swap_build;
+use crate::orchestrator::swap::{swap_build, swap_ran_files};
 use crate::orchestrator::{Build, Builder, Running};
 use crate::types::RelPath;
 
@@ -199,8 +199,14 @@ async fn apply_build<D: BrowserDriver>(
     running.manifest_stamp = reloaded.manifest_stamp;
     running.manifest.clone_from(&reloaded.manifest);
     running.swapped = None;
+    // Open documents also hold copies of the scripts the extension ran in them by file, which no
+    // reload replaces
+    let written = changed_files
+        .iter()
+        .filter(|file| !removed_files.contains(file));
+    let ran = swap_ran_files(driver, &reloaded, written).await;
     // The reload orphans the open pages' isolated scripts, which can't be revived
-    let pages = started + driver.refresh_pages(&reloaded.without_isolated()).await?;
+    let pages = ran + started + driver.refresh_pages(&reloaded.without_isolated()).await?;
     Ok(Applied::Reloaded { cause, pages })
 }
 

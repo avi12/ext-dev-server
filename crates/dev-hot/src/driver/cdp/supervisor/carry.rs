@@ -7,6 +7,7 @@
 
 mod identities;
 pub(super) mod mirror;
+mod devtools;
 mod offscreen;
 mod pages;
 
@@ -47,6 +48,8 @@ pub(super) struct Carried {
     runtime: Option<RuntimeState>,
     pages: OpenPages,
     offscreen: Option<OffscreenDocument>,
+    /// The tabs whose `DevTools` window the reload closes.
+    inspected: Vec<String>,
     /// The running jobs of a reload nobody announced; the dev server's own restarts them itself.
     jobs: Option<Value>,
     /// Whether a starting background already took its statements.
@@ -66,15 +69,21 @@ impl Carried {
             runtime,
             pages,
             offscreen,
+            inspected: Vec::new(),
             jobs,
             is_prelude_given: false,
         }
     }
 
+    pub(super) fn with_inspected(self, inspected: Vec<String>) -> Self {
+        Self { inspected, ..self }
+    }
+
     /// Whether anything still waits to be put back.
     fn is_pending(&self) -> bool {
         let has_state = self.session.is_some() || self.runtime.is_some() || self.jobs.is_some();
-        has_state || self.offscreen.is_some() || !self.pages.is_empty()
+        let has_windows = !self.pages.is_empty() || !self.inspected.is_empty();
+        has_state || self.offscreen.is_some() || has_windows
     }
 
     /// Has the next background take the statements again, the one that took them being replaced.
@@ -167,6 +176,10 @@ pub(super) async fn save(shared: &Shared, old: Option<String>) {
             tracing::warn!("the offscreen document will not be made again: {error}");
             None
         });
+    let inspected = devtools::inspected(shared).await.unwrap_or_else(|error| {
+        tracing::warn!("DevTools windows are not opened again: {error}");
+        Vec::new()
+    });
     // Last, since it holds back the old background's message listeners
     let frames = if is_background {
         identities::learn(shared, &session).await
@@ -176,7 +189,7 @@ pub(super) async fn save(shared: &Shared, old: Option<String>) {
     let mut state = shared.state();
     state.frames.extend(frames);
     let runtime = runtime.filter(|runtime| !runtime.is_empty());
-    state.carried = Carried::new(items, runtime, open, offscreen, None);
+    state.carried = Carried::new(items, runtime, open, offscreen, None).with_inspected(inspected);
 }
 
 async fn restore_in_background(
@@ -237,6 +250,7 @@ pub(super) async fn restore(shared: &Shared) {
         runtime,
         pages,
         offscreen,
+        inspected,
         jobs,
         is_prelude_given: _,
     } = carried;
@@ -260,6 +274,7 @@ pub(super) async fn restore(shared: &Shared) {
     if let Err(error) = pages::reopen(shared, &pages, has_background).await {
         tracing::warn!("the extension's pages were not opened again: {error}");
     }
+    devtools::reopen(shared, &inspected).await;
 }
 
 #[cfg(test)]
