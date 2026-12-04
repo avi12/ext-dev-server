@@ -229,6 +229,14 @@ impl BrowserDriver for CdpClient {
         Ok(registered.await.unwrap_or_default())
     }
 
+    async fn user_script_files(&self) -> Result<Vec<String>> {
+        self.read_user_script_files().await
+    }
+
+    async fn swap_user_scripts(&self, refresh: &PageRefresh, changed: &[String]) -> Result<usize> {
+        self.swap_registered_user_scripts(refresh, changed).await
+    }
+
     async fn release(&self) -> usize {
         if self.supervisor.is_none() {
             return 0;

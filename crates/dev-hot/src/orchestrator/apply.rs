@@ -53,6 +53,18 @@ async fn with_registered<D: BrowserDriver>(driver: &D, refresh: PageRefresh) -> 
     }
 }
 
+/// `refresh` knowing which of its files are registered user scripts, so they are swapped.
+async fn with_user_scripts<D: BrowserDriver>(driver: &D, mut refresh: PageRefresh) -> PageRefresh {
+    if !refresh.is_user_scripts_permitted() {
+        return refresh;
+    }
+    match driver.user_script_files().await {
+        Ok(files) => refresh.user_script_files = files.into_iter().collect(),
+        Err(error) => tracing::warn!("the user scripts could not be read: {error}"),
+    }
+    refresh
+}
+
 pub(super) async fn apply<B: Builder, D: BrowserDriver>(
     builder: &mut B,
     driver: &D,
@@ -69,7 +81,7 @@ pub(super) async fn apply<B: Builder, D: BrowserDriver>(
         return Ok(Applied::Repainted);
     }
     let (refresh, is_busy) = tokio::join!(
-        with_registered(driver, build.refresh),
+        async { with_user_scripts(driver, with_registered(driver, build.refresh).await).await },
         is_busy(driver, &running.jobs)
     );
     build.refresh = refresh;

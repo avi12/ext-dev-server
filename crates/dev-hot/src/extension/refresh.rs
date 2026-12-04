@@ -65,6 +65,8 @@ pub struct PageRefresh {
     pub is_module_background: bool,
     /// What a background without a service worker runs, by file.
     pub background_files: BTreeSet<String>,
+    /// The files of the user scripts the extension registered at runtime, as last read.
+    pub user_script_files: BTreeSet<String>,
     /// The toolbar and extension icons.
     pub icon_files: BTreeSet<String>,
     /// What the manifest names and the scripts import, which the browser takes in as it loads

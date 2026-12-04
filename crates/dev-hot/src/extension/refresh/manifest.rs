@@ -34,6 +34,10 @@ const LOCALIZED_PREFIX: &str = "__MSG_";
 pub(super) struct ManifestView<'manifest> {
     pub(super) default_locale: Option<&'manifest str>,
     #[serde(borrow)]
+    pub(super) permissions: Vec<&'manifest str>,
+    #[serde(borrow)]
+    pub(super) optional_permissions: Vec<&'manifest str>,
+    #[serde(borrow)]
     pub(super) chrome_url_overrides: Option<UrlOverrides<'manifest>>,
 }
 

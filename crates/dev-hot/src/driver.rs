@@ -120,6 +120,22 @@ pub trait BrowserDriver: Send + Sync {
         ready(0)
     }
 
+    /// The files the extension's user scripts (`userScripts.register`) are made of; none where
+    /// the driver can't swap them.
+    fn user_script_files(&self) -> impl Future<Output = Result<Vec<String>>> + Send {
+        ready(Ok(Vec::new()))
+    }
+
+    /// Has the browser take the rebuilt `changed` files of the user scripts and runs them in the
+    /// open documents that ran the old ones; returns how many pages those were.
+    fn swap_user_scripts(
+        &self,
+        _refresh: &PageRefresh,
+        _changed: &[String],
+    ) -> impl Future<Output = Result<usize>> + Send {
+        ready(Ok(0))
+    }
+
     /// The content scripts the extension registered at runtime (`scripting.registerContentScripts`),
     /// as the browser last reported them; none where the background can't be read.
     fn registered_content_scripts(

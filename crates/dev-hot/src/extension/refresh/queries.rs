@@ -3,9 +3,13 @@
 use crate::extension::refresh::manifest::ManifestView;
 use serde::Deserialize;
 
+use crate::error::Result;
 use crate::extension::content_scripts::{is_pattern_match, FrameUrl};
 use crate::extension::refresh::locales::is_locale_file;
-use crate::extension::refresh::{assets, PageRefresh, Stamps, MANIFEST_FILE};
+use crate::extension::refresh::script::hash_of;
+use crate::extension::refresh::{assets, PageRefresh, Script, Stamps, MANIFEST_FILE};
+
+const USER_SCRIPTS_PERMISSION: &str = "userScripts";
 
 impl PageRefresh {
     /// The source of the content script or background built as `file`.
@@ -15,6 +19,30 @@ impl PageRefresh {
             .chain(&self.background_modules)
             .find(|script| script.file == file)
             .map(|script| &*script.source)
+    }
+
+    /// Whether the extension may register user scripts.
+    pub fn is_user_scripts_permitted(&self) -> bool {
+        ManifestView::deserialize(&self.manifest).is_ok_and(|manifest| {
+            let mut permissions = manifest
+                .permissions
+                .iter()
+                .chain(&manifest.optional_permissions);
+            permissions.any(|permission| *permission == USER_SCRIPTS_PERMISSION)
+        })
+    }
+
+    /// The registered user script files the build has, each named after its text.
+    pub fn user_scripts(&self) -> Result<Vec<Script>> {
+        self.user_script_files
+            .iter()
+            .filter(|file| self.output_directory.join(file).is_file())
+            .map(|file| {
+                let mut script = Script::read(&self.output_directory, file)?;
+                script.tag(hash_of(&script.source));
+                Ok(script)
+            })
+            .collect()
     }
 
     /// Whether `file` is the service worker's script or a module it imports.
@@ -40,6 +68,7 @@ impl PageRefresh {
                 .chain(&self.injected_scripts)
                 .any(|script| script.file == file);
         let is_extension_file = self.is_background(file)
+            || self.user_script_files.contains(file)
             || self.icon_files.contains(file)
             || self
                 .isolated_scripts

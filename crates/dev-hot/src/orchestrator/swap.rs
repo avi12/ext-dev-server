@@ -76,6 +76,29 @@ async fn update_open_pages<D: BrowserDriver>(
     Ok((web_pages?, extension_pages?))
 }
 
+/// Hands the browser the rebuilt user scripts among `written`; returns how many open pages ran
+/// them anew.
+async fn swap_user_scripts<'file, D: BrowserDriver>(
+    driver: &D,
+    refresh: &PageRefresh,
+    written: impl Iterator<Item = &'file String>,
+) -> usize {
+    let changed: Vec<String> = written
+        .filter(|file| refresh.user_script_files.contains(*file))
+        .cloned()
+        .collect();
+    if changed.is_empty() {
+        return 0;
+    }
+    match driver.swap_user_scripts(refresh, &changed).await {
+        Ok(pages) => pages,
+        Err(error) => {
+            tracing::warn!("the user scripts were not swapped: {error}");
+            0
+        }
+    }
+}
+
 /// Holds back what of a swappable build would cut a running job off: the background swap and
 /// the updates of the pages the jobs run in. Returns the files and page updates applied now.
 fn hold_for_jobs(
@@ -175,6 +198,11 @@ pub(super) async fn swap_build<D: BrowserDriver>(
         .overlay
         .apply(driver, &build.refresh, messages.as_deref())
         .await;
+    let written = build
+        .changed_files
+        .iter()
+        .filter(|file| !build.removed_files.contains(file));
+    let user_script_pages = swap_user_scripts(driver, &build.refresh, written).await;
     // What the pages call into comes before any page
     let prepared = if is_content_change {
         Some(prepare_swap(driver, build.refresh, &build.changed_files).await?)
@@ -188,7 +216,7 @@ pub(super) async fn swap_build<D: BrowserDriver>(
         running.swapped = Some(settled);
     }
     Ok(Applied::Swapped {
-        pages,
+        pages: pages + user_script_pages,
         extension_pages,
     })
 }

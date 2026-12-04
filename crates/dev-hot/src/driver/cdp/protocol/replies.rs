@@ -112,6 +112,9 @@ pub struct ScriptParsed {
     /// Where it was loaded from.
     #[serde(default)]
     pub url: String,
+    /// The context it ran in.
+    #[serde(default)]
+    pub execution_context_id: u64,
 }
 
 /// What `Debugger.getScriptSource` returns.

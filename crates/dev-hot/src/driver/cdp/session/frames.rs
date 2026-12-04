@@ -9,6 +9,10 @@ use crate::driver::cdp::session::{Session, LINKED_CHECK};
 use crate::error::Result;
 
 const ABOUT_SCHEME: &str = "about:";
+/// True in a user script world, which the debugger names and places like a content script's: it
+/// reaches the extension, yet has none of a content script's APIs.
+const USER_SCRIPT_WORLD_CHECK: &str = "Boolean(globalThis.chrome?.runtime?.id) \
+     && typeof globalThis.chrome.runtime.getManifest !== 'function'";
 
 /// The kind of world a content script copy is stopped in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,6 +103,11 @@ impl Session {
                     let Some(is_linked) = self.value_in(LINKED_CHECK, context.id).await? else {
                         continue;
                     };
+                    let is_user_world = is_linked == Value::Bool(true)
+                        && self.is_user_script_world(context.id).await?;
+                    if is_user_world {
+                        continue;
+                    }
                     frame
                         .extension
                         .push((context.id, is_linked == Value::Bool(true)));
@@ -112,6 +121,32 @@ impl Session {
             }
         }
         Ok(frames)
+    }
+
+    async fn is_user_script_world(&mut self, context_id: u64) -> Result<bool> {
+        let answer = self.value_in(USER_SCRIPT_WORLD_CHECK, context_id).await?;
+        Ok(answer == Some(Value::Bool(true)))
+    }
+
+    /// Drops the user script worlds from the contexts reported so far, so none is taken for a
+    /// content script's.
+    pub(super) async fn forget_user_script_worlds(
+        &mut self,
+        extension_name: &str,
+        origin: Option<&str>,
+    ) -> Result<()> {
+        let own: Vec<u64> = self
+            .contexts
+            .iter()
+            .filter(|context| context.is_content_script_of(extension_name, origin))
+            .map(|context| context.id)
+            .collect();
+        for context_id in own {
+            if self.is_user_script_world(context_id).await? {
+                self.contexts.retain(|context| context.id != context_id);
+            }
+        }
+        Ok(())
     }
 
     /// What `probe` answers in one of the browser's own isolated worlds of the target that still

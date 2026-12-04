@@ -8,6 +8,7 @@ mod pages;
 mod release;
 mod theme;
 pub(in crate::driver::cdp) mod tracking;
+mod user_scripts;
 mod worker;
 
 use std::time::Duration;
@@ -347,6 +348,10 @@ impl Session {
         let FrameTreeResult { frame_tree } = serde_json::from_value(result)?;
         let frames = matching_frames(frame_tree, refresh, handover.is_top_target);
         self.call(Method::RuntimeEnable, &NoParams {}).await?;
+        if refresh.is_user_scripts_permitted() {
+            self.forget_user_script_worlds(extension_name, handover.origin)
+                .await?;
+        }
         let targets: Vec<(FrameContexts, Frame, bool)> = frames
             .into_iter()
             .filter_map(|(frame, is_top)| {
