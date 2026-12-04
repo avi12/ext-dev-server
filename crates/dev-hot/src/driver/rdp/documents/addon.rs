@@ -1,6 +1,7 @@
 //! The temporarily installed add-on over RDP: its origin, the documents it runs (background,
 //! tabs, popup) as its watcher announces them, and the updates its pages are handed.
 
+use futures_util::future::join_all;
 use serde_json::{json, Value};
 use tokio::time::timeout;
 
@@ -43,7 +44,7 @@ enum Reach {
 }
 
 /// The temporarily installed add-on, the one the dev server installed, as `listAddons` lists it.
-async fn temporary_addon(connection: &mut Connection) -> Result<Option<Value>> {
+async fn temporary_addon(connection: &Connection) -> Result<Option<Value>> {
     let mut reply = connection
         .request(json!({ "to": ROOT_ACTOR, "type": "listAddons" }))
         .await?;
@@ -62,14 +63,14 @@ fn origin_of(addon: &Value) -> Option<&str> {
 
 /// `moz-extension://<uuid>/` of the temporarily installed add-on.
 pub(in crate::driver::rdp) async fn extension_origin(
-    connection: &mut Connection,
+    connection: &Connection,
 ) -> Result<Option<String>> {
     let addon = temporary_addon(connection).await?;
     Ok(addon.as_ref().and_then(origin_of).map(str::to_owned))
 }
 
 /// The add-on's documents. Its watcher announces each of them before it answers `watchTargets`.
-async fn documents(connection: &mut Connection, addon: &Value) -> Result<Vec<Document>> {
+async fn documents(connection: &Connection, addon: &Value) -> Result<Vec<Document>> {
     let Some(actor) = field(addon, "actor") else {
         return Ok(Vec::new());
     };
@@ -100,7 +101,7 @@ async fn documents(connection: &mut Connection, addon: &Value) -> Result<Vec<Doc
 
 /// The address of the running background document, restarting its idle timer; `None` while an
 /// event page sleeps.
-async fn running_background(connection: &mut Connection) -> Result<Option<String>> {
+async fn running_background(connection: &Connection) -> Result<Option<String>> {
     let address = value_in_parent(connection, BACKGROUND_EXPRESSION).await?;
     Ok(address.as_str().map(str::to_owned))
 }
@@ -108,7 +109,7 @@ async fn running_background(connection: &mut Connection) -> Result<Option<String
 /// The console of the temporarily installed add-on's background page, if it is awake: never that
 /// of another of its documents, and a sleeping one is not attached to.
 pub(in crate::driver::rdp) async fn background_console(
-    connection: &mut Connection,
+    connection: &Connection,
 ) -> Result<Option<String>> {
     let Some(addon) = temporary_addon(connection).await? else {
         return Ok(None);
@@ -124,9 +125,7 @@ pub(in crate::driver::rdp) async fn background_console(
 }
 
 /// The console of the background page, or, while it sleeps, of another of the add-on's pages.
-pub(in crate::driver::rdp) async fn any_console(
-    connection: &mut Connection,
-) -> Result<Option<String>> {
+pub(in crate::driver::rdp) async fn any_console(connection: &Connection) -> Result<Option<String>> {
     let Some(addon) = temporary_addon(connection).await? else {
         return Ok(None);
     };
@@ -142,7 +141,7 @@ pub(in crate::driver::rdp) async fn any_console(
 
 /// The value of `expression` in the add-on's background, through its own web console.
 pub(in crate::driver::rdp) async fn evaluate_in_addon(
-    connection: &mut Connection,
+    connection: &Connection,
     expression: &str,
 ) -> Result<Option<Value>> {
     let Some(console) = background_console(connection).await? else {
@@ -153,7 +152,7 @@ pub(in crate::driver::rdp) async fn evaluate_in_addon(
 
 /// Swaps the changed components into a page that runs its hot bundle; tells whether each one took.
 async fn swap_components(
-    connection: &mut Connection,
+    connection: &Connection,
     console: &str,
     expressions: &[String],
 ) -> Result<bool> {
@@ -168,7 +167,7 @@ async fn swap_components(
 }
 
 /// Hands one extension page its update.
-async fn update_page(connection: &mut Connection, page: Reach, update: &PageUpdate) -> Result<()> {
+async fn update_page(connection: &Connection, page: Reach, update: &PageUpdate) -> Result<()> {
     let console = match page {
         Reach::Console(console) => console,
         Reach::Tab(tab) => tab_console(connection, &tab).await?,
@@ -208,7 +207,7 @@ async fn update_page(connection: &mut Connection, page: Reach, update: &PageUpda
 /// Hands every open extension page its part of `plan`; returns how many were handed one. The
 /// add-on's watcher reaches the popup, which no tab lists by its address.
 pub(in crate::driver::rdp) async fn refresh_extension_pages(
-    connection: &mut Connection,
+    connection: &Connection,
     plan: &PagePlan,
 ) -> Result<usize> {
     let Some(addon) = temporary_addon(connection).await? else {
@@ -241,9 +240,12 @@ pub(in crate::driver::rdp) async fn refresh_extension_pages(
         .chain(tabs)
         .filter_map(|(url, page)| Some((page, plan.update_for(url.strip_prefix(origin)?)?)))
         .collect();
+    let updating = pages
+        .into_iter()
+        .map(|(page, update)| timeout(PAGE_REFRESH_TIMEOUT, update_page(connection, page, update)));
     let mut updated = 0;
-    for (page, update) in pages {
-        match timeout(PAGE_REFRESH_TIMEOUT, update_page(connection, page, update)).await {
+    for outcome in join_all(updating).await {
+        match outcome {
             Ok(Ok(())) => updated += 1,
             Ok(Err(error)) => tracing::warn!("RDP update of an extension page skipped: {error}"),
             Err(_elapsed) => tracing::warn!("an extension page stopped answering"),

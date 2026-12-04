@@ -69,7 +69,7 @@ const SETTLE_TIME: Duration = Duration::from_millis(1500);
 const SETTLE_DELAY: Duration = Duration::from_millis(100);
 
 /// Before an install: clears the persisted menus, and answers them.
-pub(in crate::driver::rdp) async fn clear(connection: &mut Connection) -> Result<Vec<Value>> {
+pub(in crate::driver::rdp) async fn clear(connection: &Connection) -> Result<Vec<Value>> {
     let cleared = value_in_parent(connection, CLEAR_EXPRESSION).await?;
     Ok(cleared.as_array().cloned().unwrap_or_default())
 }
@@ -85,8 +85,8 @@ impl RdpClient {
         let deadline = Instant::now() + SETTLE_TIME;
         let mut is_settling = true;
         while is_settling {
-            let mut connection = Connection::open(self.port).await?;
-            let answer = value_in_parent(&mut connection, HAS_MENUS_EXPRESSION).await?;
+            let connection = Connection::open(self.port).await?;
+            let answer = value_in_parent(&connection, HAS_MENUS_EXPRESSION).await?;
             let has_menus = answer == Value::Bool(true);
             if has_menus {
                 return Ok(());

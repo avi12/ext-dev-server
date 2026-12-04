@@ -29,7 +29,7 @@ const GRANT_EXPRESSION: &str = r#"(async () => {
 
 /// Before an install: grants the origins `manifest`, the build to be installed, adds.
 pub(in crate::driver::rdp) async fn grant_added(
-    connection: &mut Connection,
+    connection: &Connection,
     manifest: &Value,
 ) -> Result<()> {
     let expression = GRANT_EXPRESSION.replace("__MANIFEST__", &manifest.to_string());

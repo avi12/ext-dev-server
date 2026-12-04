@@ -120,9 +120,9 @@ struct Held {
 }
 
 async fn evaluate_in_parent(port: Port, expression: &str) -> Result<()> {
-    let mut connection = Connection::open(port).await?;
-    let console = parent_console(&mut connection).await?;
-    let reply = evaluate(&mut connection, &console, expression).await?;
+    let connection = Connection::open(port).await?;
+    let console = parent_console(&connection).await?;
+    let reply = evaluate(&connection, &console, expression).await?;
     match field(&reply, "exceptionMessage") {
         Some(thrown) => Err(Error::Protocol(thrown.to_owned())),
         None => Ok(()),
@@ -130,7 +130,7 @@ async fn evaluate_in_parent(port: Port, expression: &str) -> Result<()> {
 }
 
 /// The next request held, however long it takes to come.
-async fn next_held(connection: &mut Connection, console: &str) -> Result<Held> {
+async fn next_held(connection: &Connection, console: &str) -> Result<Held> {
     let evaluation = json!({
         "to": console,
         "type": "evaluateJSAsync",
@@ -175,11 +175,11 @@ async fn answer(port: Port, cache: &Cache, held: Held) -> Result<()> {
 pub(in crate::driver::rdp) async fn start(port: Port, cache: Arc<Cache>) -> Result<()> {
     let patterns = serde_json::to_string(cache.url_patterns())?;
     evaluate_in_parent(port, &HOLDER.replace("__PATTERNS__", &patterns)).await?;
-    let mut connection = Connection::open(port).await?;
-    let console = parent_console(&mut connection).await?;
+    let connection = Connection::open(port).await?;
+    let console = parent_console(&connection).await?;
     tokio::spawn(async move {
         loop {
-            let held = match next_held(&mut connection, &console).await {
+            let held = match next_held(&connection, &console).await {
                 Ok(held) => held,
                 Err(error) => {
                     tracing::debug!("resume: no more downloads are held: {error}");

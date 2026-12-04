@@ -22,7 +22,7 @@ impl RdpClient {
     /// names it, as a temporary add-on; an installed one with the same id is replaced. Returns its
     /// id.
     pub async fn install_temporary_addon(&self, addon_path: &str) -> Result<String> {
-        let mut connection = Connection::open(self.port).await?;
+        let connection = Connection::open(self.port).await?;
         let root = connection
             .request(json!({ "to": ROOT_ACTOR, "type": "getRoot" }))
             .await?;

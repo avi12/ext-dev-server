@@ -7,6 +7,7 @@
 
 use std::collections::BTreeSet;
 
+use futures_util::future::join_all;
 use serde_json::{json, Value};
 use tokio::time::timeout;
 
@@ -52,7 +53,7 @@ fn page_ledger(refresh: &PageRefresh) -> Result<String> {
 }
 
 /// Has every content process install the page's ledger in each new document `refresh` matches.
-async fn hook_new_documents(connection: &mut Connection, refresh: &PageRefresh) -> Result<()> {
+async fn hook_new_documents(connection: &Connection, refresh: &PageRefresh) -> Result<()> {
     let ledger = page_ledger(refresh)?;
     let hook = Hook {
         name: HOOK_NAME,
@@ -66,7 +67,7 @@ async fn hook_new_documents(connection: &mut Connection, refresh: &PageRefresh) 
 
 /// The actor and url of each open tab `refresh` matches.
 pub(in crate::driver::rdp) async fn matching_tabs(
-    connection: &mut Connection,
+    connection: &Connection,
     refresh: &PageRefresh,
 ) -> Result<Vec<(String, String)>> {
     let reply = connection
@@ -88,7 +89,7 @@ pub(in crate::driver::rdp) async fn matching_tabs(
 
 /// The console of a tab's top frame.
 pub(in crate::driver::rdp) async fn tab_console(
-    connection: &mut Connection,
+    connection: &Connection,
     tab: &str,
 ) -> Result<String> {
     let target = connection
@@ -100,7 +101,7 @@ pub(in crate::driver::rdp) async fn tab_console(
 /// Runs `expressions` one after another in a single evaluation, each as its own step: one that
 /// throws leaves the next to run, as separate evaluations did. Nothing is sent for none.
 async fn evaluate_in_order(
-    connection: &mut Connection,
+    connection: &Connection,
     console: &str,
     expressions: &[String],
 ) -> Result<()> {
@@ -119,7 +120,7 @@ async fn evaluate_in_order(
 /// Installs the ledger in one open tab and releases the copies it knows of the extension's
 /// page-world files.
 async fn release_tab(
-    connection: &mut Connection,
+    connection: &Connection,
     tab: &str,
     refresh: &PageRefresh,
     files: &BTreeSet<&str>,
@@ -137,7 +138,7 @@ async fn release_tab(
 /// documents get one from the hook, open ones from their console, and the copies the extension
 /// started before are released, since the install starts new ones.
 pub(in crate::driver::rdp) async fn prepare_install(
-    connection: &mut Connection,
+    connection: &Connection,
     loaded: &PageRefresh,
 ) -> Result<()> {
     if !loaded.swap.is_ledger_kept() {
@@ -147,9 +148,15 @@ pub(in crate::driver::rdp) async fn prepare_install(
         tracing::warn!("new pages get no ledger before the extension's scripts: {error}");
     }
     let files = page_world_files(loaded);
-    for (tab, _url) in matching_tabs(connection, loaded).await? {
-        let releasing = release_tab(connection, &tab, loaded, &files);
-        match timeout(PAGE_REFRESH_TIMEOUT, releasing).await {
+    let tabs = matching_tabs(connection, loaded).await?;
+    let releasing = tabs.iter().map(|(tab, _url)| {
+        timeout(
+            PAGE_REFRESH_TIMEOUT,
+            release_tab(connection, tab, loaded, &files),
+        )
+    });
+    for outcome in join_all(releasing).await {
+        match outcome {
             Ok(Ok(())) => {}
             Ok(Err(error)) => tracing::warn!("RDP release in a tab skipped: {error}"),
             Err(_elapsed) => tracing::warn!("a tab stopped answering"),
@@ -161,7 +168,7 @@ pub(in crate::driver::rdp) async fn prepare_install(
 /// Marks the open tabs as handed what the install of `loaded` just started in them, so the
 /// refresh that follows a reload adds no second copy of a script.
 pub(in crate::driver::rdp) async fn mark_installed(
-    connection: &mut Connection,
+    connection: &Connection,
     loaded: &PageRefresh,
 ) -> Result<usize> {
     if loaded.matches.is_empty() {
@@ -172,26 +179,31 @@ pub(in crate::driver::rdp) async fn mark_installed(
         "{}; {DROP_STYLE_COPIES}",
         loaded.installed_mark_expression()
     );
-    let mut marked = 0;
-    for (tab, url) in matching_tabs(connection, loaded).await? {
-        let marking = async {
-            let console = tab_console(connection, &tab).await?;
-            evaluate(connection, &console, &mark).await
-        };
-        match timeout(PAGE_REFRESH_TIMEOUT, marking).await {
-            // A tab about to be reloaded is counted then
-            Ok(Ok(_marked)) => marked += usize::from(!loaded.is_reloaded_on(&url)),
-            Ok(Err(error)) => tracing::warn!("RDP mark of a tab skipped: {error}"),
-            Err(_elapsed) => tracing::warn!("a tab stopped answering"),
+    let tabs = matching_tabs(connection, loaded).await?;
+    let marking = tabs.iter().map(|(tab, url)| {
+        let mark = &mark;
+        async move {
+            let marking = async {
+                let console = tab_console(connection, tab).await?;
+                evaluate(connection, &console, mark).await
+            };
+            match timeout(PAGE_REFRESH_TIMEOUT, marking).await {
+                // A tab about to be reloaded is counted then
+                Ok(Ok(_marked)) => return usize::from(!loaded.is_reloaded_on(url)),
+                Ok(Err(error)) => tracing::warn!("RDP mark of a tab skipped: {error}"),
+                Err(_elapsed) => tracing::warn!("a tab stopped answering"),
+            }
+            0
         }
-    }
+    });
+    let marked = join_all(marking).await.into_iter().sum();
     Ok(marked)
 }
 
 /// The scripts the page's own world is handed: the manifest's, and those the extension injected
 /// itself, which its ledger tells.
 async fn page_copies<'refresh>(
-    connection: &mut Connection,
+    connection: &Connection,
     console: &str,
     refresh: &'refresh PageRefresh,
     url: &str,
@@ -240,7 +252,7 @@ async fn page_copies<'refresh>(
 
 /// Releases the copies the page's ledger knows of each script, all of them or all but the new one.
 async fn release_old_copies(
-    connection: &mut Connection,
+    connection: &Connection,
     console: &str,
     scripts: &[&Script],
     is_new_kept: bool,
@@ -257,7 +269,7 @@ async fn release_old_copies(
 
 /// Hands the page's own world of the tab at `url` its scripts as the project's swap settings say.
 pub(in crate::driver::rdp) async fn hand_over(
-    connection: &mut Connection,
+    connection: &Connection,
     console: &str,
     refresh: &PageRefresh,
     url: &str,

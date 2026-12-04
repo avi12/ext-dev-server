@@ -35,10 +35,10 @@ impl RdpClient {
     }
 
     async fn uninstall_other_themes(&self, kept: &str) -> Result<()> {
-        let mut connection = Connection::open(self.port).await?;
-        let console = parent_console(&mut connection).await?;
+        let connection = Connection::open(self.port).await?;
+        let console = parent_console(&connection).await?;
         let script = UNINSTALL_OTHERS.replace(KEPT_PLACEHOLDER, &serde_json::to_string(kept)?);
-        let reply = evaluate_awaited(&mut connection, &console, &script).await?;
+        let reply = evaluate_awaited(&connection, &console, &script).await?;
         if let Some(thrown) = field(&reply, "exceptionMessage") {
             return Err(Error::Protocol(thrown.to_owned()));
         }

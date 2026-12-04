@@ -42,7 +42,7 @@ impl PrefValue {
     }
 }
 
-async fn preference_actor(connection: &mut Connection) -> Result<String> {
+async fn preference_actor(connection: &Connection) -> Result<String> {
     let root = connection
         .request(json!({ "to": ROOT_ACTOR, "type": "getRoot" }))
         .await?;
@@ -52,8 +52,8 @@ async fn preference_actor(connection: &mut Connection) -> Result<String> {
 impl RdpClient {
     /// Sets `name` to `value` and returns what it held before, or `None` when it had no value.
     pub async fn replace_pref(&self, name: &str, value: &PrefValue) -> Result<Option<PrefValue>> {
-        let mut connection = Connection::open(self.port).await?;
-        let actor = preference_actor(&mut connection).await?;
+        let connection = Connection::open(self.port).await?;
+        let actor = preference_actor(&connection).await?;
         let suffix = value.method_suffix();
         let read = json!({ "to": actor, "type": format!("get{suffix}"), "value": name });
         // Firefox answers a read of a pref that has no value at all with an error
@@ -74,8 +74,8 @@ impl RdpClient {
 
     /// Puts `name` back to `previous`, or clears it when it had no value.
     pub async fn restore_pref(&self, name: &str, previous: Option<&PrefValue>) -> Result<()> {
-        let mut connection = Connection::open(self.port).await?;
-        let actor = preference_actor(&mut connection).await?;
+        let connection = Connection::open(self.port).await?;
+        let actor = preference_actor(&connection).await?;
         let request = previous.map_or_else(
             || json!({ "to": actor, "type": "clearUserPref", "name": name }),
             |value| {

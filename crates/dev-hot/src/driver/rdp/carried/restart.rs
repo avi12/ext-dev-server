@@ -18,7 +18,7 @@ impl RdpClient {
     /// first script on, and reads the jobs the running background recorded as still running.
     pub(in crate::driver::rdp) async fn save_jobs(
         &self,
-        connection: &mut Connection,
+        connection: &Connection,
     ) -> Result<Option<Value>> {
         let Some(restart) = self.restart() else {
             return Ok(None);

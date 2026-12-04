@@ -27,7 +27,7 @@ const REMOVE_EXPRESSION: &str = r#"(() => {
 })()"#;
 
 /// Removes the add-on's own sheet of every file a document was handed a newer copy of.
-pub(in crate::driver::rdp) async fn remove_replaced(connection: &mut Connection) -> Result<()> {
+pub(in crate::driver::rdp) async fn remove_replaced(connection: &Connection) -> Result<()> {
     let console = parent_console(connection).await?;
     let reply = evaluate(connection, &console, REMOVE_EXPRESSION).await?;
     if let Some(thrown) = field(&reply, "exceptionMessage") {

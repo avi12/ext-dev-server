@@ -129,7 +129,7 @@ impl RdpClient {
     /// background, waking it if it sleeps. `None` when there is nothing to put back.
     pub(in crate::driver::rdp) async fn save_state(
         &self,
-        connection: &mut Connection,
+        connection: &Connection,
     ) -> Result<Option<Value>> {
         let is_installed = value_in_parent(connection, SESSION_EXPRESSION).await?;
         let has_running_addon = is_installed == Value::Bool(true);

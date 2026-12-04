@@ -45,15 +45,15 @@ impl RdpClient {
             self.carry_downloads().await,
             "resume: downloads are left to the browser",
         );
-        let mut connection = Connection::open(self.port).await?;
-        prepare_install(&mut connection, loaded).await?;
-        let carried = self.take_over(&mut connection, loaded).await;
+        let connection = Connection::open(self.port).await?;
+        prepare_install(&connection, loaded).await?;
+        let carried = self.take_over(&connection, loaded).await;
         let installed = install.await;
         // Even after a failed install, so no blank tab stays behind and the running add-on keeps
         // its menus
         if let Some(listed) = &carried.own_tabs {
             or_warn(
-                extension_tabs::reopen(&mut connection, listed).await,
+                extension_tabs::reopen(&connection, listed).await,
                 "the extension's tabs were not opened again",
             );
         }
@@ -62,7 +62,7 @@ impl RdpClient {
             "the menus were not given back",
         );
         installed?;
-        let marked = mark_installed(&mut connection, loaded).await?;
+        let marked = mark_installed(&connection, loaded).await?;
         // The state first, which the jobs may rely on
         if let Some(state) = carried.state {
             or_warn(
@@ -80,7 +80,7 @@ impl RdpClient {
     }
 
     /// Before an install: reads what it would lose, and readies the browser for the new build.
-    async fn take_over(&self, connection: &mut Connection, loaded: &PageRefresh) -> Carried {
+    async fn take_over(&self, connection: &Connection, loaded: &PageRefresh) -> Carried {
         let jobs = or_warn(
             self.save_jobs(connection).await,
             "resume: the running jobs could not be read",

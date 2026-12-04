@@ -11,7 +11,7 @@ const CLEAR_IMAGES_EXPRESSION: &str =
     r#"ChromeUtils.clearResourceCache({ types: ["image"] }), true"#;
 
 /// Has every document read its images from disk again.
-pub(in crate::driver::rdp) async fn forget_images(connection: &mut Connection) -> Result<()> {
+pub(in crate::driver::rdp) async fn forget_images(connection: &Connection) -> Result<()> {
     let console = parent_console(connection).await?;
     let reply = evaluate(connection, &console, CLEAR_IMAGES_EXPRESSION).await?;
     if let Some(thrown) = field(&reply, "exceptionMessage") {

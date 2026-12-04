@@ -32,13 +32,13 @@ impl RdpClient {
         expression: &str,
     ) -> Result<Option<Value>> {
         for _ in 0..BACKGROUND_ATTEMPTS {
-            let mut connection = Connection::open(self.port).await?;
-            let is_woken = value_in_parent(&mut connection, WAKE_EXPRESSION).await?;
+            let connection = Connection::open(self.port).await?;
+            let is_woken = value_in_parent(&connection, WAKE_EXPRESSION).await?;
             let has_background = is_woken == Value::Bool(true);
             if !has_background {
                 return Ok(None);
             }
-            if let Some(value) = evaluate_in_addon(&mut connection, expression).await? {
+            if let Some(value) = evaluate_in_addon(&connection, expression).await? {
                 return Ok(Some(value));
             }
             sleep(BACKGROUND_DELAY).await;

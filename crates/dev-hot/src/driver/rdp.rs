@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use futures_util::future::join_all;
 use serde_json::{json, Value};
 use tokio::time::{sleep, timeout};
 
@@ -76,7 +77,7 @@ fn field<'packet>(packet: &'packet Value, key: &str) -> Option<&'packet str> {
 
 /// The packet carrying the result of `expression`: each evaluation replies at once with an id, and
 /// later with its result as an event.
-async fn evaluate(connection: &mut Connection, console: &str, expression: &str) -> Result<Value> {
+async fn evaluate(connection: &Connection, console: &str, expression: &str) -> Result<Value> {
     let evaluation = json!({ "to": console, "type": "evaluateJSAsync", "text": expression });
     evaluation_result(connection, evaluation).await
 }
@@ -84,7 +85,7 @@ async fn evaluate(connection: &mut Connection, console: &str, expression: &str) 
 /// The packet carrying what the promise `expression` resolves to: the console awaits it as it
 /// does a top-level `await`.
 async fn evaluate_awaited(
-    connection: &mut Connection,
+    connection: &Connection,
     console: &str,
     expression: &str,
 ) -> Result<Value> {
@@ -99,11 +100,7 @@ async fn evaluate_awaited(
 
 /// What `expression` resolves to in `console`, which hands an object back as a grip: the value
 /// crosses as JSON text instead.
-async fn evaluate_json(
-    connection: &mut Connection,
-    console: &str,
-    expression: &str,
-) -> Result<Value> {
+async fn evaluate_json(connection: &Connection, console: &str, expression: &str) -> Result<Value> {
     let text = format!("(async () => JSON.stringify(await ({expression})) ?? \"null\")()");
     let evaluated = evaluate_awaited(connection, console, &text).await?;
     if let Some(thrown) = field(&evaluated, "exceptionMessage") {
@@ -113,7 +110,7 @@ async fn evaluate_json(
     Ok(serde_json::from_str(&json)?)
 }
 
-async fn evaluation_result(connection: &mut Connection, evaluation: Value) -> Result<Value> {
+async fn evaluation_result(connection: &Connection, evaluation: Value) -> Result<Value> {
     let reply = connection.request(evaluation).await?;
     let result_id = text_at(&reply, "/resultID")?;
     connection
@@ -128,7 +125,7 @@ async fn evaluation_result(connection: &mut Connection, evaluation: Value) -> Re
 /// whether the tab lacked the scripts and was handed them, or was reloaded for a rebuilt script
 /// that is never swapped.
 async fn refresh_tab(
-    connection: &mut Connection,
+    connection: &Connection,
     tab: &str,
     refresh: &PageRefresh,
     url: &str,
@@ -156,7 +153,7 @@ async fn refresh_tab(
     Ok(true)
 }
 
-async fn navigate_first_tab(connection: &mut Connection, url: &str) -> Result<()> {
+async fn navigate_first_tab(connection: &Connection, url: &str) -> Result<()> {
     let reply = connection
         .request(json!({ "to": ROOT_ACTOR, "type": "listTabs" }))
         .await?;
@@ -188,10 +185,10 @@ impl RdpClient {
     /// Takes the browser's first tab to `url`. Firefox shows its own page at `about:newtab`
     /// whatever the extension overrides it with, so the override of `loaded` opens by its address.
     pub async fn open_in_first_tab(&self, url: &str, loaded: &PageRefresh) -> Result<()> {
-        let mut connection = Connection::open(self.port).await?;
+        let connection = Connection::open(self.port).await?;
         let overriding = loaded.new_tab_page().filter(|_| url == NEW_TAB_URL);
         let origin = match overriding {
-            Some(_page) => extension_origin(&mut connection).await?,
+            Some(_page) => extension_origin(&connection).await?,
             None => None,
         };
         let url = match origin.zip(overriding) {
@@ -200,13 +197,13 @@ impl RdpClient {
         };
         // A just launched Firefox may still replace its first tab, which destroys the listed one
         for _ in 1..FIRST_TAB_ATTEMPTS {
-            let Err(error) = navigate_first_tab(&mut connection, &url).await else {
+            let Err(error) = navigate_first_tab(&connection, &url).await else {
                 return Ok(());
             };
             tracing::debug!("the first tab was not navigated yet: {error}");
             sleep(FIRST_TAB_DELAY).await;
         }
-        navigate_first_tab(&mut connection, &url).await
+        navigate_first_tab(&connection, &url).await
     }
 
     /// Resolves once the debugger server goes away: the browser closed or stopped debugging.
@@ -248,11 +245,11 @@ impl BrowserDriver for RdpClient {
     /// Asks the add-on's background page, which a reinstall would end, or another of its pages
     /// while that one sleeps.
     async fn is_busy(&self, probe: &str) -> Result<bool> {
-        let mut connection = Connection::open(self.port).await?;
-        let Some(console) = any_console(&mut connection).await? else {
+        let connection = Connection::open(self.port).await?;
+        let Some(console) = any_console(&connection).await? else {
             return Ok(false);
         };
-        let reply = evaluate_awaited(&mut connection, &console, probe).await?;
+        let reply = evaluate_awaited(&connection, &console, probe).await?;
         Ok(reply.get("result") == Some(&Value::Bool(true)))
     }
 
@@ -281,11 +278,17 @@ impl BrowserDriver for RdpClient {
     }
 
     async fn refresh_pages(&self, refresh: &PageRefresh) -> Result<usize> {
-        let mut connection = Connection::open(self.port).await?;
+        let connection = Connection::open(self.port).await?;
+        let tabs = matching_tabs(&connection, refresh).await?;
+        let refreshing = tabs.iter().map(|(tab, url)| {
+            timeout(
+                PAGE_REFRESH_TIMEOUT,
+                refresh_tab(&connection, tab, refresh, url),
+            )
+        });
         let mut reached = 0;
-        for (tab, url) in matching_tabs(&mut connection, refresh).await? {
-            let refreshing = refresh_tab(&mut connection, &tab, refresh, &url);
-            match timeout(PAGE_REFRESH_TIMEOUT, refreshing).await {
+        for outcome in join_all(refreshing).await {
+            match outcome {
                 Ok(Ok(is_swapped)) => reached += usize::from(is_swapped),
                 Ok(Err(error)) => tracing::warn!("RDP refresh of a tab skipped: {error}"),
                 Err(_elapsed) => tracing::warn!("a tab stopped answering"),
@@ -293,7 +296,7 @@ impl BrowserDriver for RdpClient {
         }
         let is_restyled = reached > 0 && !refresh.style_sheets.is_empty();
         if is_restyled {
-            if let Err(error) = content_sheets::remove_replaced(&mut connection).await {
+            if let Err(error) = content_sheets::remove_replaced(&connection).await {
                 tracing::warn!("the older stylesheets still apply: {error}");
             }
         }
@@ -303,8 +306,8 @@ impl BrowserDriver for RdpClient {
     /// The add-on's background page, through its own web console; an event page that is
     /// suspended is not reached.
     async fn evaluate_in_background(&self, expression: &str) -> Result<Option<Value>> {
-        let mut connection = Connection::open(self.port).await?;
-        evaluate_in_addon(&mut connection, expression).await
+        let connection = Connection::open(self.port).await?;
+        evaluate_in_addon(&connection, expression).await
     }
 
     async fn registered_content_scripts(&self) -> Result<Vec<ContentScriptEntry>> {
@@ -316,8 +319,8 @@ impl BrowserDriver for RdpClient {
     }
 
     async fn forget_cached_files(&self, _refresh: &PageRefresh) -> Result<()> {
-        let mut connection = Connection::open(self.port).await?;
-        caches::forget_images(&mut connection).await
+        let connection = Connection::open(self.port).await?;
+        caches::forget_images(&connection).await
     }
 
     /// Written into the build as it is published, rather than served as a page asks.
@@ -326,7 +329,7 @@ impl BrowserDriver for RdpClient {
     }
 
     async fn refresh_extension_pages(&self, plan: &PagePlan) -> Result<usize> {
-        let mut connection = Connection::open(self.port).await?;
-        addon::refresh_extension_pages(&mut connection, plan).await
+        let connection = Connection::open(self.port).await?;
+        addon::refresh_extension_pages(&connection, plan).await
     }
 }

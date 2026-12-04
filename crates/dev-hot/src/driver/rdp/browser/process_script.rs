@@ -102,7 +102,7 @@ struct HookConfig<'hook> {
 }
 
 /// The console of the browser's parent process.
-pub(in crate::driver::rdp) async fn parent_console(connection: &mut Connection) -> Result<String> {
+pub(in crate::driver::rdp) async fn parent_console(connection: &Connection) -> Result<String> {
     let process = connection
         .request(json!({ "to": ROOT_ACTOR, "type": "getProcess", "id": PARENT_PROCESS_ID }))
         .await?;
@@ -115,7 +115,7 @@ pub(in crate::driver::rdp) async fn parent_console(connection: &mut Connection) 
 
 /// What `expression` resolves to in the parent process.
 pub(in crate::driver::rdp) async fn value_in_parent(
-    connection: &mut Connection,
+    connection: &Connection,
     expression: &str,
 ) -> Result<Value> {
     let console = parent_console(connection).await?;
@@ -123,10 +123,7 @@ pub(in crate::driver::rdp) async fn value_in_parent(
 }
 
 /// Has every content process run `hook` from now on.
-pub(in crate::driver::rdp) async fn load(
-    connection: &mut Connection,
-    hook: Hook<'_>,
-) -> Result<()> {
+pub(in crate::driver::rdp) async fn load(connection: &Connection, hook: Hook<'_>) -> Result<()> {
     let name = hook.name;
     let config = serde_json::to_string(&HookConfig {
         hook,

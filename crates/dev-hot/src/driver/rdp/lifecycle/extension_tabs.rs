@@ -59,10 +59,7 @@ const REOPEN_EXPRESSION: &str = r#"(() => {
 /// The listing of no tabs.
 const NO_TABS: &str = "[]";
 
-async fn evaluate_in_parent(
-    connection: &mut Connection,
-    expression: &str,
-) -> Result<Option<String>> {
+async fn evaluate_in_parent(connection: &Connection, expression: &str) -> Result<Option<String>> {
     let console = parent_console(connection).await?;
     let reply = evaluate(connection, &console, expression).await?;
     if let Some(thrown) = field(&reply, "exceptionMessage") {
@@ -72,16 +69,13 @@ async fn evaluate_in_parent(
 }
 
 /// The add-on's open tabs, if it has any.
-pub(in crate::driver::rdp) async fn list(connection: &mut Connection) -> Result<Option<String>> {
+pub(in crate::driver::rdp) async fn list(connection: &Connection) -> Result<Option<String>> {
     let tabs = evaluate_in_parent(connection, LIST_EXPRESSION).await?;
     Ok(tabs.filter(|tabs| tabs != NO_TABS))
 }
 
 /// Opens the `listed` tabs again.
-pub(in crate::driver::rdp) async fn reopen(
-    connection: &mut Connection,
-    listed: &str,
-) -> Result<()> {
+pub(in crate::driver::rdp) async fn reopen(connection: &Connection, listed: &str) -> Result<()> {
     let expression = REOPEN_EXPRESSION.replace("__TABS__", listed);
     evaluate_in_parent(connection, &expression).await?;
     Ok(())
