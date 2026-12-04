@@ -73,16 +73,17 @@ impl BrowserDriver for RdpClient {
     }
 
     async fn apply_manifest(&self, loaded: &Value, built: &PageRefresh) -> Result<bool> {
-        let Some(keys) = firefox::plan(loaded, &built.manifest) else {
+        let Some(plan) = firefox::plan(loaded, &built.manifest) else {
             return Ok(false);
         };
         // A device's copy is the one its add-on reads
         self.publish_build().await?;
         let connection = Connection::open(self.port).await?;
-        let applied = manifest::apply(&connection, &keys).await?;
-        if applied.is_api_changed {
-            self.restart_background(built).await?;
+        let apply = manifest::apply(&connection, &plan);
+        if plan.is_restart_needed {
+            return self.restart_background_around(built, apply).await;
         }
+        apply.await?;
         Ok(true)
     }
 

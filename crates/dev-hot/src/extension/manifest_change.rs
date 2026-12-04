@@ -63,17 +63,29 @@ impl Surface {
     }
 }
 
-/// The keys that differ between the two manifests, those a running extension never reads aside.
-/// None when one of them is not a key any browser takes live.
-fn changed_keys(loaded: &Value, built: &Value) -> Option<BTreeSet<ManifestKey>> {
+/// The names of the keys that differ between the two manifests, those a running extension never
+/// reads aside.
+fn changed_names<'manifest>(
+    loaded: &'manifest Value,
+    built: &'manifest Value,
+) -> Option<BTreeSet<&'manifest str>> {
     let loaded = loaded.as_object()?;
     let built = built.as_object()?;
-    loaded
+    let names = loaded
         .keys()
         .chain(built.keys())
-        .filter(|name| !DESCRIPTIVE_MANIFEST_KEYS.contains(&name.as_str()))
+        .map(String::as_str)
+        .filter(|name| !DESCRIPTIVE_MANIFEST_KEYS.contains(name))
         .filter(|name| loaded.get(*name) != built.get(*name))
-        .map(|name| ManifestKey::deserialize(Value::String(name.clone())).ok())
+        .collect();
+    Some(names)
+}
+
+/// The keys that differ, none when one of them is not a key Chromium takes live.
+fn changed_keys(loaded: &Value, built: &Value) -> Option<BTreeSet<ManifestKey>> {
+    changed_names(loaded, built)?
+        .into_iter()
+        .map(|name| ManifestKey::deserialize(Value::String(name.to_owned())).ok())
         .collect()
 }
 

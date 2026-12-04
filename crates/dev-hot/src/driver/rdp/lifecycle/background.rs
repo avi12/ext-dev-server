@@ -2,6 +2,7 @@
 //! rebuild of what it runs, which Firefox reads anew from disk. Only the document is replaced, so
 //! storage, alarms, registrations, open pages and content scripts stay as they are.
 
+use std::future::Future;
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -95,6 +96,17 @@ impl RdpClient {
         &self,
         loaded: &PageRefresh,
     ) -> Result<bool> {
+        self.restart_background_around(loaded, async { Ok(()) })
+            .await
+    }
+
+    /// [`Self::restart_background`] with `change` made to the add-on while no background runs, for
+    /// what the old one must not see and the new one starts with.
+    pub(in crate::driver::rdp) async fn restart_background_around(
+        &self,
+        loaded: &PageRefresh,
+        change: impl Future<Output = Result<()>> + Send,
+    ) -> Result<bool> {
         let connection = Connection::open(self.port).await?;
         let jobs = or_warn(
             self.save_jobs(&connection).await,
@@ -120,6 +132,7 @@ impl RdpClient {
             menus::forget_fallback(&connection).await,
             "the menus may not be made anew",
         );
+        let changed = change.await;
         self.evaluate_woken("true").await?;
         if !loaded.swap.is_installed_event_skipped {
             value_in_parent(&connection, FIRE_INSTALLED_EXPRESSION).await?;
@@ -134,6 +147,8 @@ impl RdpClient {
                 "resume: the jobs were not started again",
             );
         }
+        // After the background is back either way, so a change that failed leaves one running
+        changed?;
         Ok(true)
     }
 

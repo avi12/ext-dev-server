@@ -1,7 +1,7 @@
 use serde_json::{json, Value};
 
 use crate::extension::manifest_change::chromium::{Shortcut, Update};
-use crate::extension::manifest_change::{chromium, firefox, newly_named, ManifestKey};
+use crate::extension::manifest_change::{chromium, firefox, newly_named};
 
 fn manifest() -> Value {
     json!({
@@ -64,26 +64,56 @@ fn chromium_reloads_for_content_scripts_and_unknown_keys() {
 }
 
 #[test]
-fn firefox_applies_content_scripts_and_permissions() {
-    let mut built = with("content_scripts", json!([]));
-    built["permissions"] = json!(["bookmarks"]);
+fn firefox_applies_every_key_that_differs() {
+    let mut loaded = manifest();
+    loaded["background"] = json!({ "scripts": ["a.js"] });
+    let mut built = loaded.clone();
+    built["name"] = json!("other");
+    built["content_scripts"] = json!([]);
     built["version"] = json!("2");
-    let keys = firefox::plan(&manifest(), &built).unwrap();
-    assert!(keys
-        .into_iter()
-        .eq([ManifestKey::ContentScripts, ManifestKey::Permissions]));
+    let plan = firefox::plan(&loaded, &built).unwrap();
+    assert!(plan.changed.iter().eq(&["content_scripts", "name"]));
+    assert!(!plan.is_policy_remade);
+    assert!(!plan.is_restart_needed);
 }
 
 #[test]
-fn firefox_takes_a_new_icon_but_reinstalls_for_a_key_that_comes() {
+fn firefox_makes_a_new_policy_and_restarts_the_background_for_its_keys() {
+    let mut loaded = manifest();
+    loaded["background"] = json!({ "scripts": ["a.js"] });
+    let mut built = loaded.clone();
+    built["web_accessible_resources"] = json!([]);
+    let plan = firefox::plan(&loaded, &built).unwrap();
+    assert!(plan.is_policy_remade);
+    assert!(plan.is_restart_needed);
+    // A background that comes is started by its key, with none to end first
+    let (before, after) = (manifest(), loaded.clone());
+    let appearing = firefox::plan(&before, &after).unwrap();
+    assert!(!appearing.is_restart_needed);
+}
+
+#[test]
+fn firefox_keeps_a_button_whose_defaults_alone_differ() {
     let icon = with(
         "action",
         json!({ "default_title": "one", "default_popup": "a.html", "default_icon": "i.png" }),
     );
-    assert!(firefox::plan(&manifest(), &icon).is_some());
-    assert_eq!(firefox::plan(&icon, &manifest()), None);
-    let omnibox = with("omnibox", json!({ "keyword": "k" }));
-    assert_eq!(firefox::plan(&manifest(), &omnibox), None);
+    let plain = manifest();
+    let added = firefox::plan(&plain, &icon).unwrap();
+    assert!(added.redefaulted.contains("action"));
+    let removed = firefox::plan(&icon, &plain).unwrap();
+    assert!(removed.redefaulted.is_empty());
+}
+
+#[test]
+fn firefox_reinstalls_for_another_add_on_or_a_theme() {
+    let renamed = with(
+        "browser_specific_settings",
+        json!({ "gecko": { "id": "other@x" } }),
+    );
+    assert_eq!(firefox::plan(&manifest(), &renamed), None);
+    let theme = with("theme", json!({}));
+    assert_eq!(firefox::plan(&manifest(), &theme), None);
 }
 
 #[test]
