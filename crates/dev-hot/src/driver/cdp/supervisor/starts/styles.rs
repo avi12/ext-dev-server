@@ -42,7 +42,8 @@ fn statement(shared: &Shared, session: &str, frame: &NavigatedFrame) -> Result<O
     let Some(swapped) = state.swapped.as_ref() else {
         return Ok(None);
     };
-    if swapped.style_sheets == state.loaded.style_sheets {
+    let is_unchanged = swapped.style_sheets == state.loaded.style_sheets;
+    if is_unchanged {
         return Ok(None);
     }
     // A frame in a process of its own is the root of its session without being a tab's top

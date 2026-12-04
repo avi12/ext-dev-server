@@ -250,8 +250,8 @@ impl Session {
                 .await?;
             let EventListeners { listeners } = serde_json::from_value(reply)?;
             for listener in listeners {
-                let is_chosen = defined_in
-                    .is_none_or(|scripts| scripts.contains(&listener.script_id.as_str()));
+                let is_chosen =
+                    defined_in.is_none_or(|scripts| scripts.contains(&listener.script_id.as_str()));
                 if !is_chosen {
                     continue;
                 }

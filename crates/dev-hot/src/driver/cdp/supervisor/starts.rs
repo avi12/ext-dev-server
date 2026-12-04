@@ -106,6 +106,8 @@ fn plan(shared: &Shared, session: &str, paused: &Paused) -> Result<Option<(Start
     // Modules run before the worker script that imports them, so each gets the hooks
     let is_background =
         state.worker.as_deref() == Some(session) && (is_background_script || is_module);
+    let is_worker = state.worker.as_deref() == Some(session);
+    let is_worker_import = is_worker && latest.is_background(file);
     let start = if is_background {
         let events = state
             .events
@@ -126,7 +128,7 @@ fn plan(shared: &Shared, session: &str, paused: &Paused) -> Result<Option<(Start
             replacement: None,
             postlude: None,
         })
-    } else if state.worker.as_deref() == Some(session) && latest.is_background(file) {
+    } else if is_worker_import {
         // A classic worker's import is only compared with the build, never replaced: a stale one
         // has the extension loaded again
         Some(Start {

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use crate::driver::BrowserDriver;
 use crate::error::Result;
+use crate::extension::pages::is_stylesheet;
 use crate::extension::pages::PagePlan;
 use crate::extension::refresh::PageRefresh;
 use crate::orchestrator::apply::Pass;
@@ -84,7 +85,7 @@ pub(super) async fn swap_ran_files<'file, D: BrowserDriver>(
 ) -> usize {
     let changed: Vec<String> = written
         .filter(|file| {
-            let is_loose_sheet = file.ends_with(".css") && refresh.is_asset(file);
+            let is_loose_sheet = is_stylesheet(file) && refresh.is_asset(file);
             refresh.user_script_files.contains(*file)
                 || refresh.is_run_on_request(file)
                 || is_loose_sheet
@@ -162,6 +163,19 @@ async fn offscreen_while_busy<D: BrowserDriver>(driver: &D, is_busy: bool) -> Ve
     })
 }
 
+/// What a swap that keeps the extension loaded does ahead of applying it.
+async fn prepare_in_place<D: BrowserDriver>(driver: &D, build: &mut Build) {
+    if let Err(error) = driver.reload_rulesets(&build.changed_files).await {
+        tracing::warn!("the rebuilt rulesets wait for the extension's next reload: {error}");
+    }
+    // A script that can't run twice in a document has its tabs reloaded onto the new copy
+    let changed = build.changed_files.iter();
+    build.refresh.reload_files = changed
+        .filter(|file| build.refresh.is_tab_reloading_script(file))
+        .cloned()
+        .collect();
+}
+
 pub(super) async fn swap_build<D: BrowserDriver>(
     driver: &D,
     running: &mut Running,
@@ -226,15 +240,7 @@ pub(super) async fn swap_build<D: BrowserDriver>(
         }
     }
     if is_reloadable {
-        if let Err(error) = driver.reload_rulesets(&build.changed_files).await {
-            tracing::warn!("the rebuilt rulesets wait for the extension's next reload: {error}");
-        }
-        // A script that can't run twice in a document has its tabs reloaded onto the new copy
-        let changed = build.changed_files.iter();
-        build.refresh.reload_files = changed
-            .filter(|file| build.refresh.is_tab_reloading_script(file))
-            .cloned()
-            .collect();
+        prepare_in_place(driver, &mut build).await;
     }
     let is_applied = running
         .overlay

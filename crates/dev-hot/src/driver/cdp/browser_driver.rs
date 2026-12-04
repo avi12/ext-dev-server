@@ -15,6 +15,7 @@ use crate::driver::{BrowserDriver, PAGE_REFRESH_TIMEOUT};
 use crate::error::{Error, Result};
 use crate::extension::content_scripts::ContentScriptEntry;
 use crate::extension::pages::hot::ServedScripts;
+use crate::extension::pages::is_stylesheet;
 use crate::extension::pages::{PageAction, PagePlan};
 use crate::extension::refresh::PageRefresh;
 use futures_util::future::join_all;
@@ -69,7 +70,10 @@ impl CdpClient {
             return Ok(0);
         };
         let renewed = self.evaluate_in_background(&renewal).await?;
-        Ok(renewed.map(serde_json::from_value).transpose()?.unwrap_or_default())
+        Ok(renewed
+            .map(serde_json::from_value)
+            .transpose()?
+            .unwrap_or_default())
     }
 }
 
@@ -274,7 +278,7 @@ impl BrowserDriver for CdpClient {
         let (sheets, scripts): (Vec<String>, Vec<String>) = changed
             .iter()
             .cloned()
-            .partition(|file| file.ends_with(".css"));
+            .partition(|file| is_stylesheet(file));
         let renewed = self.renew_inserted_sheets(sheets).await?;
         if scripts.is_empty() {
             return Ok(renewed);

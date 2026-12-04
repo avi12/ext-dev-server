@@ -5,9 +5,9 @@
 //! calls each linked frame, which a relayed world can't be told afterwards (`identities`). A
 //! reload the dev server didn't make is carried from what was reported until then (`mirror`).
 
+mod devtools;
 mod identities;
 pub(super) mod mirror;
-mod devtools;
 mod offscreen;
 mod pages;
 

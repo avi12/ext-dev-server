@@ -121,7 +121,9 @@ impl PageRefresh {
         let source = std::fs::read_to_string(self.output_directory.join(file))?;
         for imported in imported_scripts(file, &source) {
             let is_built = self.output_directory.join(&imported).is_file();
-            if !is_built || !seen.insert(imported.clone()) {
+            let is_new = seen.insert(imported.clone());
+            let is_skipped = !is_built || !is_new;
+            if is_skipped {
                 continue;
             }
             self.read_imported_scripts(&imported, seen)?;

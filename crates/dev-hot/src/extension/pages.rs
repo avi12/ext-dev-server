@@ -276,7 +276,7 @@ fn touched_pages<'page>(
 }
 
 /// Whether `file` is a stylesheet.
-fn is_stylesheet(file: &str) -> bool {
+pub(crate) fn is_stylesheet(file: &str) -> bool {
     file.ends_with(STYLESHEET_EXTENSION)
 }
 

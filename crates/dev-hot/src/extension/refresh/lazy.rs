@@ -78,7 +78,8 @@ fn carried_calls(source: &str) -> Option<String> {
         rewritten.push_str(CARRIED_IMPORT_CALL);
         copied = start + call.len();
     }
-    if copied == 0 {
+    let is_unchanged = copied == 0;
+    if is_unchanged {
         return None;
     }
     rewritten.push_str(source.get(copied..).unwrap_or_default());
@@ -188,13 +189,19 @@ mod tests {
         std::fs::create_dir_all(root.join("chunks"))?;
         let manifest = json!({ "content_scripts": [{ "matches": ["*://*/*"], "js": ["c.js"] }] });
         std::fs::write(root.join(MANIFEST_FILE), manifest.to_string())?;
-        std::fs::write(root.join("c.js"), r#"import(chrome.runtime.getURL("chunks/a.js"));"#)?;
+        std::fs::write(
+            root.join("c.js"),
+            r#"import(chrome.runtime.getURL("chunks/a.js"));"#,
+        )?;
         let module = r#"import { b } from "./b.js"; export const a = b;"#;
         std::fs::write(root.join("chunks/a.js"), module)?;
         std::fs::write(root.join("chunks/b.js"), r#"export const b = "rebuilt";"#)?;
         let mut refresh = PageRefresh::read(&root, Arc::new(SwapSettings::default()))?;
         for file in ["chunks/a.js", "chunks/b.js"] {
-            assert!(refresh.is_swappable(file, true, refresh.manifest_stamp), "{file}");
+            assert!(
+                refresh.is_swappable(file, true, refresh.manifest_stamp),
+                "{file}"
+            );
             assert!(!refresh.is_asset(file), "{file}");
         }
         refresh.carry_lazy_imports().await?;

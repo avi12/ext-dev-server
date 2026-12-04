@@ -6,12 +6,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde_json::{json, Value};
 
 use crate::driver::cdp::supervisor::carry::mirror;
+use crate::driver::cdp::supervisor::starts::styles;
 use crate::driver::cdp::supervisor::wire::connection::Event;
 use crate::driver::cdp::supervisor::wire::protocol::{
     AttachedToTarget, BindingCalled, DetachedFromTarget, Paused, ATTACHED_EVENT, BINDING_EVENT,
     DETACHED_EVENT, PAUSED_EVENT, REQUEST_PAUSED_EVENT,
 };
-use crate::driver::cdp::supervisor::starts::styles;
 use crate::driver::cdp::supervisor::{relay, requests::intercept, starts, worker, Shared};
 use crate::driver::ledger;
 use crate::error::Result;

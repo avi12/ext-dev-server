@@ -77,7 +77,8 @@ pub(super) fn read_rulesets(output_directory: &Path, manifest: &Value) -> Vec<Ru
         .collect();
     // More rules than a browser takes could not stand in, so a change to them reloads
     let total: usize = rulesets.iter().map(|ruleset| ruleset.rules.len()).sum();
-    if total > MAX_SESSION_RULES {
+    let is_over_limit = total > MAX_SESSION_RULES;
+    if is_over_limit {
         return Vec::new();
     }
     rulesets
@@ -156,7 +157,11 @@ pub fn hook_expression(rulesets: &[&Ruleset]) -> Result<String> {
         .map(str::trim)
         .filter(|line| !line.starts_with("//"))
         .collect();
-    Ok(format!("{}({})", lines.join(" "), serde_json::to_string(&table)?))
+    Ok(format!(
+        "{}({})",
+        lines.join(" "),
+        serde_json::to_string(&table)?
+    ))
 }
 
 /// Run in the background: has the stand-ins of the rulesets `ids` take their latest rules, where

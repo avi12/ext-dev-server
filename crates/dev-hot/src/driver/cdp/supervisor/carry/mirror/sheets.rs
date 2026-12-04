@@ -40,9 +40,11 @@ impl Insertion {
     }
 
     fn names(&self, changed: &[String]) -> bool {
-        self.files
-            .iter()
-            .any(|file| changed.iter().any(|one| one == file.trim_start_matches('/')))
+        self.files.iter().any(|file| {
+            changed
+                .iter()
+                .any(|one| one == file.trim_start_matches('/'))
+        })
     }
 }
 
@@ -97,7 +99,9 @@ mod tests {
         let mut insertions = Insertions::default();
         insertions.add(insertion("x")?);
         insertions.add(insertion("y")?);
-        let renewal = insertions.renewal(&["a.css".to_owned()])?.unwrap_or_default();
+        let renewal = insertions
+            .renewal(&["a.css".to_owned()])?
+            .unwrap_or_default();
         assert!(renewal.contains(r#""documentIds":["x","y"]"#), "{renewal}");
         assert_eq!(insertions.renewal(&["b.css".to_owned()])?, None);
         insertions.remove(&insertion("x")?);
