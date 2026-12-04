@@ -39,7 +39,7 @@ const PROCESS_SCRIPT: &str = r#"(() => {
   const pages = matches && new MatchPatternSet(matches);
   const isTarget = window => pages
     ? pages.matches(window.document.documentURI)
-    : window.document.nodePrincipal.addonPolicy?.temporarilyInstalled;
+    : window.document.nodePrincipal.addonPolicy?.id === __OWN_ADDON__;
   const observer = {
     observe(subject) {
       try {

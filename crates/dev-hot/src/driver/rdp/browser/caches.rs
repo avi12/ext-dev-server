@@ -13,7 +13,7 @@ const FORGET_EXPRESSION: &str = r#"(() => {
     const shared = Cu.getGlobalForObject(Services);
     const { ExtensionProcessScript } = ChromeUtils.importESModule("resource://gre/modules/ExtensionProcessScript.sys.mjs");
     for (const policy of shared.WebExtensionPolicy?.getActiveExtensions() ?? []) {
-      if (!policy.temporarilyInstalled) continue;
+      if (policy.id !== __OWN_ADDON__) continue;
       const extension = ExtensionProcessScript.getExtensionChild(policy.id);
       for (const cache of ["staticScripts", "dynamicScripts", "anonStaticScripts", "anonDynamicScripts", "authorCSS", "userCSS"]) {
         try {

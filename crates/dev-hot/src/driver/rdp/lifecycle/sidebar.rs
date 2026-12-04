@@ -8,7 +8,7 @@ use crate::error::Result;
 /// The indexes of the windows whose sidebar is the temporary add-on's.
 const LIST_EXPRESSION: &str = r#"(() => {
   const extension = WebExtensionPolicy.getActiveExtensions()
-    .find(policy => policy.temporarilyInstalled)?.extension;
+    .find(policy => policy.id === __OWN_ADDON__)?.extension;
   if (!extension) return [];
   const { ExtensionCommon } = ChromeUtils.importESModule("resource://gre/modules/ExtensionCommon.sys.mjs");
   const id = `${ExtensionCommon.makeWidgetId(extension.id)}-sidebar-action`;
@@ -20,7 +20,7 @@ const LIST_EXPRESSION: &str = r#"(() => {
 /// new build has none.
 const REOPEN_EXPRESSION: &str = r#"(async () => {
   const extension = WebExtensionPolicy.getActiveExtensions()
-    .find(policy => policy.temporarilyInstalled)?.extension;
+    .find(policy => policy.id === __OWN_ADDON__)?.extension;
   if (!extension?.manifest.sidebar_action) return false;
   const { ExtensionCommon } = ChromeUtils.importESModule("resource://gre/modules/ExtensionCommon.sys.mjs");
   const id = `${ExtensionCommon.makeWidgetId(extension.id)}-sidebar-action`;

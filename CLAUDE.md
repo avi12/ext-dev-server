@@ -46,7 +46,6 @@ Never work in a copy or sibling directory of the repository. Parallel work happe
 4. Move each consuming extension's pin and commit `build: move to ext-dev-server vX.Y.Z`. No store deploys
 
 # Known gaps
-- Firefox: every lookup takes the first temporary add-on. Android's app outlives a session, so another project's add-on left in it can be picked instead (seen: a permission change reinstalled); force-stop Firefox between projects
 - Firefox: a required permission added live is persisted, and an Android profile still grants it in a later session whose manifest no longer asks
 - Firefox: a changed gecko id, `theme`, `theme_experiment` or `experiment_apis` reinstalls, and `__MSG_` text in the manifest and stylesheets stays until one
 - Chromium: many manifest keys are read only at load and reload (README table), and `runtime.getManifest()` stays old after a live apply. A removed command, a changed background `type` and an added or removed action were judged, not probed

@@ -9,7 +9,7 @@ use crate::error::Result;
 
 const REDRAW_EXPRESSION: &str = r#"(() => {
   const extension = WebExtensionPolicy.getActiveExtensions()
-    .find(policy => policy.temporarilyInstalled)?.extension;
+    .find(policy => policy.id === __OWN_ADDON__)?.extension;
   if (!extension) return false;
   const { apiManager } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs").ExtensionParent;
   const query = "?ext-dev=" + Date.now();

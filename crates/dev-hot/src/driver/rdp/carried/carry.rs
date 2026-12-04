@@ -61,7 +61,7 @@ const HOLDER: &str = r#"(() => {
     observe(subject) {
       const channel = subject.QueryInterface(Ci.nsIHttpChannel);
       const principal = channel.loadInfo.loadingPrincipal;
-      if (!principal?.addonPolicy?.temporarilyInstalled || channel.requestMethod !== "GET") return;
+      if (principal?.addonPolicy?.id !== __OWN_ADDON__ || channel.requestMethod !== "GET") return;
       const url = channel.URI.spec;
       const range = rangeOf(channel);
       if (!range || !patterns.some(pattern => pattern.test(url))) return;

@@ -13,7 +13,7 @@ use crate::extension::content_scripts::ContentScriptEntry;
 /// their path in the build. User scripts run in worlds of their own and are left out.
 const LIST_EXPRESSION: &str = r#"(() => {
   const extension = WebExtensionPolicy.getActiveExtensions()
-    .find(policy => policy.temporarilyInstalled)?.extension;
+    .find(policy => policy.id === __OWN_ADDON__)?.extension;
   if (!extension) return [];
   const root = extension.baseURI.spec;
   const files = urls => (urls ?? []).filter(url => url.startsWith(root)).map(url => url.slice(root.length).split("?")[0]);

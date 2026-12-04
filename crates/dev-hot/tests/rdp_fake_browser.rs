@@ -153,6 +153,7 @@ async fn the_extension_is_installed_as_a_temporary_add_on() -> Result<()> {
         &["root listAddons"],
         &PARENT_EVALUATION.repeat(AFTER_PAGES),
         &install,
+        &PARENT_EVALUATION,
         &["root listAddons"],
     ]
     .concat();
@@ -317,6 +318,10 @@ async fn a_reinstall_releases_the_page_world_copies_first_and_marks_the_tabs_aft
             "parent evaluateJSAsync",
             "root getRoot",
             "addons installTemporaryAddon",
+            // The installed add-on's id, kept in the browser
+            "root getProcess",
+            "process getTarget",
+            "parent evaluateJSAsync",
             // The pages the install left open
             "root listAddons",
             // The mark that keeps the refresh after the reload from adding a second copy
@@ -346,6 +351,7 @@ async fn the_add_ons_tabs_are_listed_before_an_install_and_opened_again_after() 
         &PARENT_EVALUATION,
         &PARENT_EVALUATION,
         &install,
+        &PARENT_EVALUATION,
         &PARENT_EVALUATION,
         &[REOPENED],
         &["root listAddons"],

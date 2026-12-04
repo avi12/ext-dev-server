@@ -18,7 +18,7 @@ use crate::error::Result;
 /// process, for the add-on to take back should the install fail and leave it running.
 const CLEAR_EXPRESSION: &str = r#"(async () => {
   const extension = WebExtensionPolicy.getActiveExtensions()
-    .find(policy => policy.temporarilyInstalled)?.extension;
+    .find(policy => policy.id === __OWN_ADDON__)?.extension;
   const { ExtensionMenus } = ChromeUtils.importESModule("resource://gre/modules/ExtensionMenus.sys.mjs");
   if (!extension) return [];
   let menus;
@@ -39,7 +39,7 @@ const CLEAR_EXPRESSION: &str = r#"(async () => {
 /// gets its own back instead.
 const HAS_MENUS_EXPRESSION: &str = r#"(() => {
   const extension = WebExtensionPolicy.getActiveExtensions()
-    .find(policy => policy.temporarilyInstalled)?.extension;
+    .find(policy => policy.id === __OWN_ADDON__)?.extension;
   const { ExtensionMenus } = ChromeUtils.importESModule("resource://gre/modules/ExtensionMenus.sys.mjs");
   const cleared = Cu.getGlobalForObject(Services)[Symbol.for("ext-dev-server.menus")];
   if (!extension) return false;

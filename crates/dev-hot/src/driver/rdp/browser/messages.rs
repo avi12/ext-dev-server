@@ -12,7 +12,7 @@ use crate::extension::refresh::PageRefresh;
 /// Rewrites the temporary add-on's messages with `__LOCALES__`, by `_locales` folder; `false`
 /// without such an add-on.
 const WRITE_EXPRESSION: &str = r#"(() => {
-  const policy = WebExtensionPolicy.getActiveExtensions().find(active => active.temporarilyInstalled);
+  const policy = WebExtensionPolicy.getActiveExtensions().find(active => active.id === __OWN_ADDON__);
   if (!policy?.extension?.localeData) return false;
   const locales = __LOCALES__;
   const rewrite = (target, tables) => {

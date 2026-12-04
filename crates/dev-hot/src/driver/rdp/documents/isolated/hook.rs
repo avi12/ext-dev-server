@@ -32,7 +32,7 @@ const SCRIPT: &str = r#"(() => {
   const original = (ExtensionContent[ORIGINAL] ??= ExtensionContent.getContext);
   ExtensionContent.getContext = (extension, window) => {
     const context = original.call(ExtensionContent, extension, window);
-    const isOwn = extension.policy?.temporarilyInstalled && !context.isExtensionPage;
+    const isOwn = extension.policy?.id === __OWN_ADDON__ && !context.isExtensionPage;
     if (isOwn && !prepared.has(context)) {
       prepared.add(context);
       try {

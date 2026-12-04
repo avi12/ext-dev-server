@@ -10,7 +10,7 @@ use crate::error::Result;
 /// Runs once in every content process: only privileged code can remove another sheet's rules.
 const REMOVE_EXPRESSION: &str = r#"(() => {
   const script = `
-    const addon = WebExtensionPolicy.getActiveExtensions().find(policy => policy.temporarilyInstalled);
+    const addon = WebExtensionPolicy.getActiveExtensions().find(policy => policy.id === __OWN_ADDON__);
     for (const window of addon ? Services.ww.getWindowEnumerator() : []) {
       for (const copy of window.document.querySelectorAll("style[data-ext-dev-style]")) {
         try {

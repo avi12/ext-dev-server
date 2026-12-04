@@ -6,6 +6,7 @@ use std::time::Duration;
 use serde_json::json;
 use tokio::time::timeout;
 
+use crate::driver::rdp::lifecycle::own_addon;
 use crate::driver::rdp::wire::connection::Connection;
 use crate::driver::rdp::wire::replies::{Installed, Root};
 use crate::driver::rdp::{RdpClient, ROOT_ACTOR};
@@ -50,6 +51,8 @@ impl RdpClient {
             other => other,
         })?;
         let installed: Installed = serde_json::from_value(reply)?;
-        Ok(installed.addon.id)
+        let id = installed.addon.id;
+        own_addon::remember(&connection, &id).await?;
+        Ok(id)
     }
 }

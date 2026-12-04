@@ -155,6 +155,8 @@ pub(in crate::driver::rdp) struct Processes {
 #[serde(rename_all = "camelCase")]
 pub(in crate::driver::rdp) struct Addon {
     #[serde(default)]
+    pub(in crate::driver::rdp) id: String,
+    #[serde(default)]
     pub(in crate::driver::rdp) actor: Option<String>,
     #[serde(default, rename = "temporarilyInstalled")]
     pub(in crate::driver::rdp) is_temporarily_installed: bool,

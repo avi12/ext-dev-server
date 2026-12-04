@@ -18,7 +18,7 @@ const APPLY_EXPRESSION: &str = r#"(async plan => {
   const changed = new Set(plan.changed);
   const redefaulted = new Set(plan.redefaulted);
   const extension = WebExtensionPolicy.getActiveExtensions()
-    .find(policy => policy.temporarilyInstalled)?.extension;
+    .find(policy => policy.id === __OWN_ADDON__)?.extension;
   if (!extension) throw new Error("the add-on is not running");
   const load = module => ChromeUtils.importESModule("resource://gre/modules/" + module + ".sys.mjs");
   const url = path => (path ? new URL(path, extension.baseURL).href : "");

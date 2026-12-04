@@ -22,7 +22,7 @@ use crate::extension::refresh::PageRefresh;
 /// background.
 const WAKE_EXPRESSION: &str = r"(async () => {
   const extension = WebExtensionPolicy.getActiveExtensions()
-    .find(policy => policy.temporarilyInstalled)?.extension;
+    .find(policy => policy.id === __OWN_ADDON__)?.extension;
   if (!extension?.manifest.background) return false;
   await extension.wakeupBackground?.();
   return true;
@@ -31,7 +31,7 @@ const WAKE_EXPRESSION: &str = r"(async () => {
 /// running, and answers its state then.
 const END_EXPRESSION: &str = r#"(async () => {
   const extension = WebExtensionPolicy.getActiveExtensions()
-    .find(policy => policy.temporarilyInstalled)?.extension;
+    .find(policy => policy.id === __OWN_ADDON__)?.extension;
   if (!extension) return null;
   if (extension.backgroundState !== "stopped") {
     await extension.terminateBackground({ ignoreDevToolsAttached: true, disableResetIdleForTest: true });
@@ -42,7 +42,7 @@ const END_EXPRESSION: &str = r#"(async () => {
 /// add-on's first background start.
 const FIRE_INSTALLED_EXPRESSION: &str = r#"(() => {
   const extension = WebExtensionPolicy.getActiveExtensions()
-    .find(policy => policy.temporarilyInstalled)?.extension;
+    .find(policy => policy.id === __OWN_ADDON__)?.extension;
   if (!extension) return false;
   const { startupReason, addonData } = extension;
   const { oldVersion } = addonData;

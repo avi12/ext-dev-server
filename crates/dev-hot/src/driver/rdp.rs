@@ -21,6 +21,7 @@ use self::carried::resume::Resume;
 use self::documents::addon::extension_origin;
 use self::documents::isolated::{Handover, Hooked};
 use self::documents::page_world::{hand_over, tab_console, top_frame};
+use self::lifecycle::own_addon::expanded;
 use self::wire::connection::Connection;
 pub use self::wire::packet::{encode_packet, PacketDecoder};
 use self::wire::replies::{
@@ -64,7 +65,8 @@ async fn evaluate(
     console: &ConsoleActor,
     expression: &str,
 ) -> Result<Evaluation> {
-    let evaluation = json!({ "to": console, "type": "evaluateJSAsync", "text": expression });
+    let evaluation =
+        json!({ "to": console, "type": "evaluateJSAsync", "text": expanded(expression) });
     evaluation_result(connection, evaluation).await
 }
 
@@ -78,7 +80,7 @@ async fn evaluate_awaited(
     let evaluation = json!({
         "to": console,
         "type": "evaluateJSAsync",
-        "text": expression,
+        "text": expanded(expression),
         "mapped": { "await": true },
     });
     evaluation_result(connection, evaluation).await

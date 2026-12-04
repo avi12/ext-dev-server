@@ -34,7 +34,7 @@ pub(in crate::driver::rdp) struct OwnTab {
 /// those.
 const LIST_EXPRESSION: &str = r#"(() => {
   const isOwn = uri => uri.scheme === "moz-extension"
-    && Boolean(WebExtensionPolicy.getByHostname(uri.host)?.temporarilyInstalled);
+    && WebExtensionPolicy.getByHostname(uri.host)?.id === __OWN_ADDON__;
   const found = [];
   const windows = [...Services.wm.getEnumerator("navigator:browser")];
   for (const [windowIndex, window] of windows.entries()) {
@@ -89,7 +89,7 @@ const REOPEN_EXPRESSION: &str = r#"(() => {
 /// app takes a moment to listen for a just installed add-on's requests.
 const CREATE_EXPRESSION: &str = r#"(async () => {
   const extension = WebExtensionPolicy.getActiveExtensions()
-    .find(policy => policy.temporarilyInstalled)?.extension;
+    .find(policy => policy.id === __OWN_ADDON__)?.extension;
   if (!extension) return false;
   const { GeckoViewTabBridge } = ChromeUtils.importESModule("resource://gre/modules/GeckoViewTab.sys.mjs");
   const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");

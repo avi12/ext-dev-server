@@ -9,7 +9,7 @@ use crate::error::Result;
 /// Reads again the enabled rulesets built as one of `__FILES__`; how many those were.
 const RELOAD_EXPRESSION: &str = r#"(async files => {
   const extension = WebExtensionPolicy.getActiveExtensions()
-    .find(policy => policy.temporarilyInstalled)?.extension;
+    .find(policy => policy.id === __OWN_ADDON__)?.extension;
   const resources = extension?.manifest.declarative_net_request?.rule_resources ?? [];
   const changed = resources
     .filter(resource => files.includes(resource.path.replace(extension.baseURI.spec, "").replace(/^\/+/, "")))

@@ -13,7 +13,7 @@ use crate::error::Result;
 const GRANT_EXPRESSION: &str = r#"(async () => {
   const manifest = __MANIFEST__;
   const extension = WebExtensionPolicy.getActiveExtensions()
-    .find(policy => policy.temporarilyInstalled)?.extension;
+    .find(policy => policy.id === __OWN_ADDON__)?.extension;
   if (!extension || manifest.manifest_version < 3) return [];
   const asked = new Set(extension.getManifestOrigins());
   const wanted = [

@@ -17,7 +17,7 @@ const LISTED_KEY: &str = "ext-dev-server.sandboxes";
 /// Answers the temporary add-on's content script frames in this process, as JSON.
 const LIST_EXPRESSION: &str = r#"(() => {
   const shared = Cu.getGlobalForObject(Services);
-  const policy = shared.WebExtensionPolicy?.getActiveExtensions().find(active => active.temporarilyInstalled);
+  const policy = shared.WebExtensionPolicy?.getActiveExtensions().find(active => active.id === __OWN_ADDON__);
   if (!policy) return "[]";
   const { ExtensionContent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionContent.sys.mjs");
   const describe = `(() => {

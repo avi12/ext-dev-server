@@ -18,7 +18,7 @@ use crate::error::Result;
 /// later instead of unheard.
 const HAND_OVER_EXPRESSION: &str = r#"(() => {
   const extension = WebExtensionPolicy.getActiveExtensions()
-    .find(policy => policy.temporarilyInstalled)?.extension;
+    .find(policy => policy.id === __OWN_ADDON__)?.extension;
   if (!extension) return false;
   const { Management } = ChromeUtils.importESModule("resource://gre/modules/Extension.sys.mjs");
   const { extensionStorageSession } = ChromeUtils.importESModule("resource://gre/modules/ExtensionStorage.sys.mjs");

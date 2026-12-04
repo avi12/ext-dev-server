@@ -7,6 +7,7 @@ use tokio::time::timeout;
 
 use crate::driver::rdp::browser::process_script::value_in_parent;
 use crate::driver::rdp::documents::page_world::tab_console;
+use crate::driver::rdp::lifecycle::own_addon::OWN_ADDON;
 use crate::driver::rdp::wire::connection::Connection;
 use crate::driver::rdp::wire::replies::{
     Actor, Addon, Addons, ConsoleActor, DocumentTarget, Header, TabActor, Tabs, TargetAvailable,
@@ -29,7 +30,7 @@ const EXTENSION_SCHEME: &str = "moz-extension://";
 /// the timer, as an event does, lets it outlast the connection.
 const BACKGROUND_EXPRESSION: &str = r#"(() => {
   const extension = WebExtensionPolicy.getActiveExtensions()
-    .find(policy => policy.temporarilyInstalled)?.extension;
+    .find(policy => policy.id === __OWN_ADDON__)?.extension;
   if (extension?.backgroundState !== "running") return null;
   extension.emit("background-script-reset-idle", { reason: "event" });
   return extension.baseURI.resolve(extension.manifest.background?.page ?? "_generated_background_page.html");
@@ -46,14 +47,22 @@ enum Reach {
     Tab(TabActor),
 }
 
-/// The temporarily installed add-on, the one the dev server installed, as `listAddons` lists it.
+/// The add-on the dev server installed, as `listAddons` lists it.
 async fn temporary_addon(connection: &Connection) -> Result<Option<Addon>> {
     let Addons { addons } = connection
         .query(json!({ "to": ROOT_ACTOR, "type": "listAddons" }))
         .await?;
-    Ok(addons
+    let mut temporary: Vec<Addon> = addons
         .into_iter()
-        .find(|addon| addon.is_temporarily_installed))
+        .filter(|addon| addon.is_temporarily_installed)
+        .collect();
+    // Another temporary one may be left from an earlier session
+    let is_ambiguous = temporary.len() > 1;
+    if is_ambiguous {
+        let own = value_in_parent(connection, OWN_ADDON).await?;
+        temporary.retain(|addon| own.as_str() == Some(addon.id.as_str()));
+    }
+    Ok(temporary.into_iter().next())
 }
 
 /// `moz-extension://<uuid>/` of an add-on.
