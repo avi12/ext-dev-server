@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
+use serde::Deserialize;
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
@@ -18,6 +19,7 @@ use tokio::time::Instant;
 
 use crate::driver::net::{loopback, until, within};
 use crate::driver::rdp::wire::packet::{encode_packet, PacketDecoder};
+use crate::driver::rdp::wire::replies::Header;
 use crate::driver::rdp::ROOT_ACTOR;
 use crate::error::{Error, Result};
 use crate::types::Port;
@@ -56,9 +58,16 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The actor a request goes to.
+#[derive(Deserialize)]
+struct Addressed<'packet> {
+    to: &'packet str,
+}
+
 /// A reply comes from the actor the request went to and, unlike an event, carries no type.
-fn is_reply_from(packet: &Value, actor: &Value) -> bool {
-    packet.get("from") == Some(actor) && packet.get("type").is_none()
+fn is_reply_from(packet: &Value, actor: &str) -> bool {
+    let header = Header::read(packet);
+    header.from == Some(actor) && header.kind.is_none()
 }
 
 fn file(inbox: &Mutex<Inbox>, packets: Vec<Value>) {
@@ -120,7 +129,7 @@ impl Connection {
             turns: Mutex::default(),
         };
         connection
-            .wait_for(|packet| packet.get("from").and_then(Value::as_str) == Some(ROOT_ACTOR))
+            .wait_for(|packet| Header::read(packet).from == Some(ROOT_ACTOR))
             .await?;
         Ok(connection)
     }
@@ -195,9 +204,8 @@ impl Connection {
         packet: Value,
     ) -> Result<Value> {
         let bytes = encode_packet(&packet)?;
-        let actor = packet.get("to").unwrap_or(&Value::Null);
-        let name = actor.as_str().unwrap_or_default().to_owned();
-        let turn = Arc::clone(locked(&self.turns).entry(name).or_default());
+        let Addressed { to: actor } = Addressed::deserialize(&packet)?;
+        let turn = Arc::clone(locked(&self.turns).entry(actor.to_owned()).or_default());
         let _turn = turn.lock().await;
         self.outgoing
             .send(bytes)

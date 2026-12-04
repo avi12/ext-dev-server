@@ -15,6 +15,7 @@ use crate::continuity::swap::SwapOrder;
 use crate::driver::ledger::{self, LEDGER_URL};
 use crate::driver::rdp::browser::process_script::{self, Hook, Moment};
 use crate::driver::rdp::wire::connection::Connection;
+use crate::driver::rdp::wire::replies::{ConsoleActor, TabActor};
 use crate::driver::rdp::wire::replies::{Tab, TabTarget, Tabs};
 use crate::driver::rdp::DROP_STYLE_COPIES;
 use crate::driver::rdp::{evaluate, ROOT_ACTOR};
@@ -83,8 +84,8 @@ pub(in crate::driver::rdp) async fn matching_tabs(
 /// The console of a tab's top frame.
 pub(in crate::driver::rdp) async fn tab_console(
     connection: &Connection,
-    tab: &str,
-) -> Result<String> {
+    tab: &TabActor,
+) -> Result<ConsoleActor> {
     let target: TabTarget = connection
         .query(json!({ "to": tab, "type": "getTarget" }))
         .await?;
@@ -95,7 +96,7 @@ pub(in crate::driver::rdp) async fn tab_console(
 /// throws leaves the next to run, as separate evaluations did. Nothing is sent for none.
 async fn evaluate_in_order(
     connection: &Connection,
-    console: &str,
+    console: &ConsoleActor,
     expressions: &[String],
 ) -> Result<()> {
     if expressions.is_empty() {
@@ -114,7 +115,7 @@ async fn evaluate_in_order(
 /// page-world files.
 async fn release_tab(
     connection: &Connection,
-    tab: &str,
+    tab: &TabActor,
     refresh: &PageRefresh,
     files: &BTreeSet<&str>,
 ) -> Result<()> {
@@ -197,7 +198,7 @@ pub(in crate::driver::rdp) async fn mark_installed(
 /// itself, which its ledger tells.
 async fn page_copies<'refresh>(
     connection: &Connection,
-    console: &str,
+    console: &ConsoleActor,
     refresh: &'refresh PageRefresh,
     url: &str,
 ) -> Result<Vec<&'refresh Script>> {
@@ -243,7 +244,7 @@ async fn page_copies<'refresh>(
 /// Releases the copies the page's ledger knows of each script, all of them or all but the new one.
 async fn release_old_copies(
     connection: &Connection,
-    console: &str,
+    console: &ConsoleActor,
     scripts: &[&Script],
     is_new_kept: bool,
 ) -> Result<()> {
@@ -260,7 +261,7 @@ async fn release_old_copies(
 /// Hands the page's own world of the tab at `url` its scripts as the project's swap settings say.
 pub(in crate::driver::rdp) async fn hand_over(
     connection: &Connection,
-    console: &str,
+    console: &ConsoleActor,
     refresh: &PageRefresh,
     url: &str,
 ) -> Result<()> {

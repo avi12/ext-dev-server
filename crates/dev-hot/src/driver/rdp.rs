@@ -25,7 +25,9 @@ use self::documents::content_sheets;
 use self::documents::page_world::{hand_over, matching_tabs, tab_console, top_frame};
 use self::wire::connection::Connection;
 pub use self::wire::packet::{encode_packet, PacketDecoder};
-use self::wire::replies::{Evaluation, EvaluationStarted, Tab, Tabs};
+use self::wire::replies::{
+    ConsoleActor, Evaluation, EvaluationStarted, Header, Tab, TabActor, Tabs,
+};
 use crate::continuity::swap::SwapSettings;
 use crate::driver::{BrowserDriver, PAGE_REFRESH_TIMEOUT};
 use crate::error::{Error, Result};
@@ -64,7 +66,11 @@ pub struct RdpClient {
 
 /// The result of `expression`: each evaluation replies at once with an id, and
 /// later with its result as an event.
-async fn evaluate(connection: &Connection, console: &str, expression: &str) -> Result<Evaluation> {
+async fn evaluate(
+    connection: &Connection,
+    console: &ConsoleActor,
+    expression: &str,
+) -> Result<Evaluation> {
     let evaluation = json!({ "to": console, "type": "evaluateJSAsync", "text": expression });
     evaluation_result(connection, evaluation).await
 }
@@ -73,7 +79,7 @@ async fn evaluate(connection: &Connection, console: &str, expression: &str) -> R
 /// does a top-level `await`, and answers how it settled.
 async fn evaluate_awaited(
     connection: &Connection,
-    console: &str,
+    console: &ConsoleActor,
     expression: &str,
 ) -> Result<Evaluation> {
     let evaluation = json!({
@@ -87,7 +93,11 @@ async fn evaluate_awaited(
 
 /// What `expression` resolves to in `console`, which hands an object back as a grip: the value
 /// crosses as JSON text instead.
-async fn evaluate_json(connection: &Connection, console: &str, expression: &str) -> Result<Value> {
+async fn evaluate_json(
+    connection: &Connection,
+    console: &ConsoleActor,
+    expression: &str,
+) -> Result<Value> {
     let text = format!("(async () => JSON.stringify(await ({expression})) ?? \"null\")()");
     let evaluated = evaluate_awaited(connection, console, &text)
         .await?
@@ -108,8 +118,8 @@ async fn evaluation_result(connection: &Connection, evaluation: Value) -> Result
 
 /// Whether `packet` is the event carrying the result of the evaluation `result_id`.
 fn is_result_of(packet: &Value, result_id: &str) -> bool {
-    let holds = |key, expected| packet.get(key).and_then(Value::as_str) == Some(expected);
-    holds("type", EVALUATION_RESULT_TYPE) && holds("resultID", result_id)
+    let header = Header::read(packet);
+    header.kind == Some(EVALUATION_RESULT_TYPE) && header.result_id == Some(result_id)
 }
 
 /// A tab's web console evaluates in the page's own context regardless of the page's CSP. Tells
@@ -117,7 +127,7 @@ fn is_result_of(packet: &Value, result_id: &str) -> bool {
 /// that is never swapped.
 async fn refresh_tab(
     connection: &Connection,
-    tab: &str,
+    tab: &TabActor,
     refresh: &PageRefresh,
     url: &str,
 ) -> Result<bool> {

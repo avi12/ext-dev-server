@@ -6,6 +6,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::driver::rdp::wire::connection::Connection;
+use crate::driver::rdp::wire::replies::ConsoleActor;
 use crate::driver::rdp::wire::replies::{Process, ProcessTarget};
 use crate::driver::rdp::{evaluate, evaluate_json, ROOT_ACTOR};
 use crate::error::Result;
@@ -103,7 +104,9 @@ struct HookConfig<'hook> {
 }
 
 /// The console of the browser's parent process.
-pub(in crate::driver::rdp) async fn parent_console(connection: &Connection) -> Result<String> {
+pub(in crate::driver::rdp) async fn parent_console(
+    connection: &Connection,
+) -> Result<ConsoleActor> {
     let process: Process = connection
         .query(json!({ "to": ROOT_ACTOR, "type": "getProcess", "id": PARENT_PROCESS_ID }))
         .await?;

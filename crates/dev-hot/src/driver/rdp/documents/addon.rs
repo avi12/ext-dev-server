@@ -9,7 +9,7 @@ use crate::driver::rdp::browser::process_script::value_in_parent;
 use crate::driver::rdp::documents::page_world::tab_console;
 use crate::driver::rdp::wire::connection::Connection;
 use crate::driver::rdp::wire::replies::{
-    Actor, Addon, Addons, DocumentTarget, Tabs, TargetAvailable,
+    Actor, Addon, Addons, ConsoleActor, DocumentTarget, Header, TabActor, Tabs, TargetAvailable,
 };
 use crate::driver::rdp::{evaluate, evaluate_json, ROOT_ACTOR};
 use crate::driver::PAGE_REFRESH_TIMEOUT;
@@ -36,8 +36,8 @@ const BACKGROUND_EXPRESSION: &str = r#"(() => {
 
 /// Where an extension page is reached: its own console, or a tab whose console is yet to be asked.
 enum Reach {
-    Console(String),
-    Tab(String),
+    Console(ConsoleActor),
+    Tab(TabActor),
 }
 
 /// The temporarily installed add-on, the one the dev server installed, as `listAddons` lists it.
@@ -77,8 +77,7 @@ async fn documents(connection: &Connection, addon: &Addon) -> Result<Vec<Documen
     let watching =
         json!({ "to": watcher.actor, "type": "watchTargets", "targetType": FRAME_TARGETS });
     connection.request(watching).await?;
-    let is_announcement =
-        |packet: &Value| packet.get("type").and_then(Value::as_str) == Some(TARGET_AVAILABLE_TYPE);
+    let is_announcement = |packet: &Value| Header::read(packet).kind == Some(TARGET_AVAILABLE_TYPE);
     let announced = std::iter::from_fn(|| connection.received(is_announcement));
     Ok(announced
         .filter_map(|packet| serde_json::from_value::<TargetAvailable>(packet).ok())
@@ -98,7 +97,7 @@ async fn running_background(connection: &Connection) -> Result<Option<String>> {
 /// of another of its documents, and a sleeping one is not attached to.
 pub(in crate::driver::rdp) async fn background_console(
     connection: &Connection,
-) -> Result<Option<String>> {
+) -> Result<Option<ConsoleActor>> {
     let Some(addon) = temporary_addon(connection).await? else {
         return Ok(None);
     };
@@ -113,7 +112,9 @@ pub(in crate::driver::rdp) async fn background_console(
 }
 
 /// The console of the background page, or, while it sleeps, of another of the add-on's pages.
-pub(in crate::driver::rdp) async fn any_console(connection: &Connection) -> Result<Option<String>> {
+pub(in crate::driver::rdp) async fn any_console(
+    connection: &Connection,
+) -> Result<Option<ConsoleActor>> {
     let Some(addon) = temporary_addon(connection).await? else {
         return Ok(None);
     };
@@ -141,7 +142,7 @@ pub(in crate::driver::rdp) async fn evaluate_in_addon(
 /// Swaps the changed components into a page that runs its hot bundle; tells whether each one took.
 async fn swap_components(
     connection: &Connection,
-    console: &str,
+    console: &ConsoleActor,
     expressions: &[String],
 ) -> Result<bool> {
     for expression in expressions {

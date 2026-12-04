@@ -13,6 +13,7 @@ use tokio::time::Instant;
 use crate::continuity::resume::{Cache, Ranged};
 use crate::driver::rdp::browser::process_script::parent_console;
 use crate::driver::rdp::wire::connection::Connection;
+use crate::driver::rdp::wire::replies::ConsoleActor;
 use crate::driver::rdp::wire::replies::{Evaluation, EvaluationStarted};
 use crate::driver::rdp::{evaluate, is_result_of};
 use crate::error::{Error, Result};
@@ -128,7 +129,7 @@ async fn evaluate_in_parent(port: Port, expression: &str) -> Result<()> {
 }
 
 /// The next request held, however long it takes to come.
-async fn next_held(connection: &Connection, console: &str) -> Result<Held> {
+async fn next_held(connection: &Connection, console: &ConsoleActor) -> Result<Held> {
     let evaluation = json!({
         "to": console,
         "type": "evaluateJSAsync",

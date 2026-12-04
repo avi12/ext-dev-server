@@ -1,10 +1,38 @@
 //! The shapes of what Firefox answers, parsed where it arrives so the rest of the driver works
 //! with types rather than picking JSON apart. Only the fields the driver reads are named.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::{Error, Result};
+
+/// What every packet is told apart by, borrowed from it. A reply carries no type.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub(in crate::driver::rdp) struct Header<'packet> {
+    pub(in crate::driver::rdp) from: Option<&'packet str>,
+    #[serde(rename = "type")]
+    pub(in crate::driver::rdp) kind: Option<&'packet str>,
+    #[serde(rename = "resultID")]
+    pub(in crate::driver::rdp) result_id: Option<&'packet str>,
+}
+
+impl<'packet> Header<'packet> {
+    /// The header of `packet`; one that is no object has none.
+    pub(in crate::driver::rdp) fn read(packet: &'packet Value) -> Self {
+        Self::deserialize(packet).unwrap_or_default()
+    }
+}
+
+/// The actor of an open tab.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(transparent)]
+pub(in crate::driver::rdp) struct TabActor(String);
+
+/// The actor of a web console, which evaluates in the context it belongs to.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(transparent)]
+pub(in crate::driver::rdp) struct ConsoleActor(String);
 
 /// The result of one console evaluation.
 #[derive(Debug, Default, Deserialize)]
@@ -59,7 +87,7 @@ pub(in crate::driver::rdp) struct Root {
 /// An open tab, as `listTabs` lists it.
 #[derive(Debug, Deserialize)]
 pub(in crate::driver::rdp) struct Tab {
-    pub(in crate::driver::rdp) actor: String,
+    pub(in crate::driver::rdp) actor: TabActor,
     #[serde(default)]
     pub(in crate::driver::rdp) url: String,
 }
@@ -74,7 +102,7 @@ pub(in crate::driver::rdp) struct Tabs {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::driver::rdp) struct ConsoleHolder {
-    pub(in crate::driver::rdp) console_actor: String,
+    pub(in crate::driver::rdp) console_actor: ConsoleActor,
 }
 
 /// `getTarget` of a tab: its top frame.
@@ -125,7 +153,7 @@ pub(in crate::driver::rdp) struct Addons {
 #[serde(rename_all = "camelCase")]
 pub(in crate::driver::rdp) struct DocumentTarget {
     pub(in crate::driver::rdp) url: String,
-    pub(in crate::driver::rdp) console_actor: String,
+    pub(in crate::driver::rdp) console_actor: ConsoleActor,
 }
 
 /// The watcher's `target-available-form` event.
