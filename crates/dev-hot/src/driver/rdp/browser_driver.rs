@@ -7,7 +7,7 @@ use futures_util::future::join_all;
 use serde_json::Value;
 use tokio::time::timeout;
 
-use crate::driver::rdp::browser::{caches, icons, messages, rulesets};
+use crate::driver::rdp::browser::{caches, icons, manifest, messages, rulesets};
 use crate::driver::rdp::documents::addon::{self, any_console, evaluate_in_addon};
 use crate::driver::rdp::documents::page_world::matching_tabs;
 use crate::driver::rdp::documents::{content_sheets, registered};
@@ -17,6 +17,7 @@ use crate::driver::rdp::{evaluate_awaited, refresh_tab, RdpClient};
 use crate::driver::{BrowserDriver, PAGE_REFRESH_TIMEOUT};
 use crate::error::Result;
 use crate::extension::content_scripts::ContentScriptEntry;
+use crate::extension::manifest_change::firefox;
 use crate::extension::pages::hot::ServedScripts;
 use crate::extension::pages::PagePlan;
 use crate::extension::refresh::PageRefresh;
@@ -69,6 +70,20 @@ impl BrowserDriver for RdpClient {
         };
         let reply = evaluate_awaited(&connection, &console, probe).await?;
         Ok(reply.is_true())
+    }
+
+    async fn apply_manifest(&self, loaded: &Value, built: &PageRefresh) -> Result<bool> {
+        let Some(keys) = firefox::plan(loaded, &built.manifest) else {
+            return Ok(false);
+        };
+        // A device's copy is the one its add-on reads
+        self.publish_build().await?;
+        let connection = Connection::open(self.port).await?;
+        let applied = manifest::apply(&connection, &keys).await?;
+        if applied.is_api_changed {
+            self.restart_background(built).await?;
+        }
+        Ok(true)
     }
 
     async fn redraw_icon(&self) -> Result<bool> {
