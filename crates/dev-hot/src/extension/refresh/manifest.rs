@@ -28,6 +28,21 @@ const REPORTED_ONLY_KEYS: [&str; 1] = ["current_locale"];
 /// Starts a manifest string the browser reports in the user's language.
 const LOCALIZED_PREFIX: &str = "__MSG_";
 
+/// The keys read from the manifest a [`PageRefresh`] keeps as it is, borrowed from it.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(super) struct ManifestView<'manifest> {
+    pub(super) default_locale: Option<&'manifest str>,
+    #[serde(borrow)]
+    pub(super) chrome_url_overrides: Option<UrlOverrides<'manifest>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(super) struct UrlOverrides<'manifest> {
+    pub(super) newtab: Option<&'manifest str>,
+}
+
 #[derive(Deserialize)]
 pub(super) struct Manifest {
     #[serde(default)]

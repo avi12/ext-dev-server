@@ -3,13 +3,14 @@
 //! relayed only once it has loaded and still has no world of the extension's: a frame never runs
 //! both the browser's copy and a relayed one.
 
+use crate::driver::cdp::protocol::ObjectReply;
 use futures_util::future::join_all;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use serde_json::{json, Value};
+use serde_json::json;
 use tokio::time::sleep;
 
 use crate::driver::cdp::supervisor::{reconcile, Shared};
@@ -43,8 +44,7 @@ async fn is_settled(shared: &Shared, session: &str, page: u64) -> bool {
     let Ok(reply) = shared.call(session, "Runtime.evaluate", parameters).await else {
         return true;
     };
-    let state = reply.pointer("/result/value").and_then(Value::as_str);
-    state.is_none_or(|state| state == COMPLETE)
+    ObjectReply::value::<String>(reply).is_none_or(|state| state == COMPLETE)
 }
 
 async fn settle_all(shared: &Shared, documents: &[(String, u64)]) {

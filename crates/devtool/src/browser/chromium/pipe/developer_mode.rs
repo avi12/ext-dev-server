@@ -2,11 +2,12 @@
 //! extension while it is off, and it protects the preference: a value written into the profile's
 //! files is reset.
 
+use dev_hot::driver::cdp::protocol::{CreatedTarget, ObjectReply};
 use std::thread::sleep;
 use std::time::Duration;
 
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::json;
 
 use crate::browser::chromium::pipe::Conversation;
 use crate::error::{Error, Result};
@@ -21,12 +22,6 @@ const RETRY_DELAY: Duration = Duration::from_millis(100);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Created {
-    target_id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Attached {
     session_id: String,
 }
@@ -37,7 +32,7 @@ impl Conversation {
     pub(super) fn open_extensions_page(&mut self) -> Result<String> {
         let parameters = json!({ "url": EXTENSIONS_URL, "background": true });
         let created = self.create_target(parameters)?;
-        Ok(serde_json::from_value::<Created>(created)?.target_id)
+        Ok(serde_json::from_value::<CreatedTarget>(created)?.target_id)
     }
 
     pub(super) fn enable_developer_mode(&mut self, target_id: &str) -> Result<()> {
@@ -52,8 +47,7 @@ impl Conversation {
             });
             // The page may still be navigating, which fails the evaluation
             let evaluated = self.call(Some(&session_id), "Runtime.evaluate", parameters);
-            let is_enabled = evaluated
-                .is_ok_and(|reply| reply.pointer("/result/value") == Some(&Value::Bool(true)));
+            let is_enabled = evaluated.ok().and_then(ObjectReply::value).unwrap_or(false);
             if is_enabled {
                 return Ok(());
             }

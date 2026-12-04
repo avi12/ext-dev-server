@@ -5,6 +5,7 @@
 //! active - never simply the last one attached. A worker that was already starting when the dev
 //! server joined has no `chrome` yet either, so it is asked again until it says which it is.
 
+use crate::driver::cdp::protocol::ObjectReply;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -34,11 +35,8 @@ enum Phase {
 
 impl Phase {
     /// The phase in the reply to [`PHASE_CHECK`]; a worker that can't tell yet is starting.
-    fn from_reply(reply: &Value) -> Self {
-        reply
-            .pointer("/result/value")
-            .and_then(|value| Self::deserialize(value).ok())
-            .unwrap_or(Self::Starting)
+    fn from_reply(reply: Value) -> Self {
+        ObjectReply::value(reply).unwrap_or(Self::Starting)
     }
 }
 
@@ -65,7 +63,7 @@ async fn settled_phase(shared: &Shared, session: &str) -> Result<Phase> {
     loop {
         let parameters = json!({ "expression": PHASE_CHECK, "returnByValue": true });
         let reply = shared.call(session, "Runtime.evaluate", parameters).await?;
-        let phase = Phase::from_reply(&reply);
+        let phase = Phase::from_reply(reply);
         let is_starting = phase == Phase::Starting;
         if !is_starting {
             return Ok(phase);
@@ -143,10 +141,10 @@ mod tests {
 
     #[test]
     fn a_worker_that_cannot_tell_yet_is_starting() {
-        let answered = |value: &str| Phase::from_reply(&json!({ "result": { "value": value } }));
+        let answered = |value: &str| Phase::from_reply(json!({ "result": { "value": value } }));
         assert_eq!(answered("active"), Phase::Active);
         assert_eq!(answered("redundant"), Phase::Redundant);
         assert_eq!(answered("starting"), Phase::Starting);
-        assert_eq!(Phase::from_reply(&json!({ "result": {} })), Phase::Starting);
+        assert_eq!(Phase::from_reply(json!({ "result": {} })), Phase::Starting);
     }
 }

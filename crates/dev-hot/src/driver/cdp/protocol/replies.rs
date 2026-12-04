@@ -1,5 +1,6 @@
 //! What a target sends back: replies, events and the frames and contexts they describe.
 
+use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -58,6 +59,14 @@ pub struct ObjectReply {
     pub result: RemoteObject,
     /// What the evaluation threw.
     pub exception_details: Option<Value>,
+}
+
+impl ObjectReply {
+    /// The value handed back by value, when it is a `T`.
+    pub fn value<T: DeserializeOwned>(reply: Value) -> Option<T> {
+        let reply: Self = serde_json::from_value(reply).ok()?;
+        serde_json::from_value(reply.result.value?).ok()
+    }
 }
 
 /// A target as `Target.getTargets` and the target events describe it.

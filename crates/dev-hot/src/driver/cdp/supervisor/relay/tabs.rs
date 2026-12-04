@@ -4,7 +4,7 @@
 //! apart by the order they are asked for in, each taking an id no other has taken.
 
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::json;
 
 use crate::driver::cdp::access::http;
 use crate::driver::cdp::access::target::CdpTarget;
@@ -39,6 +39,13 @@ fn page_session(shared: &Shared, session: &str) -> String {
     current.to_owned()
 }
 
+/// What `Browser.getWindowForTarget` answers.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WindowForTarget {
+    window_id: i64,
+}
+
 /// The browser window `target_id` is in.
 async fn window_of(shared: &Shared, target_id: &str) -> Option<i64> {
     let reply = shared
@@ -50,7 +57,8 @@ async fn window_of(shared: &Shared, target_id: &str) -> Option<i64> {
         )
         .await
         .ok()?;
-    reply.get("windowId").and_then(Value::as_i64)
+    let window: WindowForTarget = serde_json::from_value(reply).ok()?;
+    Some(window.window_id)
 }
 
 async fn look_up(shared: &Shared, page: &str) -> Option<i64> {

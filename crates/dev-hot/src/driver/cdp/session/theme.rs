@@ -1,6 +1,7 @@
 //! What the dev server asks the browser about a theme: taking a build, the colors it paints with,
 //! and what a relaunch needs from the browser it replaces.
 
+use crate::driver::cdp::protocol::CreatedTarget;
 use std::path::Path;
 
 use serde_json::{json, Value};
@@ -44,11 +45,8 @@ impl CdpClient {
         let parameters = json!({ "url": COLORS_ADDRESS, "background": true });
         let created = browser.call(Method::TargetCreateTarget, &parameters).await;
         browser.close().await;
-        let id = created?
-            .get("targetId")
-            .and_then(Value::as_str)
-            .map(|id| TargetId(id.to_owned()))
-            .ok_or_else(|| Error::Protocol("the browser opened no page".to_owned()))?;
+        let created: CreatedTarget = serde_json::from_value(created?)?;
+        let id = TargetId(created.target_id);
         let stylesheet = self.stylesheet_in(&id).await;
         http::get(&self.endpoint, &format!("{CLOSE_PATH}{id}")).await?;
         stylesheet

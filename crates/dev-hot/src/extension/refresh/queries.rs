@@ -1,6 +1,7 @@
 //! What a built file is to the extension, and which pages a change to it touches.
 
-use serde_json::Value;
+use crate::extension::refresh::manifest::ManifestView;
+use serde::Deserialize;
 
 use crate::extension::content_scripts::{is_pattern_match, FrameUrl};
 use crate::extension::refresh::{assets, PageRefresh, Stamps, MANIFEST_FILE};
@@ -128,9 +129,8 @@ impl PageRefresh {
 
     /// The page the extension shows in place of the browser's new tab, if any.
     pub fn new_tab_page(&self) -> Option<&str> {
-        self.manifest
-            .pointer("/chrome_url_overrides/newtab")
-            .and_then(Value::as_str)
+        let overrides = ManifestView::deserialize(&self.manifest).ok()?;
+        overrides.chrome_url_overrides?.newtab
     }
 
     /// Whether the content scripts run on `url`.

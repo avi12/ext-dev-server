@@ -4,6 +4,7 @@
 //! with no background at all). Never terminated and replaced instead: a worker whose script was
 //! terminated runs no timer again.
 
+use crate::driver::cdp::protocol::ScriptSource;
 use std::sync::Arc;
 
 use serde_json::json;
@@ -28,8 +29,8 @@ async fn newer_source(
         .call(session, "Debugger.getScriptSource", parameters)
         .await
         .ok()?;
-    let running = reply.get("scriptSource")?.as_str()?;
-    (!is_same_source(&latest, running)).then_some(latest)
+    let running: ScriptSource = serde_json::from_value(reply).ok()?;
+    (!is_same_source(&latest, &running.script_source)).then_some(latest)
 }
 
 /// Whether the starting background `file` is stale and the extension is to reload for it. Asked

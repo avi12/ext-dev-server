@@ -7,14 +7,33 @@ use serde_json::{json, Value};
 use crate::driver::cdp::supervisor::Relay;
 use crate::error::{Error, Result};
 
-/// The requests that carry messages and ports to the background, handed to it as they are.
-const MESSAGING_KINDS: [&str; 5] = [
-    "message",
-    "connect",
-    "portMessage",
-    "portDisconnect",
-    "tabAnswer",
-];
+/// The requests that carry messages and ports to the background.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum MessagingKind {
+    /// `runtime.sendMessage`.
+    Message,
+    Connect,
+    PortMessage,
+    PortDisconnect,
+    TabAnswer,
+}
+
+/// One messaging request: what it is, the id its answer carries, and the whole of it as it came,
+/// handed to the background untouched.
+#[derive(Debug, PartialEq)]
+pub(super) struct Messaging {
+    pub(super) kind: MessagingKind,
+    pub(super) id: Option<u64>,
+    pub(super) payload: Value,
+}
+
+/// The fields of a messaging request the dev server itself reads.
+#[derive(Deserialize)]
+struct MessagingHeader {
+    kind: MessagingKind,
+    id: Option<u64>,
+}
 
 /// Whether `path` names an extension API member: dot-separated identifiers, nothing else, since it
 /// is written into the background's code.
@@ -44,19 +63,19 @@ pub(super) enum Request {
     Listen { path: String },
     /// A message, a port's traffic, or an answer to a message the background sent the tab.
     #[serde(skip_deserializing)]
-    Messaging(Value),
+    Messaging(Messaging),
 }
 
 impl Request {
     /// Reads a request, refusing a path that isn't an API member.
     pub(super) fn parse(payload: &str) -> Result<Self> {
         let value: Value = serde_json::from_str(payload)?;
-        let kind = value
-            .get("kind")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        if MESSAGING_KINDS.contains(&kind) {
-            return Ok(Self::Messaging(value));
+        if let Ok(MessagingHeader { kind, id }) = MessagingHeader::deserialize(&value) {
+            return Ok(Self::Messaging(Messaging {
+                kind,
+                id,
+                payload: value,
+            }));
         }
         let request: Self = serde_json::from_value(value)?;
         let path = match &request {

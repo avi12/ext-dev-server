@@ -2,6 +2,8 @@
 //! that can't reach the extension, and the check that the running extension has the build's
 //! messages.
 
+use crate::extension::refresh::manifest::ManifestView;
+use serde::Deserialize;
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -86,7 +88,9 @@ impl PageRefresh {
 
     /// The manifest's `default_locale`.
     pub fn default_locale(&self) -> Option<&str> {
-        self.manifest.get("default_locale").and_then(Value::as_str)
+        ManifestView::deserialize(&self.manifest)
+            .ok()?
+            .default_locale
     }
 
     /// Evaluates, in a world that reaches the extension, to `null` without one, else to the
