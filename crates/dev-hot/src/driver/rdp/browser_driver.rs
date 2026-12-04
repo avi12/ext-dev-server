@@ -10,7 +10,7 @@ use tokio::time::timeout;
 use crate::driver::rdp::browser::{caches, icons, manifest, messages, rulesets};
 use crate::driver::rdp::documents::addon::{self, any_console, evaluate_in_addon};
 use crate::driver::rdp::documents::page_world::matching_tabs;
-use crate::driver::rdp::documents::{content_sheets, registered};
+use crate::driver::rdp::documents::{content_sheets, ran, registered};
 use crate::driver::rdp::wire::connection::Connection;
 use crate::driver::rdp::wire::replies::Tab;
 use crate::driver::rdp::{evaluate_awaited, refresh_tab, RdpClient};
@@ -36,6 +36,11 @@ impl BrowserDriver for RdpClient {
     async fn reload_rulesets(&self, changed: &[String]) -> Result<()> {
         let connection = Connection::open(self.port).await?;
         rulesets::reload(&connection, changed).await
+    }
+
+    async fn swap_ran_files(&self, _refresh: &PageRefresh, changed: &[String]) -> Result<usize> {
+        let connection = Connection::open(self.port).await?;
+        ran::repeat(&connection, changed).await
     }
 
     async fn write_messages(&self, refresh: &PageRefresh) -> Result<()> {

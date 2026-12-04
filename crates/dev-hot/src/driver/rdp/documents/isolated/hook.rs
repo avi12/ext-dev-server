@@ -14,6 +14,8 @@ use crate::extension::content_scripts::World;
 use crate::extension::refresh::PageRefresh;
 
 const HOOK_NAME: &str = "isolated-hook";
+/// What a content process keeps the on-request executions under.
+pub(in crate::driver::rdp) const EXECUTED_KEY: &str = "ext-dev-server.executed";
 /// The global of a content script's sandbox that holds the scripts it was given.
 pub(super) const MARKS_KEY: &str = "ext-dev-server.isolated-marks";
 
@@ -41,6 +43,24 @@ const SCRIPT: &str = r#"(() => {
       }
     }
     return context;
+  };
+  // What the add-on runs or inserts on request, kept so a rebuilt file can be run there again
+  const EXECUTE = Symbol.for("ext-dev-server.handleActorExecute");
+  const shared = Cu.getGlobalForObject(Services);
+  const executed = (shared[Symbol.for("__EXECUTED__")] ??= new Map());
+  const execute = (ExtensionContent[EXECUTE] ??= ExtensionContent.handleActorExecute);
+  ExtensionContent.handleActorExecute = (request, ...rest) => {
+    const { cssPaths = [], removeCSS } = request.options;
+    const key = JSON.stringify([request.windows, request.options.jsExecuteScriptSources, cssPaths]);
+    if (removeCSS) {
+      // A stylesheet the dev server inserted again stands under a newer address
+      const standing = executed.get(key)?.standing;
+      if (standing) request = { ...request, options: { ...request.options, cssPaths: standing } };
+      executed.delete(key);
+    } else {
+      executed.set(key, { request });
+    }
+    return execute.call(ExtensionContent, request, ...rest);
   };
 })()"#;
 
@@ -78,6 +98,8 @@ pub(super) async fn load(connection: &Connection, refresh: &PageRefresh) -> Resu
         mark: mark_expression(&marks_of(refresh))?,
         ledger_url: LEDGER_URL,
     })?;
-    let script = SCRIPT.replace("__CONFIG__", &config);
+    let script = SCRIPT
+        .replace("__EXECUTED__", EXECUTED_KEY)
+        .replace("__CONFIG__", &config);
     process_script::load_script(connection, HOOK_NAME, &script).await
 }

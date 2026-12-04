@@ -6,6 +6,8 @@
 mod hook;
 mod processes;
 
+pub(in crate::driver::rdp) use self::hook::EXECUTED_KEY;
+
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures_util::future::join_all;
