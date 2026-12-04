@@ -21,7 +21,9 @@ use crate::snapshot::{fingerprint, relative_name, snapshot};
 pub(super) fn without_writes(mut swap: Arc<SwapSettings>, browser: Browser) -> Arc<SwapSettings> {
     let is_written = swap.in_place.should_apply_locales && !browser.is_firefox();
     if is_written {
-        tracing::warn!("applying locales writes into the build, so it is off with --extension");
+        tracing::warn!(
+            "applying locales writes into the build, so it is off with --extension <folder>"
+        );
         Arc::make_mut(&mut swap).in_place.should_apply_locales = false;
     }
     swap

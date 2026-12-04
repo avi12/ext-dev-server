@@ -7,6 +7,7 @@
 mod assets;
 mod background;
 mod locales;
+mod localized;
 mod manifest;
 mod marks;
 mod queries;
@@ -96,6 +97,9 @@ pub struct PageRefresh {
     pub messages: Arc<Value>,
     /// The static rulesets as built, when the project has rebuilt ones applied in place.
     pub rulesets: Vec<Ruleset>,
+    /// Statements that have a world's `chrome.i18n` answer from this build, once its messages
+    /// differ from the loaded ones.
+    pub message_override: Option<Arc<str>>,
     /// The marks a document is handed, kept once worked out.
     pub stamps: Stamps,
 }
@@ -211,7 +215,7 @@ impl PageRefresh {
         self.entries = entries;
         self.matches.sort();
         self.matches.dedup();
-        self.style_expression = style_expression(&self.style_sheets)?;
+        self.style_expression = style_expression(&self.style_sheets, None)?;
         Ok(())
     }
 

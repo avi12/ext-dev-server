@@ -218,6 +218,15 @@ impl PagePlan {
         self.updates.iter().find(|update| update.file == file)
     }
 
+    /// Runs `statements` after each planned page's stylesheets are swapped.
+    pub fn append_to_style_swaps(&mut self, statements: &str) {
+        for update in &mut self.updates {
+            if !update.style_expression.is_empty() {
+                update.style_expression = format!("{};{statements}", update.style_expression);
+            }
+        }
+    }
+
     /// Whether no page was touched.
     pub fn is_empty(&self) -> bool {
         self.updates.is_empty()

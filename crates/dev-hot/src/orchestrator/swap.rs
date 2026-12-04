@@ -164,6 +164,10 @@ pub(super) async fn swap_build<D: BrowserDriver>(
         .pages
         .plan(&pass.build.refresh, &changed, pass.sources)
         .await;
+    // Swapped stylesheets are followed by the adopted ones that resolve their messages
+    if let Some(override_of_i18n) = &pass.build.refresh.message_override {
+        plan.append_to_style_swaps(override_of_i18n);
+    }
     if let Some(messages) = &messages {
         let expression = messages.page_expression();
         running

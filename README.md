@@ -197,16 +197,24 @@ On Firefox the web console reaches the top frame's page world only, where the le
 
 ### Messages and rulesets without a reload
 
+<<<<<<< HEAD
 Chromium reads `_locales` and static `declarativeNetRequest` rulesets only as it loads the extension, so a change to either reloads it. A project can have them applied to the running one instead. Firefox, desktop and Android, always takes both in natively, with no setting: its message tables are rewritten in every process (content scripts and the background are then swapped and run again, pages refreshed), and each enabled ruleset with a rebuilt file is read again. What Firefox resolved itself, `__MSG_` in the manifest and in stylesheets, keeps its text until the add-on is reinstalled.
+=======
+The browser reads `_locales` and static `declarativeNetRequest` rulesets only as it loads the extension. Rebuilt messages are applied to the running one all the same; a rebuilt ruleset reloads the extension unless the project asks for it too:
+>>>>>>> 319d1fe (feat(swap): apply rebuilt locales in place by default, browser-localized text included)
 
 ```toml
 [swap]
-apply-without-reload = ["locales", "rulesets"]  # either or both; none by default
+apply-without-reload = ["locales", "rulesets"]  # ["locales"] by default; [] reloads for both
 ```
 
+<<<<<<< HEAD
 On Chromium:
 
 - **`locales`**: `chrome.i18n.getMessage` of the background, the extension's pages and the content scripts answers from the rebuilt messages. The background and content scripts are swapped with them and every open extension page takes the change as its `[pages]` setting says (reload, `hot` in place, or closed when `keep-alive`). Pages opened later load a `devserver-i18n.js` the server writes into the dev build and adds ahead of each page's first script, so it is off with `--extension`. What the browser resolved itself keeps its text until the extension reloads: `__MSG_` in the manifest (name, action title...) and in stylesheets
+=======
+- **`locales`**: `chrome.i18n.getMessage` of the background, the extension's pages and (Chromium) the content scripts answers from the rebuilt messages. The background and content scripts are swapped with them and every open extension page takes the change as its `[pages]` setting says (reload, `hot` in place, or closed when `keep-alive`). `__MSG_` in content and page stylesheets follows too. The toolbar button's title, the sidebar's (Firefox) and command descriptions (Firefox) are set again where they still show what the manifest gave them, and a menu created again takes its new title. Pages opened later load a `devserver-i18n.js` the server writes into the dev build and adds ahead of each page's first script, so it is off with `--extension <folder>`, and Android pages opened later show the loaded messages. Until the extension reloads, the browser's own pages keep the loaded `name` and `description` (and on Chromium command descriptions, which no API sets), and Firefox's content scripts the loaded messages
+>>>>>>> 319d1fe (feat(swap): apply rebuilt locales in place by default, browser-localized text included)
 - **`rulesets`**: the background (with the permission the extension already has) disables each changed ruleset that is enabled and adds its rules as session rules, ids from 1000000000 up. So `getEnabledRulesets` no longer lists it, the rules count against the session rule limit and obey its restrictions, and an extension that enables it again itself gets the old rules back. A ruleset that is disabled waits for a reload. Whatever reloads the extension reads the rebuilt files natively, and the stand-ins are taken out first. With `--attach`, quitting your browser while they stand in leaves the ruleset disabled until the extension is reloaded
 
 ### Keeping long-running jobs alive
@@ -291,9 +299,15 @@ The app's own profile is used, nothing is cloned. For the session the server set
 | Extension pages (popup, options, side panel...) | Stylesheets swapped in place, otherwise reloaded in place keeping the scroll position, or `hot` | Open tabs and popups: stylesheets swapped, reloaded, or `hot`; tabs a reinstall closes are opened again, and a popup it leaves open (Android) is reloaded |
 | User scripts (files) | Registered again and swapped into the open pages that ran them | Documents loaded from then on run the new file; no reinstall |
 | Files read on request: images, fonts, JSON, wasm and other data, `web_accessible_resources` ones included | No reload; the pages' caches are emptied, so the next request reads the new file | No reinstall; the image cache is emptied |
+<<<<<<< HEAD
 | Files the browser takes in at load (`_locales`, DNR rulesets and anything else the manifest names outside `web_accessible_resources`) or a script imports | Reloads the extension; `_locales` and rulesets can be [applied without it](#messages-and-rulesets-without-a-reload) | No reinstall: the caches are emptied, `_locales` and rulesets [taken in](#messages-and-rulesets-without-a-reload) |
 | Manifest keys a running extension never reads (version, description, `minimum_chrome_version`, `update_url`...) | Nothing to do | Nothing to do |
 | [Manifest changes the browser takes live](#manifest-changes-without-a-reload) | Applied to the running extension | Applied to the loaded add-on |
+=======
+| `_locales` | [Applied without a reload](#messages-and-rulesets-without-a-reload) | Applied without a reinstall |
+| Files the browser takes in at load (DNR rulesets and anything else the manifest names outside `web_accessible_resources`) or a script imports | Reloads the extension; rulesets can be [applied without it](#messages-and-rulesets-without-a-reload) | Reinstalls the add-on; the same can be applied without it |
+| Manifest keys the browser never reads (version, description...) | Nothing to do | Nothing to do |
+>>>>>>> 319d1fe (feat(swap): apply rebuilt locales in place by default, browser-localized text included)
 | Any other manifest change | Reloads the extension; open tabs are relinked | Reinstalls the add-on |
 
 An element already showing a changed image keeps the old one until its page asks for it again (a reload, or a new element). A script no entry, page or `injected-scripts` names still reloads the extension on Chromium; Firefox empties its script caches instead. Only a manifest change reinstalls a Firefox add-on. Sandbox pages (the manifest's `sandbox` key: Chromium, and Firefox 154 or later) take stylesheet swaps like any extension page.

@@ -1,7 +1,8 @@
-//! What the browser reads only as it loads the extension, applied to the running one when the
-//! project asks (`SwapSettings`): rebuilt messages are written into the browser's own tables where
-//! it can, else they stand in for `chrome.i18n.getMessage`, and rebuilt static rulesets stand in
-//! as session rules. A reload takes both in natively, so they are undone before one.
+//! What the browser reads only as it loads the extension, applied to the running one as the
+//! project has it (`SwapSettings`): rebuilt messages are written into the browser's own tables
+//! where it can, else they stand in for `chrome.i18n.getMessage` and what the browser localized,
+//! and rebuilt static rulesets stand in as session rules. A reload takes both in natively, so they
+//! are undone before one.
 
 mod pages;
 
@@ -78,7 +79,7 @@ impl Overlay {
         }
         let is_changed = self.messages != build.refresh.messages;
         self.is_overriding_messages |= is_changed;
-        self.messages = Arc::clone(&build.refresh.messages);
+        let previous = std::mem::replace(&mut self.messages, Arc::clone(&build.refresh.messages));
         if is_writable {
             return is_changed.then(|| {
                 rerun_for_messages(build);
@@ -88,7 +89,7 @@ impl Overlay {
         if !self.is_overriding_messages {
             return None;
         }
-        let expression = match build.refresh.message_override_expression() {
+        let expression = match build.refresh.message_override_expression(&previous) {
             Ok(expression) => expression,
             Err(error) => {
                 tracing::warn!("the rebuilt messages were not applied: {error}");
@@ -98,6 +99,7 @@ impl Overlay {
         build
             .refresh
             .prepend_to_extension_scripts(&format!("{expression};"));
+        build.refresh.set_message_override(&expression);
         if let Err(error) = write_page_messages(&build.refresh, &expression) {
             tracing::warn!("pages opened from now on show the loaded messages: {error}");
         }
@@ -200,6 +202,7 @@ fn rerun_for_messages(build: &mut Build) {
     let files: Vec<String> = scripts
         .map(|script| script.file.clone())
         .chain(refresh.background_files.iter().cloned())
+        .chain(refresh.localized_content_sheets().map(str::to_owned))
         .collect();
     let isolated = refresh.isolated_scripts.iter();
     refresh

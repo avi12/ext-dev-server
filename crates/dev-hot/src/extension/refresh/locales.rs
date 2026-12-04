@@ -95,12 +95,15 @@ impl PageRefresh {
     /// Statements on one line that have `chrome.i18n.getMessage` of the extension context they run
     /// in answer from this build's messages, which the browser read only as it loaded the
     /// extension; as an expression they answer `"ok"`.
-    pub fn message_override_expression(&self) -> Result<String> {
+    pub fn message_override_expression(&self, previous: &Value) -> Result<String> {
+        let previous = serde_json::to_string(previous)?;
         let locales = serde_json::to_string(self.locales())?;
         let default_locale = serde_json::to_string(&self.default_locale())?;
         let factory = I18N_FACTORY.replace('\n', " ");
+        let previous = format!("{factory}({previous}, {default_locale}, chosen, api.runtime.id)");
+        let localized = self.localized_statements(&previous)?;
         Ok(format!(
-            r#"(() => {{ const api = globalThis.chrome; if (!api?.runtime?.id || !api.i18n) return "ok"; const current = api.i18n.getMessage("@@ui_locale") || api.runtime.getManifest().current_locale; const built = {factory}({locales}, {default_locale}, current?.replace("-", "_"), api.runtime.id); for (const i18n of [api.i18n, globalThis.browser?.i18n]) {{ if (i18n) i18n.getMessage = built.getMessage; }} return "ok"; }})()"#
+            r#"(() => {{ const api = globalThis.chrome; if (!api?.runtime?.id || !api.i18n) return "ok"; const current = api.i18n.getMessage("@@ui_locale") || api.runtime.getManifest().current_locale; const chosen = current?.replace("-", "_"); const built = {factory}({locales}, {default_locale}, chosen, api.runtime.id); for (const i18n of [api.i18n, globalThis.browser?.i18n]) {{ if (i18n) i18n.getMessage = built.getMessage; }} {localized} return "ok"; }})()"#
         ))
     }
 

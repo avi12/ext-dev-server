@@ -4,6 +4,7 @@
 use std::sync::{Arc, OnceLock};
 
 use crate::error::Result;
+use crate::extension::refresh::localized::{is_localized, LOCALIZE_FUNCTION};
 use crate::extension::refresh::script::{hash_of, Script};
 use crate::extension::refresh::PageRefresh;
 
@@ -16,7 +17,9 @@ const DEV_BUILD_ATTRIBUTE: &str = "data-ext-dev-build";
 /// with its file and replaced in place on the next rebuild.
 pub(super) fn style_expression<'sheet>(
     style_sheets: impl IntoIterator<Item = &'sheet (String, Arc<str>)>,
+    page_messages: Option<&str>,
 ) -> Result<String> {
+    let page_messages = page_messages.unwrap_or("null");
     let sheets: Vec<(&str, &str)> = style_sheets
         .into_iter()
         .map(|(file, text)| (file.as_str(), &**text))
@@ -24,11 +27,12 @@ pub(super) fn style_expression<'sheet>(
     let sheets = serde_json::to_string(&sheets)?;
     Ok(format!(
         r#"(() => {{
+  const messages = {page_messages};
   for (const [file, text] of {sheets}) {{
     const selector = 'style[{DEV_STYLE_ATTRIBUTE}="' + CSS.escape(file) + '"]';
     const elStyle = document.querySelector(selector) ?? document.documentElement.appendChild(document.createElement("style"));
     elStyle.setAttribute("{DEV_STYLE_ATTRIBUTE}", file);
-    elStyle.textContent = text;
+    elStyle.textContent = {LOCALIZE_FUNCTION}(text, messages);
   }}
 }})()"#
     ))
@@ -53,11 +57,21 @@ impl Eq for Stamps {}
 impl PageRefresh {
     /// Puts the stylesheets of `files` in place.
     pub fn style_expression_for(&self, files: &[&str]) -> Result<String> {
-        let chosen = self
+        let chosen: Vec<&(String, Arc<str>)> = self
             .style_sheets
             .iter()
-            .filter(|(file, _)| files.contains(&file.as_str()));
-        style_expression(chosen)
+            .filter(|(file, _)| files.contains(&file.as_str()))
+            .collect();
+        let is_naming_messages = chosen.iter().any(|(_, text)| is_localized(text));
+        let page_messages = is_naming_messages
+            .then(|| self.page_messages_expression())
+            .transpose()?;
+        let styles = style_expression(chosen, page_messages.as_deref())?;
+        // The world may not have run a script that carries the override
+        Ok(match &self.message_override {
+            Some(override_of_i18n) if is_naming_messages => format!("{override_of_i18n};{styles}"),
+            _ => styles,
+        })
     }
 
     /// Identifies what a document was handed.

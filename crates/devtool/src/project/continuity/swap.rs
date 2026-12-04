@@ -18,9 +18,9 @@ const DEFAULT_RESTORED_GLOBALS: [&str; 5] = [
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum LoadedOnce {
-    /// `_locales`: `chrome.i18n.getMessage` answers from the build, while what the browser
-    /// resolved as it loaded the extension (`__MSG_` in the manifest and stylesheets) waits for a
-    /// reload.
+    /// `_locales`: `chrome.i18n.getMessage`, `__MSG_` in stylesheets and the button and sidebar
+    /// titles answer from the build, while the name and description the browser shows of the
+    /// extension itself wait for a reload.
     Locales,
     /// Static `declarativeNetRequest` rulesets: the extension's background disables each changed
     /// one and adds its rules as session rules.
@@ -58,7 +58,7 @@ pub struct SwapConfig {
     /// Globals of the page's own world restored when the copy that overwrote them is released.
     pub restore_globals: Vec<String>,
     /// What the browser reads only as it loads the extension, applied to the running one all the
-    /// same instead of reloading it.
+    /// same instead of reloading it. Locales by default; an empty list reloads for both.
     pub apply_without_reload: Vec<LoadedOnce>,
 }
 
@@ -74,7 +74,7 @@ impl Default for SwapConfig {
             should_fire_installed_event: true,
             injected_scripts: Vec::new(),
             restore_globals: DEFAULT_RESTORED_GLOBALS.map(str::to_owned).to_vec(),
-            apply_without_reload: Vec::new(),
+            apply_without_reload: vec![LoadedOnce::Locales],
         }
     }
 }
@@ -112,6 +112,7 @@ mod tests {
         assert_eq!(settings.order, SwapOrder::OldFirst);
         assert!(!settings.is_ledger_kept());
         assert!(!settings.is_installed_event_skipped);
+        assert!(settings.in_place.should_apply_locales && !settings.in_place.should_apply_rulesets);
         assert_eq!(settings.restored_globals, DEFAULT_RESTORED_GLOBALS);
     }
 

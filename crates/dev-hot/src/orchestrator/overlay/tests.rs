@@ -35,11 +35,13 @@ fn refresh_with(message: &str) -> PageRefresh {
 }
 
 fn build_of(message: &str) -> Build {
-    Build {
-        changed_files: Vec::new(),
+    let mut build = Build {
+        changed_files: vec!["devserver-i18n.js".to_owned()],
         removed_files: Vec::new(),
         refresh: refresh_with(message),
-    }
+    };
+    forget_own_files(&mut build);
+    build
 }
 
 #[test]
