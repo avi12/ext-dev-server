@@ -1,7 +1,9 @@
 //! Telling which of the browser's tabs a relayed world is in, without touching anything the page
-//! can see: a frame in a process of its own belongs to the tab of the page above it, and a tab is
-//! told among the background's by its address, title and window. Tabs alike in all three are told
-//! apart by the order they are asked for in, each taking an id no other has taken.
+//! can see. A tab whose frames were linked when a reload came is already known by the id the
+//! extension told (`carry::identities`). Otherwise a frame in a process of its own belongs to the
+//! tab of the page above it, and a tab is told among the background's by its address, title and
+//! window; the protocol names no tab id, so tabs alike in all three that were never linked are
+//! told apart only by the order they are asked for in, each taking an id no other has taken.
 
 use serde::Deserialize;
 use serde_json::json;
@@ -101,6 +103,12 @@ async fn look_up(shared: &Shared, page: &str) -> Option<i64> {
         );
     }
     alike.first().copied()
+}
+
+/// Records the tab id the extension itself told of the frame of `session`.
+pub(in crate::driver::cdp::supervisor) fn remember_tab(shared: &Shared, session: &str, id: i64) {
+    let page = page_session(shared, session);
+    shared.state().tab_ids.insert(page, id);
 }
 
 /// The browser's id of the tab the frame of `session` is in, asked once per tab.

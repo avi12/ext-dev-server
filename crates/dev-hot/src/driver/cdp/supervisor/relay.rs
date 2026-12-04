@@ -32,7 +32,7 @@ use self::requests::{
     answer_expression, call_expression, emit_expression, listen_expression, Relayed, Request,
 };
 pub(super) use self::shim::{page_messaging, page_shim, worker_prelude, ShimConfig};
-pub(super) use self::tabs::tab_of;
+pub(super) use self::tabs::{remember_tab, tab_of};
 
 /// What a relayed world calls with its requests.
 pub(super) const PAGE_BINDING: &str = "__devRelay";

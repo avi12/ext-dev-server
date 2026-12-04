@@ -95,7 +95,11 @@ async fn start_relayed(
     let binding = json!({ "name": PAGE_BINDING, "executionContextId": context_id });
     shared.call(session, "Runtime.addBinding", binding).await?;
     // Told before the world joins the relays, so a world never goes without its tab
-    let tab_id = tab.tab_id(shared).await;
+    let identity = shared.state().frames.get(&frame.frame_id).copied();
+    let tab_id = match identity {
+        Some(identity) => Some(identity.tab_id),
+        None => tab.tab_id(shared).await,
+    };
     {
         let mut state = shared.state();
         // The browser hands back the world of the same name an earlier run made, which was stopped
@@ -105,6 +109,7 @@ async fn start_relayed(
             frame_id: frame.frame_id.clone(),
             context_id,
             tab_id,
+            extension_frame: identity.map(|identity| identity.frame_id),
             is_top: frame.is_top,
         });
     }

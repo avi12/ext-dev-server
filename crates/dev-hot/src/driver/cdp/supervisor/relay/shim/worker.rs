@@ -74,10 +74,10 @@ pub(super) const WORKER_MESSAGING: &str = r#"(dispatch => {
       hasListeners: () => set.size > 0
     };
   };
-  const senderOf = async ({ tab, isTop, url }) => {
+  const senderOf = async ({ tab, isTop, frame, url }) => {
     const sender = { id: api.runtime.id, url, origin: new URL(url).origin };
     const details = tab == null ? undefined : await api.tabs?.get(tab).catch(() => undefined);
-    if (details) Object.assign(sender, { tab: details, frameId: isTop ? 0 : undefined });
+    if (details) Object.assign(sender, { tab: details, frameId: frame ?? (isTop ? 0 : undefined) });
     return sender;
   };
   const ports = new Map();

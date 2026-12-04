@@ -7,6 +7,9 @@ use serde_json::{json, Value};
 use crate::driver::cdp::supervisor::Relay;
 use crate::error::{Error, Result};
 
+/// The frame id every tab's top frame has.
+const TOP_FRAME: i64 = 0;
+
 /// The requests that carry messages and ports to the background.
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -114,6 +117,7 @@ pub(super) fn inbound_expression(request: &Value, relay: &Relay) -> Result<Strin
         fields.insert("relay".to_owned(), json!(relay.key()));
         fields.insert("tab".to_owned(), json!(relay.tab_id));
         fields.insert("isTop".to_owned(), json!(relay.is_top));
+        fields.insert("frame".to_owned(), json!(relay.extension_frame));
     }
     Ok(format!(
         "__devRelayInbound({})",
@@ -147,7 +151,7 @@ pub(super) fn answer_expression(
 }
 
 /// An event the background relays: to every relayed world, or to one (`relay`), or to the
-/// relayed worlds of one tab (`tab`, its top frame alone with `frame_id` 0).
+/// relayed worlds of one tab (`tab`, one frame of it alone with `frame_id`).
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Relayed {
@@ -171,7 +175,14 @@ impl Relayed {
         let Some(tab) = self.tab else {
             return true;
         };
-        let is_frame = self.frame_id != Some(0) || relay.is_top;
+        // A frame whose id was never learned takes what is meant for any frame but the top one
+        let is_frame = match self.frame_id {
+            None => true,
+            Some(TOP_FRAME) => relay.is_top,
+            Some(frame) => relay
+                .extension_frame
+                .map_or(!relay.is_top, |known| known == frame),
+        };
         relay.tab_id == Some(tab) && is_frame
     }
 }
@@ -215,6 +226,7 @@ mod tests {
 
     const CONTEXT: u64 = 3;
     const TAB: i64 = 9;
+    const FRAME: i64 = 5;
 
     #[test]
     fn messaging_requests_pass_through_and_events_find_their_worlds() -> Result<()> {
@@ -225,6 +237,7 @@ mod tests {
             frame_id: "f".to_owned(),
             context_id: CONTEXT,
             tab_id: Some(TAB),
+            extension_frame: Some(FRAME),
             is_top: false,
         };
         let event = |text: &str| serde_json::from_str::<Relayed>(text);
@@ -232,6 +245,8 @@ mod tests {
         assert!(!event(r#"{"path":"__port","relay":"s/4"}"#)?.is_for(&relay));
         assert!(event(r#"{"path":"__tabMessage","tab":9}"#)?.is_for(&relay));
         assert!(!event(r#"{"path":"__tabMessage","tab":9,"frameId":0}"#)?.is_for(&relay));
+        assert!(event(r#"{"path":"__tabMessage","tab":9,"frameId":5}"#)?.is_for(&relay));
+        assert!(!event(r#"{"path":"__tabMessage","tab":9,"frameId":4}"#)?.is_for(&relay));
         assert!(event(r#"{"path":"runtime.onInstalled"}"#)?.is_for(&relay));
         let inbound = inbound_expression(&json!({"kind": "message"}), &relay)?;
         assert!(inbound.contains(r#""relay":"s/3""#) && inbound.contains(r#""tab":9"#));

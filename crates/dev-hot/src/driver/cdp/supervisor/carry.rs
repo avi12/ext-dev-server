@@ -1,13 +1,18 @@
 //! What Chromium drops when it reloads the extension, saved from the one being replaced and put
 //! back into the one that replaces it: `storage.session` (before the new background's first
-//! statement), the state its APIs list (`continuity::state`), and its open tabs and side panels
-//! (`pages`).
+//! statement), the state its APIs list (`continuity::state`), its open tabs and side panels
+//! (`pages`), and what it calls each linked frame, which a relayed world can't be told afterwards
+//! (`identities`).
 
+mod identities;
 mod pages;
+
+use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 use tokio::time::sleep;
 
+pub(super) use self::identities::FrameIdentity;
 use self::pages::OpenPages;
 use crate::continuity::state::{RuntimeState, SAVE_EXPRESSION, SETTLE_TIME};
 use crate::driver::cdp::supervisor::relay::{self, extension_pages};
@@ -71,12 +76,13 @@ async fn read<T: serde::de::DeserializeOwned>(
     }
 }
 
-/// The context to save from: the background, or with none one of the extension's open pages.
-async fn source(shared: &Shared) -> Option<String> {
+/// The context to save from: the background, or with none one of the extension's open pages, and
+/// whether it is the background.
+async fn source(shared: &Shared) -> Option<(String, bool)> {
     let has_background = shared.state().background.is_some();
     if has_background {
         return match relay::worker(shared).await {
-            Ok(session) => Some(session),
+            Ok(session) => Some((session, true)),
             Err(error) => {
                 tracing::warn!("nothing is carried over the reload: {error}");
                 None
@@ -84,16 +90,16 @@ async fn source(shared: &Shared) -> Option<String> {
         };
     }
     let pages = extension_pages(shared).await.unwrap_or_default();
-    pages.into_iter().next()
+    pages.into_iter().next().map(|session| (session, false))
 }
 
 /// Saves what a reload is about to drop, from the stale background at `old` when given.
 pub(super) async fn save(shared: &Shared, old: Option<String>) {
     let found = match old {
-        Some(session) => Some(session),
+        Some(session) => Some((session, true)),
         None => source(shared).await,
     };
-    let Some(session) = found else {
+    let Some((session, is_background)) = found else {
         return;
     };
     let items: Option<Map<String, Value>> =
@@ -105,7 +111,14 @@ pub(super) async fn save(shared: &Shared, old: Option<String>) {
         tracing::warn!("the extension's open pages are not brought back: {error}");
         OpenPages::default()
     });
+    // Last, since it holds back the old background's message listeners
+    let frames = if is_background {
+        identities::learn(shared, &session).await
+    } else {
+        HashMap::new()
+    };
     let mut state = shared.state();
+    state.frames.extend(frames);
     state.carried = Carried {
         session: items.clone(),
         fallback_session: items,

@@ -280,6 +280,7 @@ Chromium drops the extension's runtime state and closes its pages as it reloads 
 - `storage.session` is there before the new background's first statement. Alarms (at their next time), `scripting` and `userScripts` registrations and world configurations, `declarativeNetRequest` session rules and the rulesets switched on or off at runtime are put back a second after the new background is up, where it hasn't made them itself, so anything the new build removed on purpose comes back until the browser is restarted
 - The extension's own tabs (a popup page opened in one among them) are opened again in their windows and places, pinned and active as they were. A window of nothing else keeps one on the new tab page, which is navigated back
 - Open side panels are opened again, a tab's own with its path. The toolbar popup is not: it closes whenever you look away
+- Relayed content scripts keep the tab id and frame id they had, so `sender.frameId` is right in subframes and `tabs.sendMessage` with a `frameId` reaches that frame. For this, just before the reload each linked content script sends the old background one message, which its own listeners don't see (an open extension page's `runtime.onMessage` does)
 
 A reload the server doesn't make (the extensions page, the extension's own `chrome.runtime.reload`) keeps none of this.
 

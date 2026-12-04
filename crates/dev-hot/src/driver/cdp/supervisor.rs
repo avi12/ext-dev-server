@@ -34,7 +34,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
 
-use self::carry::Carried;
+use self::carry::{Carried, FrameIdentity};
 pub(super) use self::hold::hold;
 pub use self::hold::LoadHold;
 use self::wire::connection::{Connection, Event};
@@ -75,6 +75,8 @@ pub(super) struct Relay {
     pub(super) context_id: u64,
     /// The browser's id of its tab, when it could be told.
     pub(super) tab_id: Option<i64>,
+    /// The extension's own id of the frame, when it was learned while the frame was linked.
+    pub(super) extension_frame: Option<i64>,
     /// Whether it is its tab's top frame.
     pub(super) is_top: bool,
 }
@@ -112,6 +114,9 @@ struct State {
     parents: HashMap<String, String>,
     /// The browser's tab id of each page session, once a relayed world asked for it.
     tab_ids: HashMap<String, i64>,
+    /// What the extension calls each frame, by the browser's frame id, as learned before a reload
+    /// cut it off.
+    frames: HashMap<String, FrameIdentity>,
     /// What the last reload dropped, until it is put back.
     carried: Carried,
     /// The events relayed worlds listen to.

@@ -137,6 +137,14 @@ impl<'expression> Evaluate<'expression> {
         }
     }
 
+    /// The same evaluation in one context rather than the session's default.
+    pub(in crate::driver::cdp::supervisor) const fn in_context(self, context_id: u64) -> Self {
+        Self {
+            context_id: Some(context_id),
+            ..self
+        }
+    }
+
     /// The same evaluation as the user's act.
     pub(in crate::driver::cdp::supervisor) const fn by_user(self) -> Self {
         Self {
