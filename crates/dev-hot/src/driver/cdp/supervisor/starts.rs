@@ -6,6 +6,7 @@
 //! background has the extension loaded again instead (`stale`).
 
 pub(super) mod stale;
+pub(super) mod styles;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;

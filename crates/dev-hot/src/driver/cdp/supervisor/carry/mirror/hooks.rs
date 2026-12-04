@@ -46,6 +46,25 @@ const HOOKS: &str = r#"(() => {
       };
     }
   }
+  // The files an insertion names and the documents it reached, so a rebuilt file can be inserted
+  // there again
+  const scripting = api?.scripting;
+  for (const [name, kind] of [["insertCSS", "inserted"], ["removeCSS", "removed"]]) {
+    const original = scripting?.[name];
+    if (typeof original !== "function") continue;
+    scripting[name] = function (injection, ...rest) {
+      const outcome = original.call(this, injection, ...rest);
+      if (!injection?.files) return outcome;
+      const { target, files, origin } = injection;
+      const tell = async () => {
+        const reached = kind === "inserted" ? await scripting.executeScript({ target, func: () => 0 }) : [];
+        send({ kind, insertion: { tabId: target.tabId, documentIds: reached.map(({ documentId }) => documentId), files, origin } });
+      };
+      if (outcome?.then) outcome.then(tell, () => {}).catch(() => {});
+      else setTimeout(() => tell().catch(() => {}));
+      return outcome;
+    };
+  }
   api?.alarms?.onAlarm.addListener(own(() => refresh()));
   const session = api?.storage?.session;
   session?.onChanged.addListener(own(changes => {

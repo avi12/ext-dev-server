@@ -37,6 +37,14 @@ pub enum Command {
         /// Where the value goes.
         reply: oneshot::Sender<Result<Value>>,
     },
+    /// Answer with the statement that inserts again the stylesheet files among these that the
+    /// extension inserted.
+    Renewal {
+        /// The changed files.
+        changed: Vec<String>,
+        /// Where the statement goes.
+        reply: oneshot::Sender<Option<String>>,
+    },
     /// Evaluate an expression on the browser's extensions page, and answer with its value.
     OnExtensionsPage {
         /// The expression, whose promise is waited on.
@@ -119,6 +127,14 @@ pub(super) fn on_command(shared: &Arc<Shared>, command: Command) {
                 let value = outcome.and_then(|evaluated| evaluated.map_err(Error::Protocol));
                 reply.send(value).ok();
             });
+        }
+        Command::Renewal { changed, reply } => {
+            let renewal = shared.state().mirror.insertions.renewal(&changed);
+            let renewal = renewal.unwrap_or_else(|error| {
+                tracing::warn!("the inserted stylesheets stay as they were: {error}");
+                None
+            });
+            reply.send(renewal).ok();
         }
         Command::OnExtensionsPage { expression, reply } => {
             let shared = Arc::clone(shared);

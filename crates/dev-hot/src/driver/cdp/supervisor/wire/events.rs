@@ -11,11 +11,14 @@ use crate::driver::cdp::supervisor::wire::protocol::{
     AttachedToTarget, BindingCalled, DetachedFromTarget, Paused, ATTACHED_EVENT, BINDING_EVENT,
     DETACHED_EVENT, PAUSED_EVENT, REQUEST_PAUSED_EVENT,
 };
+use crate::driver::cdp::supervisor::starts::styles;
 use crate::driver::cdp::supervisor::{relay, requests::intercept, starts, worker, Shared};
 use crate::driver::ledger;
 use crate::error::Result;
 use crate::extension::refresh::PageRefresh;
 
+/// A document committed in a frame.
+const NAVIGATED_EVENT: &str = "Page.frameNavigated";
 const PAGE_TARGET: &str = "page";
 const FRAME_TARGET: &str = "iframe";
 const WORKER_TARGET: &str = "service_worker";
@@ -207,6 +210,11 @@ pub(in crate::driver::cdp::supervisor) fn on_event(
         TARGET_DESTROYED_EVENT => {
             mirror::on_target_gone(shared, &serde_json::from_value(parameters)?);
         }
+        NAVIGATED_EVENT => styles::on_navigated(
+            shared,
+            session.unwrap_or_default(),
+            serde_json::from_value(parameters)?,
+        ),
         STOPPED_EVENT => on_stopped(shared, &session.unwrap_or_default()),
         RESTARTED_EVENT => shared.notify(
             &session.unwrap_or_default(),

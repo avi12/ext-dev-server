@@ -194,6 +194,9 @@ impl Shared {
     /// Starts or stops pausing before the scripts of one session.
     fn instrument(&self, session: &str, is_on: bool) {
         if is_on {
+            // Tells of each document that commits, for the stylesheets the browser gives it; a
+            // worker has no such agent and says so
+            self.notify(session, "Page.enable", &json!({}));
             self.notify(session, "Debugger.enable", &json!({}));
             // Pausing before mapped scripts alone spares a page's other scripts, but never
             // pauses a build that ships no source maps

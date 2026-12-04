@@ -56,6 +56,23 @@ impl CdpClient {
     }
 }
 
+impl CdpClient {
+    /// Inserts again the stylesheet files among `changed` that the extension inserted; returns how
+    /// many documents that was.
+    async fn renew_inserted_sheets(&self, changed: Vec<String>) -> Result<usize> {
+        if changed.is_empty() {
+            return Ok(0);
+        }
+        let (reply, renewal) = oneshot::channel();
+        self.tell(Command::Renewal { changed, reply });
+        let Ok(Some(renewal)) = renewal.await else {
+            return Ok(0);
+        };
+        let renewed = self.evaluate_in_background(&renewal).await?;
+        Ok(renewed.map(serde_json::from_value).transpose()?.unwrap_or_default())
+    }
+}
+
 impl BrowserDriver for CdpClient {
     fn is_extension_reachable(&self) -> bool {
         true
@@ -249,8 +266,16 @@ impl BrowserDriver for CdpClient {
         self.read_user_script_files().await
     }
 
-    async fn swap_ran_scripts(&self, refresh: &PageRefresh, changed: &[String]) -> Result<usize> {
-        self.swap_ran_copies(refresh, changed).await
+    async fn swap_ran_files(&self, refresh: &PageRefresh, changed: &[String]) -> Result<usize> {
+        let (sheets, scripts): (Vec<String>, Vec<String>) = changed
+            .iter()
+            .cloned()
+            .partition(|file| file.ends_with(".css"));
+        let renewed = self.renew_inserted_sheets(sheets).await?;
+        if scripts.is_empty() {
+            return Ok(renewed);
+        }
+        Ok(renewed + self.swap_ran_copies(refresh, &scripts).await?)
     }
 
     async fn release(&self) -> usize {

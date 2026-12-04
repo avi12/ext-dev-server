@@ -5,6 +5,7 @@
 //! one woken from sleep keeps its id.
 
 mod hooks;
+pub(in crate::driver::cdp::supervisor) mod sheets;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -47,6 +48,14 @@ enum Report {
     },
     /// A tab moved or was pinned.
     Tabs,
+    /// Stylesheet files were inserted into documents.
+    Inserted {
+        insertion: sheets::Insertion,
+    },
+    /// Stylesheet files were taken out of documents.
+    Removed {
+        insertion: sheets::Insertion,
+    },
 }
 
 /// The target a `Target.targetCreated` or `targetInfoChanged` event is about.
@@ -79,6 +88,8 @@ pub(in crate::driver::cdp::supervisor) struct Mirror {
     jobs: Option<Value>,
     pages: OpenPages,
     offscreen: Option<OffscreenDocument>,
+    /// The stylesheet files the extension inserted.
+    pub(in crate::driver::cdp::supervisor) insertions: sheets::Insertions,
     /// The extension's open documents, by target id, with their addresses.
     documents: HashMap<String, String>,
     /// The background's target id.
@@ -157,6 +168,8 @@ pub(in crate::driver::cdp::supervisor) fn on_report(
         Report::Runtime { state } => shared.state().mirror.runtime = Some(state),
         Report::Jobs { saved } => shared.state().mirror.jobs = Some(saved),
         Report::Tabs => read_open_later(shared, OPENED_SETTLE),
+        Report::Inserted { insertion } => shared.state().mirror.insertions.add(insertion),
+        Report::Removed { insertion } => shared.state().mirror.insertions.remove(&insertion),
     }
     Ok(())
 }
