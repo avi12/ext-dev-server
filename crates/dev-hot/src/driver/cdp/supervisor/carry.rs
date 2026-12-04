@@ -1,10 +1,12 @@
 //! What Chromium drops when it reloads the extension, saved from the one being replaced and put
-//! back into the one that replaces it: `storage.session` (before the new background's first
-//! statement), the state its APIs list (`continuity::state`), its open tabs and side panels
-//! (`pages`), and what it calls each linked frame, which a relayed world can't be told afterwards
-//! (`identities`).
+//! back into the one that replaces it: `storage.session` and the alarms (before the new
+//! background's first statement), the rest of the state its APIs list (`continuity::state`), its
+//! open tabs, side panels and popup (`pages`), its offscreen document (`offscreen`), and what it
+//! calls each linked frame, which a relayed world can't be told afterwards (`identities`). A
+//! reload the dev server didn't make is carried from what was reported until then (`mirror`).
 
 mod identities;
+pub(super) mod mirror;
 mod offscreen;
 mod pages;
 
@@ -20,7 +22,7 @@ use crate::continuity::state::{RuntimeState, SAVE_EXPRESSION, SETTLE_TIME};
 use crate::driver::cdp::supervisor::relay::{self, extension_pages};
 use crate::driver::cdp::supervisor::wire::protocol::Evaluate;
 use crate::driver::cdp::supervisor::Shared;
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 /// The session storage of the context it runs in.
 const SAVE_SESSION: &str =
@@ -29,7 +31,7 @@ const SAVE_SESSION: &str =
 const SESSION_PRELUDE: &str = ";globalThis.chrome?.storage?.session?.set(__ITEMS__); \
      globalThis.__devSessionCarried = true;";
 /// Sets what of `__ITEMS__` the new background is missing, when no prelude handed them over.
-const RESTORE_SESSION: &str = r"(async () => {
+pub(super) const RESTORE_SESSION: &str = r"(async () => {
   const session = globalThis.chrome?.storage?.session;
   if (!session || globalThis.__devSessionCarried) return null;
   const items = __ITEMS__;
@@ -41,32 +43,60 @@ const RESTORE_SESSION: &str = r"(async () => {
 /// What one reload drops, until it is put back.
 #[derive(Debug, Default)]
 pub(super) struct Carried {
-    /// `storage.session`, until the new background's first statement takes it.
     session: Option<Map<String, Value>>,
-    /// A second copy, for a new background no prelude reached.
-    fallback_session: Option<Map<String, Value>>,
     runtime: Option<RuntimeState>,
-    /// The statements that create the alarms, until the new background takes them.
-    alarms: String,
     pages: OpenPages,
     offscreen: Option<OffscreenDocument>,
+    /// The running jobs of a reload nobody announced; the dev server's own restarts them itself.
+    jobs: Option<Value>,
+    /// Whether a starting background already took its statements.
+    is_prelude_given: bool,
 }
 
 impl Carried {
-    /// The alarms' statements, handed out once.
-    pub(super) fn take_alarms(&mut self) -> String {
-        std::mem::take(&mut self.alarms)
+    fn new(
+        session: Option<Map<String, Value>>,
+        runtime: Option<RuntimeState>,
+        pages: OpenPages,
+        offscreen: Option<OffscreenDocument>,
+        jobs: Option<Value>,
+    ) -> Self {
+        Self {
+            session,
+            runtime,
+            pages,
+            offscreen,
+            jobs,
+            is_prelude_given: false,
+        }
     }
 
-    /// `storage.session`, handed out once.
-    pub(super) fn take_session(&mut self) -> Option<Map<String, Value>> {
-        self.session.take()
+    /// Whether anything still waits to be put back.
+    fn is_pending(&self) -> bool {
+        let has_state = self.session.is_some() || self.runtime.is_some() || self.jobs.is_some();
+        has_state || self.offscreen.is_some() || !self.pages.is_empty()
     }
-}
 
-/// The statements that set `items` as the new background starts.
-pub(super) fn session_prelude(items: &Map<String, Value>) -> Result<String> {
-    Ok(SESSION_PRELUDE.replace("__ITEMS__", &serde_json::to_string(items)?))
+    /// Has the next background take the statements again, the one that took them being replaced.
+    fn rearm(&mut self) {
+        self.is_prelude_given = false;
+    }
+
+    /// The statements that set `storage.session` and the alarms as the new background starts,
+    /// handed out once.
+    pub(super) fn prelude(&mut self) -> Result<String> {
+        if std::mem::replace(&mut self.is_prelude_given, true) {
+            return Ok(String::new());
+        }
+        let mut prelude = match &self.session {
+            Some(items) => SESSION_PRELUDE.replace("__ITEMS__", &serde_json::to_string(items)?),
+            None => String::new(),
+        };
+        if let Some(runtime) = &self.runtime {
+            prelude.push_str(&runtime.alarm_prelude()?);
+        }
+        Ok(prelude)
+    }
 }
 
 /// The value `expression` gives in `session`, or none with the reason logged.
@@ -103,8 +133,18 @@ async fn source(shared: &Shared) -> Option<(String, bool)> {
     pages.into_iter().next().map(|session| (session, false))
 }
 
-/// Saves what a reload is about to drop, from the stale background at `old` when given.
+/// Saves what a reload of the dev server's is about to drop, from the stale background at `old`
+/// when given.
 pub(super) async fn save(shared: &Shared, old: Option<String>) {
+    {
+        let mut state = shared.state();
+        state.mirror.expect_reload();
+        // A background that never got what the last reload dropped holds less than that
+        if state.carried.is_pending() {
+            state.carried.rearm();
+            return;
+        }
+    }
     let found = match old {
         Some(session) => Some((session, true)),
         None => source(shared).await,
@@ -133,22 +173,10 @@ pub(super) async fn save(shared: &Shared, old: Option<String>) {
     } else {
         HashMap::new()
     };
-    let alarms = runtime.as_ref().map(RuntimeState::alarm_prelude);
-    let alarms = alarms.and_then(|prelude| {
-        prelude
-            .inspect_err(|error| tracing::warn!("the alarms come back late: {error}"))
-            .ok()
-    });
     let mut state = shared.state();
     state.frames.extend(frames);
-    state.carried = Carried {
-        session: items.clone(),
-        fallback_session: items,
-        runtime: runtime.filter(|runtime| !runtime.is_empty()),
-        alarms: alarms.unwrap_or_default(),
-        pages: open,
-        offscreen,
-    };
+    let runtime = runtime.filter(|runtime| !runtime.is_empty());
+    state.carried = Carried::new(items, runtime, open, offscreen, None);
 }
 
 async fn restore_in_background(
@@ -187,7 +215,15 @@ async fn make_offscreen(shared: &Shared, saved: &OffscreenDocument) -> Result<()
     offscreen::make(shared, &worker, saved).await
 }
 
-/// Puts what [`save`] kept into the reloaded extension, once.
+async fn restart_jobs(shared: &Shared, saved: &Value) -> Result<()> {
+    let expression = shared.restart.restore(saved)?;
+    relay::in_worker(shared, &expression)
+        .await?
+        .map_err(Error::Protocol)?;
+    Ok(())
+}
+
+/// Puts what was kept into the reloaded extension, once.
 pub(super) async fn restore(shared: &Shared) {
     let (carried, has_background) = {
         let mut state = shared.state();
@@ -197,21 +233,27 @@ pub(super) async fn restore(shared: &Shared) {
         )
     };
     let Carried {
-        session: _,
-        fallback_session,
+        session,
         runtime,
-        alarms: _,
         pages,
         offscreen,
+        jobs,
+        is_prelude_given: _,
     } = carried;
     if has_background {
-        let restored = restore_in_background(shared, fallback_session, runtime).await;
+        let restored = restore_in_background(shared, session, runtime).await;
         if let Err(error) = restored {
             tracing::warn!("the runtime state was not put back: {error}");
         }
         if let Some(saved) = offscreen {
             if let Err(error) = make_offscreen(shared, &saved).await {
                 tracing::warn!("the offscreen document was not made again: {error}");
+            }
+        }
+        // The state first, which the jobs may rely on
+        if let Some(saved) = jobs {
+            if let Err(error) = restart_jobs(shared, &saved).await {
+                tracing::warn!("the running jobs could not be started again: {error}");
             }
         }
     }
@@ -227,15 +269,13 @@ mod tests {
     use crate::driver::cdp::supervisor::carry::*;
 
     #[test]
-    fn session_storage_is_handed_over_once() -> Result<()> {
+    fn the_prelude_is_handed_over_once_until_asked_again() -> Result<()> {
         let items: Map<String, Value> = serde_json::from_value(json!({ "k": null }))?;
-        let mut carried = Carried {
-            session: Some(items.clone()),
-            ..Carried::default()
-        };
-        assert_eq!(carried.take_session(), Some(items.clone()));
-        assert_eq!(carried.take_session(), None);
-        assert!(session_prelude(&items)?.contains(r#"session?.set({"k":null});"#));
+        let mut carried = Carried::new(Some(items), None, OpenPages::default(), None, None);
+        assert!(carried.prelude()?.contains(r#"session?.set({"k":null});"#));
+        assert_eq!(carried.prelude()?, "");
+        carried.rearm();
+        assert_ne!(carried.prelude()?, "");
         Ok(())
     }
 }

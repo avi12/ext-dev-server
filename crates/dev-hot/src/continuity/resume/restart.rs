@@ -14,6 +14,7 @@ const CAPTURE: &str = r"(types => {
   const record = (message, sender) => {
     if (types.includes(message?.type)) {
       jobs.requests.set(JSON.stringify([message.type, message.data]), { message, sender });
+      jobs.onRecord?.();
     }
   };
   jobs.record = record;
@@ -97,6 +98,23 @@ const RESTORE: &str = r#"(async ({ requests, progress }, fields) => {
   return requests.length;
 })"#;
 
+/// Reports what [`SAVE`] reads whenever a job is asked for or its progress moves, for a reload
+/// nobody announces.
+const REPORT: &str = r#"((read, fields) => {
+  const jobs = globalThis.__devJobs;
+  const report = globalThis.__BINDING__;
+  if (!jobs || jobs.onRecord || !report) return;
+  const send = async () => report(JSON.stringify({ kind: "jobs", saved: await read() }));
+  // After the listeners that start the job have run
+  jobs.onRecord = () => setTimeout(send);
+  const keys = new Set(fields.map(({ key }) => key));
+  const moved = changes => {
+    if (Object.keys(changes).some(key => keys.has(key))) send();
+  };
+  moved.isDevServerOwn = true;
+  globalThis.chrome?.storage?.local?.onChanged.addListener(moved);
+})"#;
+
 /// A stored number that must not go backwards: `field` of every entry of the object stored in
 /// `storage.local` under `key`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -147,6 +165,13 @@ impl RestartSettings {
             "({CAPTURE}({requests}), {SAVE}(({}), {fields}))",
             self.running
         ))
+    }
+
+    /// Has the background it is evaluated in hand `binding` its running jobs as they change.
+    pub fn report(&self, binding: &str) -> Result<String> {
+        let fields = serde_json::to_string(&self.progress)?;
+        let report = REPORT.replace("__BINDING__", binding);
+        Ok(format!("{report}(() => {}, {fields});", self.save()?))
     }
 
     /// Starts the `saved` jobs again in the reloaded background, resolving to their number.

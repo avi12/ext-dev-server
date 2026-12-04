@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{json, Value};
 
+use crate::driver::cdp::supervisor::carry::mirror;
 use crate::driver::cdp::supervisor::wire::connection::Event;
 use crate::driver::cdp::supervisor::wire::protocol::{
     AttachedToTarget, BindingCalled, DetachedFromTarget, Paused, ATTACHED_EVENT, BINDING_EVENT,
@@ -18,6 +19,9 @@ use crate::extension::refresh::PageRefresh;
 const PAGE_TARGET: &str = "page";
 const FRAME_TARGET: &str = "iframe";
 const WORKER_TARGET: &str = "service_worker";
+const TARGET_CREATED_EVENT: &str = "Target.targetCreated";
+const TARGET_CHANGED_EVENT: &str = "Target.targetInfoChanged";
+const TARGET_DESTROYED_EVENT: &str = "Target.targetDestroyed";
 /// A context stopped; a worker keeps its session for when it starts again.
 const STOPPED_EVENT: &str = "Inspector.targetCrashed";
 /// A stopped context started again, held until it is resumed like a new one.
@@ -91,12 +95,17 @@ fn on_attached(shared: &Arc<Shared>, parent: Option<String>, event: AttachedToTa
         // second session on one shares its pauses, and resumes a script the first still holds
         let frames = attach_parameters(&[PAGE_TARGET, FRAME_TARGET]);
         shared.notify(&session, "Target.setAutoAttach", &frames);
-        let is_extension_page = target_info.url.starts_with(&shared.extension.origin);
+        // A new tab is attached before it has its address, which the browser may have told since
+        let is_extension_page = target_info.url.starts_with(&shared.extension.origin)
+            || shared
+                .state()
+                .mirror
+                .is_own_document(&target_info.target_id);
         let (is_instrumented, loaded) = {
             let mut state = shared.state();
             state
                 .documents
-                .insert(session.clone(), target_info.target_id);
+                .insert(session.clone(), target_info.target_id.clone());
             if let Some(parent) = parent.filter(|_| target_info.kind == FRAME_TARGET) {
                 state.parents.insert(session.clone(), parent);
             }
@@ -109,9 +118,15 @@ fn on_attached(shared: &Arc<Shared>, parent: Option<String>, event: AttachedToTa
         if is_ledger_wanted {
             keep_page_ledger(shared, &session, &loaded);
         }
+        if is_extension_page {
+            if let Err(error) = mirror::watch_page(shared, &session) {
+                tracing::debug!("an extension page's changes are not followed: {error}");
+            }
+        }
     }
+    let target = target_info.target_id;
     if is_own_worker {
-        worker::on_attached(shared, &session, is_waiting_for_debugger);
+        worker::on_attached(shared, &session, &target, is_waiting_for_debugger);
     }
     shared.notify(&session, "Runtime.runIfWaitingForDebugger", &json!({}));
 }
@@ -182,6 +197,12 @@ pub(in crate::driver::cdp::supervisor) fn on_event(
                 paused,
             ));
         }
+        TARGET_CREATED_EVENT | TARGET_CHANGED_EVENT => {
+            mirror::on_target(shared, serde_json::from_value(parameters)?);
+        }
+        TARGET_DESTROYED_EVENT => {
+            mirror::on_target_gone(shared, &serde_json::from_value(parameters)?);
+        }
         STOPPED_EVENT => on_stopped(shared, &session.unwrap_or_default()),
         RESTARTED_EVENT => shared.notify(
             &session.unwrap_or_default(),
@@ -190,6 +211,10 @@ pub(in crate::driver::cdp::supervisor) fn on_event(
         ),
         BINDING_EVENT => {
             let called: BindingCalled = serde_json::from_value(parameters)?;
+            let is_report = called.name == mirror::STATE_BINDING;
+            if is_report {
+                return mirror::on_report(shared, &called.payload);
+            }
             relay::on_binding_called(shared, &session.unwrap_or_default(), called);
         }
         _ => {}

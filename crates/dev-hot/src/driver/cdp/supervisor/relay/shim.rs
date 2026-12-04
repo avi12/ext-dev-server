@@ -13,6 +13,7 @@ use serde_json::Value;
 use self::dispatch::DISPATCH;
 use self::page::PAGE_SHIM;
 use self::worker::{WORKER_HELPERS, WORKER_MESSAGING};
+use crate::driver::cdp::supervisor::carry::mirror::report_changes;
 use crate::driver::cdp::supervisor::relay::REGISTRATION_EVENT;
 use crate::driver::cdp::worker_hooks::WORKER_HOOKS;
 use crate::error::Result;
@@ -59,7 +60,8 @@ pub(in crate::driver::cdp::supervisor) fn worker_prelude<'path>(
     // them like the extension's
     let mut prelude = format!(
         "{WORKER_HELPERS}({registration});{WORKER_MESSAGING}({DISPATCH});{WORKER_HOOKS}\
-         globalThis.__devRelayTabs = new Set({tabs});"
+         globalThis.__devRelayTabs = new Set({tabs});{}",
+        report_changes()
     );
     for path in events {
         // Writing into a String cannot fail

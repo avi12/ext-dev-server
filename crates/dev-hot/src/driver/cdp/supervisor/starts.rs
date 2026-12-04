@@ -5,7 +5,7 @@
 //! latest build runs in place of the loaded one, which is aborted where it paused. A stale
 //! background has the extension loaded again instead (`stale`).
 
-mod stale;
+pub(super) mod stale;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -17,7 +17,7 @@ use tokio::time::timeout;
 
 use crate::continuity::swap::SwapOrder;
 use crate::driver::cdp::session::tracking::isolated_ledger;
-use crate::driver::cdp::supervisor::carry;
+use crate::driver::cdp::supervisor::carry::mirror::STATE_BINDING;
 use crate::driver::cdp::supervisor::relay::{self, PERMISSION_EVENTS};
 use crate::driver::cdp::supervisor::wire::protocol::{
     EvaluationReply, Location, LocationsReply, Paused, SetBreakpointReply,
@@ -115,13 +115,10 @@ fn plan(shared: &Shared, session: &str, paused: &Paused) -> Result<Option<(Start
         let mut prelude = relay::worker_prelude(events, tabs)?;
         if shared.restart.is_enabled() {
             prelude.push_str(&shared.restart.capture()?);
+            prelude.push_str(&shared.restart.report(STATE_BINDING)?);
         }
-        // A reloaded extension's `storage.session` and alarms are back before its first
-        // statement
-        if let Some(items) = state.carried.take_session() {
-            prelude.push_str(&carry::session_prelude(&items)?);
-        }
-        prelude.push_str(&state.carried.take_alarms());
+        // A reloaded extension's `storage.session` and alarms are back before its first statement
+        prelude.push_str(&state.carried.prelude()?);
         Some(Start {
             file: file.to_owned(),
             prelude: Some(prelude),

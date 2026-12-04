@@ -34,6 +34,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
 
+use self::carry::mirror::Mirror;
 use self::carry::{Carried, FrameIdentity};
 pub(super) use self::hold::hold;
 pub use self::hold::LoadHold;
@@ -119,6 +120,8 @@ struct State {
     frames: HashMap<String, FrameIdentity>,
     /// What the last reload dropped, until it is put back.
     carried: Carried,
+    /// What a reload nobody announces would drop, as last reported.
+    mirror: Mirror,
     /// The events relayed worlds listen to.
     events: BTreeSet<String>,
     /// Contexts whose scripts the dev server stopped, by session.
@@ -220,6 +223,12 @@ async fn run(
         "the dev server started",
         None,
     ));
+    // The extension's pages coming and going, none of them attached to for it
+    shared.connection.notify(
+        None,
+        "Target.setDiscoverTargets",
+        &json!({ "discover": true }),
+    );
     loop {
         tokio::select! {
             command = commands.recv() => {

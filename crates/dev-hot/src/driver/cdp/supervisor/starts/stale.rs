@@ -84,7 +84,7 @@ pub(super) async fn reload(shared: Arc<Shared>, session: String) {
 }
 
 /// Once the reloaded background has started, brings the frames the reload cut off back in line.
-pub(super) fn finish_reload(shared: &Arc<Shared>) {
+pub(in crate::driver::cdp::supervisor) fn finish_reload(shared: &Arc<Shared>) {
     let loaded = {
         let mut state = shared.state();
         if !std::mem::take(&mut state.is_reload_pending) {
