@@ -1,8 +1,8 @@
-//! The extension's open tabs and side panels, which Chromium closes as it reloads the extension
-//! (a window of nothing else keeps one of its tabs, on the new tab page). Tabs are opened again in
-//! their places through `chrome.tabs`; a side panel opens only for a user's act, which the
-//! protocol evaluates an extension page's call as. The toolbar popup is left closed: it closes
-//! whenever the user looks away.
+//! The extension's open tabs, side panels and toolbar popup, which Chromium closes as it reloads
+//! the extension (a window of nothing else keeps one of its tabs, on the new tab page). Tabs are
+//! opened again in their places through `chrome.tabs`; a side panel opens only for a user's act,
+//! which the protocol evaluates an extension page's call as; a popup that was open is opened with
+//! `action.openPopup`.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -25,13 +25,20 @@ const HELPER_READY: &str =
     "location.protocol === 'chrome-extension:' && typeof chrome.tabs?.create === 'function'";
 const HELPER_RETRY: std::time::Duration = std::time::Duration::from_millis(250);
 
-/// The extension's tabs, in the order of their windows' strips.
-const LIST_TABS: &str = r#"(async () => {
+/// The extension's tabs, in the order of their windows' strips, and whether a popup or a side
+/// panel is open.
+const LIST_OPEN: &str = r#"(async () => {
   const own = chrome.runtime.getURL("");
-  return (await chrome.tabs.query({}))
+  const contexts = await chrome.runtime.getContexts?.({ contextTypes: ["POPUP", "SIDE_PANEL"] }) ?? [];
+  const isOpen = kind => contexts.some(({ contextType }) => contextType === kind);
+  const tabs = (await chrome.tabs?.query({}) ?? [])
     .filter(tab => tab.url?.startsWith(own))
     .map(({ id, windowId, index, url, pinned, active }) => ({ id, windowId, index, url, pinned, active }));
+  return { tabs, hasPopup: isOpen("POPUP"), hasPanels: isOpen("SIDE_PANEL") };
 })()"#;
+
+/// Opens the popup the toolbar button would.
+const OPEN_POPUP: &str = "chrome.action.openPopup()";
 
 /// In an extension page: the side panel it is, or null. It is a tab's own when the active tab's
 /// option names it and the window's doesn't.
@@ -114,6 +121,22 @@ struct SidePanel {
 pub(super) struct OpenPages {
     tabs: Vec<ExtensionTab>,
     panels: Vec<SidePanel>,
+    has_popup: bool,
+}
+
+impl OpenPages {
+    pub(super) fn is_empty(&self) -> bool {
+        self.tabs.is_empty() && self.panels.is_empty() && !self.has_popup
+    }
+}
+
+/// What [`LIST_OPEN`] answers.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Listed {
+    tabs: Vec<ExtensionTab>,
+    has_popup: bool,
+    has_panels: bool,
 }
 
 /// A session of the browser-wide connection on a target opened or found for one purpose.
@@ -183,12 +206,23 @@ fn window_panels_first(panels: &mut [SidePanel]) {
 
 /// What is open, asked in the extension's context at `session`.
 pub(super) async fn list(shared: &Shared, session: &str) -> Result<OpenPages> {
-    let tabs = shared.evaluate(session, &Evaluate::new(LIST_TABS)).await?;
-    let mut panels = side_panels(shared).await?;
+    let listed = shared.evaluate(session, &Evaluate::new(LIST_OPEN)).await?;
+    let Listed {
+        tabs,
+        has_popup,
+        has_panels,
+    } = serde_json::from_value(listed)?;
+    // Only a panel itself tells which it is
+    let mut panels = if has_panels {
+        side_panels(shared).await?
+    } else {
+        Vec::new()
+    };
     window_panels_first(&mut panels);
     Ok(OpenPages {
-        tabs: serde_json::from_value(tabs)?,
+        tabs,
         panels,
+        has_popup,
     })
 }
 
@@ -251,41 +285,55 @@ async fn open_panel(shared: &Shared, session: &str, panel: &SidePanel) -> Result
     Ok(())
 }
 
+async fn open_popup(shared: &Shared, session: &str) {
+    let evaluation = Evaluate::new(OPEN_POPUP).by_user();
+    if let Err(error) = shared.evaluate(session, &evaluation).await {
+        tracing::warn!("the popup was not opened again: {error}");
+    }
+}
+
 /// Opens `open` again: the tabs from the background, or with none from a helper page, then the side
-/// panels from a helper page, which is closed again.
+/// panels from a helper page, which is closed again, and last the popup, which whatever opens
+/// after it would close.
 pub(super) async fn reopen(shared: &Shared, open: &OpenPages, has_background: bool) -> Result<()> {
-    let OpenPages { tabs, panels } = open;
-    let is_nothing_open = tabs.is_empty() && panels.is_empty();
-    if is_nothing_open {
+    let OpenPages {
+        tabs,
+        panels,
+        has_popup,
+    } = open;
+    if open.is_empty() {
         return Ok(());
     }
     let is_helper_needed = !has_background || !panels.is_empty();
-    let has_worker_tabs = has_background && !tabs.is_empty();
-    let worker = if has_worker_tabs {
+    let has_worker_work = has_background && (!tabs.is_empty() || *has_popup);
+    let worker = if has_worker_work {
         Some(relay::worker(shared).await?)
     } else {
         None
     };
-    if let Some(worker) = &worker {
+    if let Some(worker) = worker.as_ref().filter(|_| !tabs.is_empty()) {
         reopen_tabs(shared, worker, tabs).await?;
     }
-    if !is_helper_needed {
-        return Ok(());
+    if is_helper_needed {
+        let helper = open_helper(shared).await?;
+        let outcome = timeout(PAGE_REFRESH_TIMEOUT, async {
+            let is_tab_left_to_helper = !has_background && !tabs.is_empty();
+            if is_tab_left_to_helper {
+                reopen_tabs(shared, &helper.session, tabs).await?;
+            }
+            for panel in panels {
+                open_panel(shared, &helper.session, panel).await?;
+            }
+            Ok(())
+        })
+        .await;
+        close(shared, &helper).await;
+        outcome.unwrap_or(Err(Error::Timeout("the side panel to open")))?;
     }
-    let helper = open_helper(shared).await?;
-    let outcome = timeout(PAGE_REFRESH_TIMEOUT, async {
-        let is_tab_left_to_helper = worker.is_none() && !tabs.is_empty();
-        if is_tab_left_to_helper {
-            reopen_tabs(shared, &helper.session, tabs).await?;
-        }
-        for panel in panels {
-            open_panel(shared, &helper.session, panel).await?;
-        }
-        Ok(())
-    })
-    .await;
-    close(shared, &helper).await;
-    outcome.unwrap_or(Err(Error::Timeout("the side panel to open")))
+    if let Some(worker) = worker.filter(|_| *has_popup) {
+        open_popup(shared, &worker).await;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
