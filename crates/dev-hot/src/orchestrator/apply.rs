@@ -8,6 +8,7 @@ use crate::driver::BrowserDriver;
 use crate::error::Result;
 use crate::extension::pages::PageUpdate;
 use crate::extension::refresh::PageRefresh;
+use crate::orchestrator::overlay::forget_own_files;
 use crate::orchestrator::report::{report, Applied};
 use crate::orchestrator::swap::swap_build;
 use crate::orchestrator::{Build, Builder, Running};
@@ -72,6 +73,7 @@ pub(super) async fn apply<B: Builder, D: BrowserDriver>(
     sources: &[RelPath],
 ) -> Result<Applied> {
     let mut build = builder.build().await?;
+    forget_own_files(&mut build);
     if build.changed_files.is_empty() {
         return Ok(Applied::Nothing);
     }

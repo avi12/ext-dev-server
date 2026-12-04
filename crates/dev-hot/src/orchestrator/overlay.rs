@@ -16,6 +16,14 @@ use crate::driver::BrowserDriver;
 use crate::extension::refresh::{restore_expression, stand_in_expression, PageRefresh, Ruleset};
 use crate::orchestrator::Build;
 
+/// Leaves the dev server's own file out of what the build changed. A build that doesn't empty its
+/// output keeps the file, so the next one would otherwise reload the extension for it.
+pub(super) fn forget_own_files(build: &mut Build) {
+    let is_built = |file: &String| file != PAGE_MESSAGES_FILE;
+    build.changed_files.retain(is_built);
+    build.removed_files.retain(is_built);
+}
+
 /// What the running extension has in place of what it loaded.
 pub(super) struct Overlay {
     /// The messages it answers with, by locale.
@@ -43,12 +51,6 @@ impl Overlay {
     /// loaded ones. When this build changed them, its extension scripts count as changed and the
     /// expression that brings an open context up to date is returned.
     pub(super) fn messages(&mut self, build: &mut Build) -> Option<String> {
-        build
-            .changed_files
-            .retain(|file| file != PAGE_MESSAGES_FILE);
-        build
-            .removed_files
-            .retain(|file| file != PAGE_MESSAGES_FILE);
         if !build.refresh.swap.in_place.should_apply_locales {
             return None;
         }

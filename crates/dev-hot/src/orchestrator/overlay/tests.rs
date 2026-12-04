@@ -5,7 +5,7 @@ use serde_json::json;
 
 use crate::continuity::swap::{InPlace, SwapSettings};
 use crate::extension::refresh::{PageRefresh, Script};
-use crate::orchestrator::overlay::Overlay;
+use crate::orchestrator::overlay::{forget_own_files, Overlay};
 use crate::orchestrator::Build;
 
 fn output_directory() -> PathBuf {
@@ -36,10 +36,20 @@ fn refresh_with(message: &str) -> PageRefresh {
 
 fn build_of(message: &str) -> Build {
     Build {
-        changed_files: vec!["devserver-i18n.js".to_owned()],
+        changed_files: Vec::new(),
         removed_files: Vec::new(),
         refresh: refresh_with(message),
     }
+}
+
+#[test]
+fn the_messages_script_the_server_wrote_is_no_change_of_the_build() {
+    let mut build = build_of("one");
+    build.changed_files = vec!["devserver-i18n.js".to_owned(), "content.js".to_owned()];
+    build.removed_files = vec!["devserver-i18n.js".to_owned()];
+    forget_own_files(&mut build);
+    assert_eq!(build.changed_files, ["content.js"]);
+    assert_eq!(build.removed_files, Vec::<String>::new());
 }
 
 #[test]
