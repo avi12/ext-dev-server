@@ -16,6 +16,7 @@ use crate::driver::PAGE_REFRESH_TIMEOUT;
 use crate::error::Result;
 use crate::extension::pages::expressions::{CLOSE, HOT_APPLIED, RELOAD, RUNS_HOT_BUNDLE};
 use crate::extension::pages::{PageAction, PagePlan, PageUpdate};
+use crate::types::Port;
 
 const MANIFEST_FILE_NAME: &str = "manifest.json";
 /// The watcher's target type of documents, the add-on's background page among them.
@@ -33,6 +34,11 @@ const BACKGROUND_EXPRESSION: &str = r#"(() => {
   extension.emit("background-script-reset-idle", { reason: "event" });
   return extension.baseURI.resolve(extension.manifest.background?.page ?? "_generated_background_page.html");
 })()"#;
+
+/// Tells a page that was open before an install.
+const MARK_OUTLIVED: &str = r#"window[Symbol.for("ext-dev-server.outlived")] = true"#;
+const RELOAD_OUTLIVED: &str =
+    r#"if (window[Symbol.for("ext-dev-server.outlived")]) location.reload()"#;
 
 /// Where an extension page is reached: its own console, or a tab whose console is yet to be asked.
 enum Reach {
@@ -137,6 +143,42 @@ pub(in crate::driver::rdp) async fn evaluate_in_addon(
         return Ok(None);
     };
     Ok(Some(evaluate_json(connection, &console, expression).await?))
+}
+
+/// Marks each of the add-on's pages open now, so the ones an install leaves open are told apart
+/// from those opened over the new add-on.
+pub(in crate::driver::rdp) async fn mark_open_pages(port: Port) -> Result<()> {
+    evaluate_in_pages(port, MARK_OUTLIVED).await
+}
+
+/// Reloads the pages marked before an install that it left open, as a phone leaves the popup:
+/// they still show the replaced build, which no later update would tell apart.
+pub(in crate::driver::rdp) async fn reload_outlived_pages(port: Port) -> Result<()> {
+    evaluate_in_pages(port, RELOAD_OUTLIVED).await
+}
+
+/// Evaluates `expression` in each of the add-on's documents but its background's, on a
+/// connection of its own: one that keeps watching the add-on stalls the others that evaluate in
+/// it.
+async fn evaluate_in_pages(port: Port, expression: &str) -> Result<()> {
+    let connection = &Connection::open(port).await?;
+    let Some(addon) = temporary_addon(connection).await? else {
+        return Ok(());
+    };
+    let background = running_background(connection).await?;
+    for document in documents(connection, &addon).await? {
+        let is_background = background.as_deref() == Some(document.url.as_str());
+        if is_background {
+            continue;
+        }
+        let evaluation = evaluate(connection, &document.console_actor, expression);
+        match timeout(PAGE_REFRESH_TIMEOUT, evaluation).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => tracing::debug!("an extension page was not reached: {error}"),
+            Err(_elapsed) => tracing::debug!("an extension page stopped answering"),
+        }
+    }
+    Ok(())
 }
 
 /// Swaps the changed components into a page that runs its hot bundle; tells whether each one took.

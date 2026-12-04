@@ -18,7 +18,7 @@ type CallLog = Arc<Mutex<Vec<String>>>;
 
 /// Seeded into the call log of a fake whose add-on has a page open in a tab.
 const HAS_OWN_TABS: &str = "has own tabs";
-const OWN_TABS: &str = r#"[{"url":"moz-extension://uuid/popup.html"}]"#;
+const OWN_TABS: &str = r#"[{"url":"moz-extension://uuid/popup.html","isSelected":false,"place":{"windowIndex":0,"tabIndex":0,"isPinned":false}}]"#;
 /// Logged for the evaluation that is handed the listed tabs back.
 const REOPENED: &str = "reopened the listed tabs";
 
@@ -40,9 +40,11 @@ const PARENT_EVALUATION: [&str; 3] = [
     "process getTarget",
     "parent evaluateJSAsync",
 ];
-/// The parent process's evaluations before the install of an add-on with no tabs of its own: the
-/// page worlds' hook, the runtime state, the added host permissions and the menus.
-const EVALUATIONS_BEFORE_INSTALL: usize = 4;
+/// What is asked before the install of an add-on with no tabs of its own and no content scripts:
+/// the runtime state; its open pages; then its sidebars, tabs, added host permissions and
+/// menus.
+const BEFORE_PAGES: usize = 1;
+const AFTER_PAGES: usize = 4;
 
 fn replies(request: &Value, calls: &[String]) -> Vec<Value> {
     let from = field(request, "to");
@@ -65,15 +67,16 @@ fn replies(request: &Value, calls: &[String]) -> Vec<Value> {
         "getBoolPref" => vec![json!({ "from": from, "error": "unknownPref" })],
         "setCharPref" | "setBoolPref" | "clearUserPref" => vec![json!({ "from": from })],
         "installTemporaryAddon" => vec![json!({ "from": from, "addon": { "id": "a@b.c" } })],
-        "evaluateJSAsync" if field(request, "text").contains("JSON.stringify(found)") => vec![
-            json!({ "from": from, "resultID": "r" }),
-            json!({
-                "from": from,
-                "type": "evaluationResult",
-                "resultID": "r",
-                "result": calls.iter().any(|call| call == HAS_OWN_TABS).then_some(OWN_TABS),
-            }),
-        ],
+        // The add-on's own tabs
+        "evaluateJSAsync" if field(request, "text").contains("navigator:geckoview") => {
+            let has_tabs = calls.iter().any(|call| call == HAS_OWN_TABS);
+            let listed = if has_tabs { OWN_TABS } else { "[]" };
+            vec![
+                json!({ "from": from, "resultID": "r" }),
+                json!({ "from": from, "type": "evaluationResult", "resultID": "r", "result": listed }),
+            ]
+        }
+        "listAddons" => vec![json!({ "from": from, "addons": [] })],
         "listTabs" => vec![json!({ "from": from, "tabs": [
             { "actor": "tab1", "url": "https://www.youtube.com/watch" },
             { "actor": "tab2", "url": "https://example.com/" },
@@ -145,8 +148,14 @@ async fn the_extension_is_installed_as_a_temporary_add_on() -> Result<()> {
     let (client, calls) = start_fake().await?;
     client.reload_extension(&PageRefresh::default()).await?;
     let install = ["root getRoot", "addons installTemporaryAddon"];
-    let before = PARENT_EVALUATION.repeat(EVALUATIONS_BEFORE_INSTALL);
-    let expected = [&before[..], &install].concat();
+    let expected = [
+        &PARENT_EVALUATION.repeat(BEFORE_PAGES)[..],
+        &["root listAddons"],
+        &PARENT_EVALUATION.repeat(AFTER_PAGES),
+        &install,
+        &["root listAddons"],
+    ]
+    .concat();
     assert_eq!(logged(&calls), expected);
     Ok(())
 }
@@ -284,7 +293,13 @@ async fn a_reinstall_releases_the_page_world_copies_first_and_marks_the_tabs_aft
             "root getProcess",
             "process getTarget",
             "parent evaluateJSAsync",
-            // The add-on's own tabs, none here
+            // The add-on's own pages, to be told apart after the install
+            "root listAddons",
+            // Its sidebars
+            "root getProcess",
+            "process getTarget",
+            "parent evaluateJSAsync",
+            // Its own tabs, none here
             "root getProcess",
             "process getTarget",
             "parent evaluateJSAsync",
@@ -298,6 +313,8 @@ async fn a_reinstall_releases_the_page_world_copies_first_and_marks_the_tabs_aft
             "parent evaluateJSAsync",
             "root getRoot",
             "addons installTemporaryAddon",
+            // The pages the install left open
+            "root listAddons",
             // The mark that keeps the refresh after the reload from adding a second copy
             "root listTabs",
             "tab1 getTarget",
@@ -318,12 +335,15 @@ async fn the_add_ons_tabs_are_listed_before_an_install_and_opened_again_after() 
     let expected = [
         &[HAS_OWN_TABS][..],
         &PARENT_EVALUATION,
+        &["root listAddons"],
+        &PARENT_EVALUATION,
         &PARENT_EVALUATION,
         &PARENT_EVALUATION,
         &PARENT_EVALUATION,
         &install,
         &PARENT_EVALUATION,
         &[REOPENED],
+        &["root listAddons"],
     ]
     .concat();
     assert_eq!(logged(&calls), expected);

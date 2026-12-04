@@ -1,17 +1,19 @@
 //! Installing the add-on again, with what a reinstall would lose carried over it: the page worlds'
 //! ledgers, the ranged downloads, the running jobs, the runtime state, the menus, the add-on's own
-//! tabs and the host permissions the new build adds.
+//! tabs and sidebar, and the host permissions the new build adds. The pages the install leaves
+//! open are reloaded onto the new build.
 
 use std::future::Future;
 
 use serde_json::Value;
 
 use crate::continuity::state::RuntimeState;
+use crate::driver::rdp::documents::addon::{mark_open_pages, reload_outlived_pages};
 use crate::driver::rdp::documents::page_world::{mark_installed, prepare_install};
+use crate::driver::rdp::lifecycle::extension_tabs::{self, OwnTab};
+use crate::driver::rdp::lifecycle::{host_access, menus, sidebar};
 use crate::driver::rdp::wire::connection::Connection;
-use crate::driver::rdp::{
-    lifecycle::extension_tabs, lifecycle::host_access, lifecycle::menus, RdpClient,
-};
+use crate::driver::rdp::RdpClient;
 use crate::error::Result;
 use crate::extension::refresh::PageRefresh;
 
@@ -19,12 +21,13 @@ use crate::extension::refresh::PageRefresh;
 struct Carried {
     jobs: Option<Value>,
     state: Option<RuntimeState>,
-    own_tabs: Option<String>,
+    own_tabs: Vec<OwnTab>,
+    sidebars: Vec<usize>,
     menus: Vec<Value>,
 }
 
 /// What could be read, or nothing after saying what is lost: no step here may stop an install.
-fn or_warn<Read: Default>(read: Result<Read>, loss: &str) -> Read {
+pub(in crate::driver::rdp) fn or_warn<Read: Default>(read: Result<Read>, loss: &str) -> Read {
     read.unwrap_or_else(|error| {
         tracing::warn!("{loss}: {error}");
         Read::default()
@@ -52,17 +55,23 @@ impl RdpClient {
         let installed = install.await;
         // Even after a failed install, so no blank tab stays behind and the running add-on keeps
         // its menus
-        if let Some(listed) = &carried.own_tabs {
-            or_warn(
-                extension_tabs::reopen(&connection, listed).await,
-                "the extension's tabs were not opened again",
-            );
-        }
+        or_warn(
+            self.reopen_tabs(&connection, carried.own_tabs).await,
+            "the extension's tabs were not opened again",
+        );
+        or_warn(
+            sidebar::reopen(&connection, &carried.sidebars).await,
+            "the sidebar was not shown again",
+        );
         or_warn(
             self.restore_menus(carried.menus).await,
             "the menus were not given back",
         );
         installed?;
+        or_warn(
+            reload_outlived_pages(self.port).await,
+            "the pages left open were not reloaded",
+        );
         let marked = mark_installed(&connection, loaded).await?;
         // The state first, which the jobs may rely on
         if let Some(state) = carried.state {
@@ -90,6 +99,14 @@ impl RdpClient {
             self.save_state(connection).await,
             "the runtime state could not be read",
         );
+        or_warn(
+            mark_open_pages(self.port).await,
+            "the extension's open pages could not be marked",
+        );
+        let sidebars = or_warn(
+            sidebar::list(connection).await,
+            "the open sidebars could not be listed",
+        );
         let own_tabs = or_warn(
             extension_tabs::list(connection).await,
             "the extension's open tabs could not be listed",
@@ -106,6 +123,7 @@ impl RdpClient {
             jobs,
             state,
             own_tabs,
+            sidebars,
             menus,
         }
     }

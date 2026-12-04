@@ -6,4 +6,5 @@ pub(super) mod host_access;
 pub(super) mod install;
 pub(super) mod menus;
 pub(super) mod reinstall;
+pub(super) mod sidebar;
 pub(super) mod state;
