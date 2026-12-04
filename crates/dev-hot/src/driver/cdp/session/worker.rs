@@ -188,7 +188,7 @@ impl Session {
         let parameters = CompileScriptParams {
             expression: &source,
             source_url: "",
-            persist_script: false,
+            should_persist_script: false,
         };
         let reply = self.call(Method::RuntimeCompileScript, &parameters).await?;
         let CompiledScript { exception_details } = serde_json::from_value(reply)?;

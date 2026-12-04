@@ -117,7 +117,11 @@ impl Session {
         let mut stale = Vec::new();
         for (script, script_id) in copies {
             let is_changed = swap.changed.contains(&script.file);
-            if is_changed && !self.is_current(script, script_id).await? {
+            if !is_changed {
+                continue;
+            }
+            let is_current = self.is_current(script, script_id).await?;
+            if !is_current {
                 stale.push(*script);
             }
         }

@@ -204,7 +204,11 @@ async fn open_helper(shared: &Shared) -> Result<Attached> {
     let attached = attach(shared, target_id).await?;
     let deadline = Instant::now() + PAGE_REFRESH_TIMEOUT;
     let mut backoff = Backoff::new(HELPER_RETRY);
-    while Instant::now() < deadline {
+    loop {
+        let is_out_of_time = Instant::now() >= deadline;
+        if is_out_of_time {
+            break;
+        }
         let ready = shared
             .evaluate(&attached.session, &Evaluate::new(HELPER_READY))
             .await;
@@ -251,11 +255,13 @@ async fn open_panel(shared: &Shared, session: &str, panel: &SidePanel) -> Result
 /// panels from a helper page, which is closed again.
 pub(super) async fn reopen(shared: &Shared, open: &OpenPages, has_background: bool) -> Result<()> {
     let OpenPages { tabs, panels } = open;
-    if tabs.is_empty() && panels.is_empty() {
+    let is_nothing_open = tabs.is_empty() && panels.is_empty();
+    if is_nothing_open {
         return Ok(());
     }
     let is_helper_needed = !has_background || !panels.is_empty();
-    let worker = if has_background && !tabs.is_empty() {
+    let has_worker_tabs = has_background && !tabs.is_empty();
+    let worker = if has_worker_tabs {
         Some(relay::worker(shared).await?)
     } else {
         None
@@ -268,7 +274,8 @@ pub(super) async fn reopen(shared: &Shared, open: &OpenPages, has_background: bo
     }
     let helper = open_helper(shared).await?;
     let outcome = timeout(PAGE_REFRESH_TIMEOUT, async {
-        if worker.is_none() && !tabs.is_empty() {
+        let is_tab_left_to_helper = worker.is_none() && !tabs.is_empty();
+        if is_tab_left_to_helper {
             reopen_tabs(shared, &helper.session, tabs).await?;
         }
         for panel in panels {

@@ -123,7 +123,8 @@ pub struct CompileScriptParams<'request> {
     #[serde(rename = "sourceURL")]
     pub source_url: &'request str,
     /// Whether the compiled script is kept for running.
-    pub persist_script: bool,
+    #[serde(rename = "persistScript")]
+    pub should_persist_script: bool,
 }
 
 /// The parameters of `Runtime.queryObjects`.

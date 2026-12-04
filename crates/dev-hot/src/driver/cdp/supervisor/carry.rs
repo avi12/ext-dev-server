@@ -132,7 +132,8 @@ async fn restore_in_background(
     session_items: Option<Map<String, Value>>,
     runtime: Option<RuntimeState>,
 ) -> Result<()> {
-    if session_items.is_none() && runtime.is_none() {
+    let is_nothing_carried = session_items.is_none() && runtime.is_none();
+    if is_nothing_carried {
         return Ok(());
     }
     let worker = relay::worker(shared).await?;

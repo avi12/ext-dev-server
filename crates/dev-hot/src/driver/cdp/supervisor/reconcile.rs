@@ -148,7 +148,8 @@ async fn sync_target(shared: &Shared, tab: Tab<'_>, target: &CdpTarget) -> Resul
             .frame_worlds(&extension.name, &extension.origin)
             .await?;
         // The root of a cross-site frame's own target is no tab's top frame
-        if target.kind == TargetKind::Iframe {
+        let is_frame_target = target.kind == TargetKind::Iframe;
+        if is_frame_target {
             for frame in &mut frames {
                 frame.is_top = false;
             }

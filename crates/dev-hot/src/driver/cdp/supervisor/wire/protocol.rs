@@ -118,22 +118,25 @@ pub(in crate::driver::cdp::supervisor) struct CreatedWorld {
 #[serde(rename_all = "camelCase")]
 pub(in crate::driver::cdp::supervisor) struct Evaluate<'expression> {
     expression: &'expression str,
-    await_promise: bool,
-    return_by_value: bool,
+    #[serde(rename = "awaitPromise")]
+    should_await_promise: bool,
+    #[serde(rename = "returnByValue")]
+    should_return_by_value: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     context_id: Option<u64>,
     /// Whether it runs as the user's own act, which some APIs ask for.
-    user_gesture: bool,
+    #[serde(rename = "userGesture")]
+    is_user_gesture: bool,
 }
 
 impl<'expression> Evaluate<'expression> {
     pub(in crate::driver::cdp::supervisor) const fn new(expression: &'expression str) -> Self {
         Self {
             expression,
-            await_promise: true,
-            return_by_value: true,
+            should_await_promise: true,
+            should_return_by_value: true,
             context_id: None,
-            user_gesture: false,
+            is_user_gesture: false,
         }
     }
 
@@ -148,7 +151,7 @@ impl<'expression> Evaluate<'expression> {
     /// The same evaluation as the user's act.
     pub(in crate::driver::cdp::supervisor) const fn by_user(self) -> Self {
         Self {
-            user_gesture: true,
+            is_user_gesture: true,
             ..self
         }
     }

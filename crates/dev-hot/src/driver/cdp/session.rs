@@ -20,18 +20,18 @@ use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::{Error as WebSocketError, Message};
 use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
 
+use self::frames::{frame_contexts, matching_frames, FrameContexts};
 use self::handover::Handover;
 use self::worker::REMOVE_LISTENERS_FUNCTION;
 use crate::driver::cdp::protocol::{
-    encode_command, relayed_world_name, CallArgument, CallFunctionParams, ContextCreated,
-    EvaluateParams, EventListeners, EventListenersParams, ExecutionContext, Frame, FrameTree,
-    FrameTreeResult, Incoming, Method, NavigateParams, NoParams, ObjectGroupParams, QueriedObjects,
-    QueryObjectsParams, RemoteObject, ScriptParsed, CONTEXT_CREATED_EVENT, SCRIPT_PARSED_EVENT,
+    encode_command, CallArgument, CallFunctionParams, ContextCreated, EvaluateParams,
+    EventListeners, EventListenersParams, ExecutionContext, Frame, FrameTreeResult, Incoming,
+    Method, NavigateParams, NoParams, ObjectGroupParams, QueriedObjects, QueryObjectsParams,
+    RemoteObject, ScriptParsed, CONTEXT_CREATED_EVENT, SCRIPT_PARSED_EVENT,
 };
 use crate::driver::net::within;
 use crate::error::{Error, Result};
 use crate::extension::content_scripts::FrameUrl;
-use crate::extension::refresh::PageRefresh;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -92,63 +92,6 @@ pub(super) struct Session {
     next_id: u64,
     contexts: Vec<ExecutionContext>,
     scripts: Vec<ScriptParsed>,
-}
-
-/// The frames in `tree` whose document the content scripts run on, and whether each is the tab's
-/// top frame (the tree's root, when `is_top_target`).
-fn matching_frames(
-    tree: FrameTree,
-    refresh: &PageRefresh,
-    is_top_target: bool,
-) -> Vec<(Frame, bool)> {
-    let mut pending = vec![(tree, is_top_target)];
-    let mut frames = Vec::new();
-    while let Some((
-        FrameTree {
-            frame,
-            child_frames,
-        },
-        is_top,
-    )) = pending.pop()
-    {
-        pending.extend(child_frames.into_iter().map(|child| (child, false)));
-        if refresh.is_matching(&frame.url) {
-            frames.push((frame, is_top));
-        }
-    }
-    frames
-}
-
-/// One frame's contexts: its own, and this extension's content scripts' when there is one.
-struct FrameContexts {
-    page: u64,
-    isolated: Option<u64>,
-}
-
-/// The contexts of `frame`; a relayed world is left out with `is_relay_skipped`.
-fn frame_contexts(
-    contexts: &[ExecutionContext],
-    frame: &str,
-    extension_name: &str,
-    origin: Option<&str>,
-    is_relay_skipped: bool,
-) -> Option<FrameContexts> {
-    let relayed_name = origin.map(relayed_world_name);
-    let of_frame = || {
-        contexts
-            .iter()
-            .filter(|context| context.aux_data.frame_id.as_deref() == Some(frame))
-    };
-    let page = of_frame().find(|context| context.aux_data.is_default)?.id;
-    // A context created later is listed beside an orphaned one, and is the one to use
-    let isolated = of_frame()
-        .filter(|context| context.is_content_script_of(extension_name, origin))
-        .filter(|context| {
-            !is_relay_skipped || relayed_name.as_deref() != Some(context.name.as_str())
-        })
-        .map(|context| context.id)
-        .max();
-    Some(FrameContexts { page, isolated })
 }
 
 impl Session {

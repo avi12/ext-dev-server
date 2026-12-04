@@ -10,7 +10,8 @@ use tokio_tungstenite::tungstenite::{Error as WebSocketError, Message};
 use crate::driver::cdp::protocol::{
     EvaluateParams, FrameTree, FrameTreeResult, Incoming, Method, NoParams,
 };
-use crate::driver::cdp::session::{frame_contexts, Session};
+use crate::driver::cdp::session::frames::frame_contexts;
+use crate::driver::cdp::session::Session;
 use crate::driver::net::within;
 use crate::error::Result;
 use crate::extension::pages::expressions::{

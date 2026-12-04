@@ -3,10 +3,12 @@
 use serde_json::Value;
 
 use crate::driver::cdp::protocol::{
-    relayed_world_name, FrameTree, FrameTreeResult, Method, NoParams, RELAYED_WORLD_PREFIX,
+    relayed_world_name, ExecutionContext, Frame, FrameTree, FrameTreeResult, Method, NoParams,
+    RELAYED_WORLD_PREFIX,
 };
 use crate::driver::cdp::session::{Session, LINKED_CHECK};
 use crate::error::Result;
+use crate::extension::refresh::PageRefresh;
 
 const ABOUT_SCHEME: &str = "about:";
 /// True in a user script world, which the debugger names and places like a content script's: it
@@ -223,6 +225,63 @@ impl Session {
     ) -> Result<()> {
         self.value_in(expression, context_id).await.map(|_value| ())
     }
+}
+
+/// The frames in `tree` whose document the content scripts run on, and whether each is the tab's
+/// top frame (the tree's root, when `is_top_target`).
+pub(in crate::driver::cdp::session) fn matching_frames(
+    tree: FrameTree,
+    refresh: &PageRefresh,
+    is_top_target: bool,
+) -> Vec<(Frame, bool)> {
+    let mut pending = vec![(tree, is_top_target)];
+    let mut frames = Vec::new();
+    while let Some((
+        FrameTree {
+            frame,
+            child_frames,
+        },
+        is_top,
+    )) = pending.pop()
+    {
+        pending.extend(child_frames.into_iter().map(|child| (child, false)));
+        if refresh.is_matching(&frame.url) {
+            frames.push((frame, is_top));
+        }
+    }
+    frames
+}
+
+/// One frame's contexts: its own, and this extension's content scripts' when there is one.
+pub(in crate::driver::cdp::session) struct FrameContexts {
+    pub(in crate::driver::cdp::session) page: u64,
+    pub(in crate::driver::cdp::session) isolated: Option<u64>,
+}
+
+/// The contexts of `frame`; a relayed world is left out with `is_relay_skipped`.
+pub(in crate::driver::cdp::session) fn frame_contexts(
+    contexts: &[ExecutionContext],
+    frame: &str,
+    extension_name: &str,
+    origin: Option<&str>,
+    is_relay_skipped: bool,
+) -> Option<FrameContexts> {
+    let relayed_name = origin.map(relayed_world_name);
+    let of_frame = || {
+        contexts
+            .iter()
+            .filter(|context| context.aux_data.frame_id.as_deref() == Some(frame))
+    };
+    let page = of_frame().find(|context| context.aux_data.is_default)?.id;
+    // A context created later is listed beside an orphaned one, and is the one to use
+    let isolated = of_frame()
+        .filter(|context| context.is_content_script_of(extension_name, origin))
+        .filter(|context| {
+            !is_relay_skipped || relayed_name.as_deref() != Some(context.name.as_str())
+        })
+        .map(|context| context.id)
+        .max();
+    Some(FrameContexts { page, isolated })
 }
 
 #[cfg(test)]

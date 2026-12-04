@@ -46,10 +46,11 @@ Never work in a copy or sibling directory of the repository. Parallel work happe
 4. Move each consuming extension's pin and commit `build: move to ext-dev-server vX.Y.Z`. No store deploys
 
 # Known gaps
-- Android: right after a reinstall an alarm reads as missing for a few seconds, and an open popup tab stays stale until its page next changes
-- Chromium loses `storage.session` and alarms when the manifest forces an extension reload (Firefox carries them)
-- Chromium: an extension reload closes an open popup tab. A relayed world in a subframe has no `frameId` in its messages' sender (nothing maps a CDP frame to the extension's frame ids without `webNavigation`), and tabs alike in window, address and title are told apart by the order they are asked for in
-- Right after attaching, a tab opened before the server may keep nodes the browser's own copy of a MAIN-world script inserted before the ledger existed, beside the swapped copy's
-- Native messaging connections across a swap are untested
-- Not built yet: Firefox background swap by terminate and wake, restoring side panel and tabs after a reload, rebuilding offscreen documents and native hosts, hot swap for user scripts, DevTools pages and module backgrounds, opt-in `_locales` and DNR rules
+- Chromium: a reload the server didn't make carries nothing, and the toolbar popup is not reopened
+- Chromium: a frame never linked to the extension has no `sender.frameId` below the top frame, and is matched to its tab by window, address, title, then order
+- Chromium: a reloaded `devtools_page` doesn't get back its panels' events until DevTools reopens, and an offscreen document made before an attach isn't made again after a reload
+- Chromium: a tab open before the server keeps the nodes without an id that the browser's own MAIN-world copy inserted
+- Firefox: a background swap can't rerun isolated content scripts, so one holding a port has to reconnect itself
+- Applying `_locales` without a reload leaves manifest and CSS `__MSG_` text, and Firefox content scripts, on the loaded messages
+- Not tried in a real browser: `[jobs]` holds and `[resume]` job restarts across a Firefox background swap; Opera for any of the above
 - Opera applies no extension themes and is refused up front
