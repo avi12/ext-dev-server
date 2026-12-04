@@ -18,7 +18,7 @@ It never touches the extension's source, its build config or the built manifest.
     "devtool": "cargo run --release --quiet --manifest-path node_modules/ext-dev-server/Cargo.toml --target-dir node_modules/.cache/ext-dev-server --bin devtool --"
   },
   "devDependencies": {
-    "ext-dev-server": "github:avi12/ext-dev-server#v0.6.0"
+    "ext-dev-server": "github:avi12/ext-dev-server#v0.7.0"
   }
 }
 ```
