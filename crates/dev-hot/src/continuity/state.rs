@@ -126,6 +126,14 @@ impl RuntimeState {
             && self.disabled.is_empty()
     }
 
+    /// This state with the alarms left to an engine that hands them over itself.
+    pub(crate) fn without_alarms(self) -> Self {
+        Self {
+            alarms: Vec::new(),
+            ..self
+        }
+    }
+
     /// Puts this state back in the new background, answering with what was refused, as a list of
     /// strings.
     pub(crate) fn restore_expression(&self) -> Result<String> {
