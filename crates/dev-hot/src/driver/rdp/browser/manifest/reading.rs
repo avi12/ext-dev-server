@@ -70,9 +70,9 @@ pub(super) const SCRIPT: &str = r#"
     instances.delete(name);
   }
 
-  for (const [change, delta] of deltas) {
-    const isAny = delta.permissions.length + delta.origins.length > 0;
-    if (isAny) await ExtensionPermissions[change](extension.id, delta);
+  const changes = deltas.filter(([, delta]) => delta.permissions.length + delta.origins.length > 0);
+  for (const [change, delta] of changes) {
+    await ExtensionPermissions[change](extension.id, delta);
   }
   await ExtensionParent.StartupCache.clearAddonData(extension.id);
   extension.localeData = null;
@@ -81,6 +81,9 @@ pub(super) const SCRIPT: &str = r#"
   await extension.initLocale();
   extension._setupStartupPermissions();
   extension.updatePermissions("ADDON_UPGRADE");
+  // The content processes, which build the APIs, are told apart from persisting: Firefox hands
+  // them the manifest it holds as it tells them
+  for (const [change, delta] of changes) extension.emit(`${change}-permissions`, { ...delta, data_collection: [] });
   // What an update does, which drops the settings a gone key made: the new tab page, the home page
   for (const module of modules) await module.onUpdate?.(extension.id, extension.manifest);
 "#;
