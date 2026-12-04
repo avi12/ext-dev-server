@@ -19,14 +19,12 @@ async fn prepare_swap<D: BrowserDriver>(
     mut refresh: PageRefresh,
     changed_files: &[String],
 ) -> Result<(Arc<PageRefresh>, PageRefresh)> {
-    let is_background_changed = changed_files.iter().any(|file| refresh.is_background(file));
-    let background = if is_background_changed {
-        refresh.background_for_swap().await?
-    } else {
-        None
-    };
-    if let Some(background) = background {
-        match driver.swap_background(&background, &refresh.swap).await {
+    let is_extension_reachable = driver.is_extension_reachable();
+    let is_background_changed = changed_files
+        .iter()
+        .any(|file| refresh.is_run_by_background(file, is_extension_reachable));
+    if is_background_changed {
+        match driver.swap_background(&refresh).await {
             Ok(true) => {}
             Ok(false) => {
                 tracing::info!("The background is asleep - it gets the new build when it wakes");
@@ -109,6 +107,7 @@ fn hold_for_jobs(
     pass: Pass<'_>,
     plan: PagePlan,
     offscreen: &[String],
+    is_extension_reachable: bool,
 ) -> (Build, PagePlan) {
     let Pass {
         mut build,
@@ -126,18 +125,19 @@ fn hold_for_jobs(
     if !held.is_empty() {
         running.hold(&build.refresh).pages(held);
     }
-    let held_background: Vec<String> = build
-        .changed_files
-        .iter()
-        .filter(|file| pass.is_busy && build.refresh.is_background(file))
-        .cloned()
-        .collect();
+    let (held_background, changed_files): (Vec<String>, Vec<String>) =
+        std::mem::take(&mut build.changed_files)
+            .into_iter()
+            .partition(|file| {
+                pass.is_busy
+                    && build
+                        .refresh
+                        .is_run_by_background(file, is_extension_reachable)
+            });
+    build.changed_files = changed_files;
     if !held_background.is_empty() {
         tracing::info!("A job is running - the background swap waits until it ends");
         running.hold(&build.refresh).files(&held_background, []);
-        build
-            .changed_files
-            .retain(|file| !held_background.contains(file));
     }
     let mut updates = held_pages;
     for update in now.updates {
@@ -189,7 +189,13 @@ pub(super) async fn swap_build<D: BrowserDriver>(
     } else {
         Vec::new()
     };
-    let (build, plan) = hold_for_jobs(running, pass, plan, &offscreen);
+    let (build, plan) = hold_for_jobs(
+        running,
+        pass,
+        plan,
+        &offscreen,
+        driver.is_extension_reachable(),
+    );
     plan.announce();
     driver.publish_build().await?;
     if is_asset_change {

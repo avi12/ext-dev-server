@@ -58,6 +58,16 @@ impl PageRefresh {
             .any(|script| script.file == file)
     }
 
+    /// Whether the background runs `file`: the service worker where the extension's contexts are
+    /// in reach, else the document of a background without one.
+    pub fn is_run_by_background(&self, file: &str, is_extension_reachable: bool) -> bool {
+        if is_extension_reachable {
+            self.is_background(file)
+        } else {
+            self.background_files.contains(file)
+        }
+    }
+
     /// Whether a new copy of `file` can be put in place in the running browser, with the
     /// extension's own contexts in reach or not, and the loaded manifest's stamp.
     pub fn is_swappable(
@@ -72,26 +82,30 @@ impl PageRefresh {
                 .iter()
                 .chain(&self.injected_scripts)
                 .any(|script| script.file == file);
+        let is_isolated = self
+            .isolated_scripts
+            .iter()
+            .any(|script| script.file == file);
         let is_extension_file = self.is_background(file)
             || self.user_script_files.contains(file)
             || self.icon_files.contains(file)
-            || self
-                .isolated_scripts
-                .iter()
-                .any(|script| script.file == file);
+            || is_isolated;
         let is_descriptive_manifest_change =
             file == MANIFEST_FILE && self.manifest_stamp == loaded_stamp;
-        // The browser runs the copy it loaded in a reloaded tab until the extension is reloaded,
-        // and a background document until then too
         // Chromium, whose contexts are in reach, ignores a document beside its service worker
         let is_document_file = !is_extension_reachable && self.background_files.contains(file);
-        let is_loaded_copy_kept = self.is_tab_reloading_script(file) || is_document_file;
+        // The browser runs the copy it loaded in a reloaded tab until the extension is reloaded,
+        // and an isolated script out of reach too, even one the background document also runs
+        let is_loaded_copy_kept =
+            self.is_tab_reloading_script(file) || (is_document_file && is_isolated);
         if is_loaded_copy_kept {
             return false;
         }
         let is_applied_in_place = (self.swap.in_place.should_apply_locales && is_locale_file(file))
             || self.rulesets.iter().any(|ruleset| ruleset.file == file);
-        is_page_file
+        // A restarted background document reads every file it runs anew
+        is_document_file
+            || is_page_file
             || is_applied_in_place
             || self.is_asset(file)
             || self.is_extension_page_file(file)

@@ -13,12 +13,11 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::continuity::swap::SwapSettings;
 use crate::error::Result;
 use crate::extension::content_scripts::ContentScriptEntry;
 use crate::extension::pages::hot::ServedScripts;
 use crate::extension::pages::PagePlan;
-use crate::extension::refresh::{PageRefresh, Script};
+use crate::extension::refresh::PageRefresh;
 
 /// A page that stops answering can't hold up the refresh of the others.
 const PAGE_REFRESH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -41,13 +40,9 @@ pub trait BrowserDriver: Send + Sync {
     /// one the extension was loaded with, or lets them run the loaded one again.
     fn intercept_loads(&self, swapped: Option<Arc<PageRefresh>>);
 
-    /// Swaps the rebuilt background into its running worker as `swap` says; tells whether one was
-    /// running.
-    fn swap_background(
-        &self,
-        background: &Script,
-        swap: &SwapSettings,
-    ) -> impl Future<Output = Result<bool>> + Send;
+    /// Brings the running background up to `refresh`'s: swapped into its service worker, or,
+    /// where there is none, its document ended and started again. Tells whether one was running.
+    fn swap_background(&self, refresh: &PageRefresh) -> impl Future<Output = Result<bool>> + Send;
 
     /// Whether the extension runs a long job right now, as `probe` (from
     /// [`crate::continuity::jobs::JobSettings::probe`]) answers in its background, or in one of its pages

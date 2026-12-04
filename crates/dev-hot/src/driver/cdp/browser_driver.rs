@@ -1,6 +1,5 @@
 //! What the rebuild loop asks of a Chromium browser, carried out over CDP.
 
-use crate::continuity::swap::SwapSettings;
 use crate::driver::cdp::access::http;
 use crate::driver::cdp::access::target::{
     is_extension_target, is_extension_worker, CdpTarget, TargetKind,
@@ -17,7 +16,7 @@ use crate::error::{Error, Result};
 use crate::extension::content_scripts::ContentScriptEntry;
 use crate::extension::pages::hot::ServedScripts;
 use crate::extension::pages::{PageAction, PagePlan};
-use crate::extension::refresh::{PageRefresh, Script};
+use crate::extension::refresh::PageRefresh;
 use futures_util::future::join_all;
 use serde_json::Value;
 use std::sync::Arc;
@@ -72,9 +71,13 @@ impl BrowserDriver for CdpClient {
         self.tell(Command::Swapped(swapped));
     }
 
-    async fn swap_background(&self, background: &Script, swap: &SwapSettings) -> Result<bool> {
+    async fn swap_background(&self, refresh: &PageRefresh) -> Result<bool> {
+        let Some(background) = refresh.background_for_swap().await? else {
+            return Ok(false);
+        };
+        let background = &background;
         let ownership = &self.ownership_check()?;
-        let is_installed_fired = !swap.is_installed_event_skipped;
+        let is_installed_fired = !refresh.swap.is_installed_event_skipped;
         self.on_workers(|url| async move {
             Session::swap_background(&url, background, ownership, is_installed_fired).await
         })

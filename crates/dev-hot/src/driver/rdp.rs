@@ -28,13 +28,12 @@ pub use self::wire::packet::{encode_packet, PacketDecoder};
 use self::wire::replies::{
     ConsoleActor, Evaluation, EvaluationStarted, Header, Tab, TabActor, Tabs,
 };
-use crate::continuity::swap::SwapSettings;
 use crate::driver::{BrowserDriver, PAGE_REFRESH_TIMEOUT};
 use crate::error::{Error, Result};
 use crate::extension::content_scripts::ContentScriptEntry;
 use crate::extension::pages::hot::ServedScripts;
 use crate::extension::pages::PagePlan;
-use crate::extension::refresh::{PageRefresh, Script};
+use crate::extension::refresh::PageRefresh;
 use crate::extension::stage::Stages;
 use crate::types::Port;
 
@@ -236,12 +235,10 @@ impl BrowserDriver for RdpClient {
         true
     }
 
-    fn swap_background(
-        &self,
-        _background: &Script,
-        _swap: &SwapSettings,
-    ) -> impl Future<Output = Result<bool>> + Send {
-        ready(Ok(false))
+    /// A background document, event page or persistent, is ended and started again, which reads
+    /// its files anew and leaves the rest of the add-on as it is.
+    async fn swap_background(&self, refresh: &PageRefresh) -> Result<bool> {
+        self.restart_background(refresh).await
     }
 
     /// Asks the add-on's background page, which a reinstall would end, or another of its pages

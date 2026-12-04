@@ -2,8 +2,8 @@
 
 use crate::extension::refresh::MANIFEST_FILE;
 use crate::orchestrator::tests::{
-    changed, run_scenario, Outcome, Scenario, BACKGROUND_SCRIPT, LOADED_MANIFEST, OLD_POPUP_CHUNK,
-    PAGE_SCRIPT, POPUP_CHUNK, POPUP_PAGE,
+    changed, run_scenario, Outcome, Scenario, BACKGROUND_SCRIPT, EVENT_PAGE_SCRIPT,
+    LOADED_MANIFEST, OLD_POPUP_CHUNK, PAGE_SCRIPT, POPUP_CHUNK, POPUP_PAGE,
 };
 
 async fn run_busy(outcome: Outcome, busy_answers: &'static [Option<bool>]) -> Vec<String> {
@@ -34,6 +34,20 @@ async fn a_running_job_holds_the_background_swap_until_it_ends() {
         run_busy(outcome, &[Some(true), Some(true), Some(false)]).await,
         expected
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_running_job_holds_a_background_document_restart_until_it_ends() {
+    let lines = run_scenario(Scenario {
+        batch_count: 1,
+        outcome: changed(&[EVENT_PAGE_SCRIPT]),
+        is_extension_reachable: false,
+        busy_answers: &[Some(true), Some(false)],
+    })
+    .await;
+    let restarts = lines.iter().position(|line| line == "swap background");
+    let idle = lines.iter().position(|line| line == "idle");
+    assert!(idle.is_some() && restarts > idle, "{lines:?}");
 }
 
 #[tokio::test(start_paused = true)]

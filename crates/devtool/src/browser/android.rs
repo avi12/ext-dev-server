@@ -13,13 +13,12 @@ use dev_hot::backoff::Backoff;
 use std::future::Future;
 use std::sync::Arc;
 
-use dev_hot::continuity::swap::SwapSettings;
 use dev_hot::driver::rdp::{PrefValue, RdpClient};
 use dev_hot::driver::BrowserDriver;
 use dev_hot::extension::content_scripts::ContentScriptEntry;
 use dev_hot::extension::pages::hot::ServedScripts;
 use dev_hot::extension::pages::PagePlan;
-use dev_hot::extension::refresh::{PageRefresh, Script};
+use dev_hot::extension::refresh::PageRefresh;
 use dev_hot::types::Port;
 use serde_json::Value;
 use tokio::time::Instant;
@@ -93,10 +92,9 @@ impl BrowserDriver for AndroidDriver {
 
     fn swap_background(
         &self,
-        background: &Script,
-        swap: &SwapSettings,
+        refresh: &PageRefresh,
     ) -> impl Future<Output = dev_hot::Result<bool>> + Send {
-        self.client.swap_background(background, swap)
+        self.client.swap_background(refresh)
     }
 
     fn is_busy(&self, probe: &str) -> impl Future<Output = dev_hot::Result<bool>> + Send {

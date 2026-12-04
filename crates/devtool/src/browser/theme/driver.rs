@@ -4,13 +4,12 @@
 
 use std::sync::{Arc, MutexGuard, PoisonError};
 
-use dev_hot::continuity::swap::SwapSettings;
 use dev_hot::driver::cdp::CdpClient;
 use dev_hot::driver::BrowserDriver;
 use dev_hot::extension::content_scripts::ContentScriptEntry;
 use dev_hot::extension::pages::hot::ServedScripts;
 use dev_hot::extension::pages::PagePlan;
-use dev_hot::extension::refresh::{PageRefresh, Script};
+use dev_hot::extension::refresh::PageRefresh;
 use dev_hot::extension::stage::ThemeIdentity;
 use dev_hot::Error;
 use serde_json::Value;
@@ -138,12 +137,8 @@ impl BrowserDriver for ThemeDriver {
         self.client().intercept_loads(swapped);
     }
 
-    async fn swap_background(
-        &self,
-        background: &Script,
-        settings: &SwapSettings,
-    ) -> dev_hot::Result<bool> {
-        self.client().swap_background(background, settings).await
+    async fn swap_background(&self, refresh: &PageRefresh) -> dev_hot::Result<bool> {
+        self.client().swap_background(refresh).await
     }
 
     async fn is_busy(&self, probe: &str) -> dev_hot::Result<bool> {

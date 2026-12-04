@@ -1,7 +1,7 @@
 //! The menus an event page's add-on persists. Firefox drops them on a version change alone, so a
-//! reinstall of the same version brings back menus the new build no longer makes, and refuses to
-//! make the others again under their id. They are cleared before the install; a build that then
-//! makes none, as one that makes them on a first install only, gets them back.
+//! reinstall of the same version, or a restarted background, brings back menus the new build no
+//! longer makes, and refuses to make the others again under their id. They are cleared first; a
+//! build that then makes none, as one that makes them on a first install only, gets them back.
 
 use std::time::Duration;
 
@@ -52,6 +52,11 @@ const HAS_MENUS_EXPRESSION: &str = r#"(() => {
   }
 })()"#;
 
+/// Forgets the menus kept for an add-on that stays, once its background is replaced: the new one
+/// has to make its own.
+const FORGET_EXPRESSION: &str =
+    r#"delete Cu.getGlobalForObject(Services)[Symbol.for("ext-dev-server.menus")]"#;
+
 /// Makes the `__MENUS__` again, in the background.
 const CREATE_EXPRESSION: &str = r"(async () => {
   for (const menu of __MENUS__) {
@@ -74,8 +79,14 @@ pub(in crate::driver::rdp) async fn clear(connection: &Connection) -> Result<Vec
     Ok(cleared.as_array().cloned().unwrap_or_default())
 }
 
+/// After a background restart: the cleared menus are no longer the running add-on's to take back.
+pub(in crate::driver::rdp) async fn forget_fallback(connection: &Connection) -> Result<()> {
+    value_in_parent(connection, FORGET_EXPRESSION).await?;
+    Ok(())
+}
+
 impl RdpClient {
-    /// After an install: gives the `cleared` menus back to an add-on that makes none.
+    /// After an install or a restart: gives the `cleared` menus back to an add-on that makes none.
     pub(in crate::driver::rdp) async fn restore_menus(&self, cleared: Vec<Value>) -> Result<()> {
         if cleared.is_empty() {
             return Ok(());

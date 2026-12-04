@@ -63,7 +63,7 @@ fn fixture_manifest(version: &str, permissions: &[&str]) -> Value {
 }
 
 #[test]
-fn a_manifest_v2_background_page_and_what_it_runs_take_a_reload() -> Result<()> {
+fn a_manifest_v2_background_page_and_what_it_runs_restart_the_background() -> Result<()> {
     let fixture = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
     let root = std::env::temp_dir().join(format!("dev-refresh-{}-{fixture}", std::process::id()));
     std::fs::create_dir_all(&root)?;
@@ -90,8 +90,10 @@ fn a_manifest_v2_background_page_and_what_it_runs_take_a_reload() -> Result<()> 
     let refresh = refresh?;
     let loaded = refresh.manifest_stamp;
     for file in ["background.html", "background.js", "shared.js"] {
-        assert!(!refresh.is_swappable(file, false, loaded), "{file}");
+        assert!(refresh.is_swappable(file, false, loaded), "{file}");
+        assert!(refresh.is_run_by_background(file, false), "{file}");
     }
+    assert!(!refresh.is_run_by_background("popup.js", false));
     assert!(refresh.is_swappable("popup.js", false, loaded));
     let pages: Vec<&str> = refresh
         .pages
@@ -104,12 +106,13 @@ fn a_manifest_v2_background_page_and_what_it_runs_take_a_reload() -> Result<()> 
 }
 
 #[test]
-fn a_background_scripts_list_takes_a_reload_in_either_version() -> Result<()> {
+fn a_background_scripts_list_restarts_the_background_in_either_version() -> Result<()> {
     let refresh = read_fixture(&json!({
         "background": {"scripts": ["worker.js"], "persistent": true},
     }))?;
     assert!(refresh.background.is_none());
-    assert!(!refresh.is_swappable("worker.js", false, refresh.manifest_stamp));
+    assert!(refresh.is_swappable("worker.js", false, refresh.manifest_stamp));
+    assert!(refresh.is_run_by_background("worker.js", false));
     Ok(())
 }
 
@@ -118,8 +121,10 @@ fn a_service_worker_also_listed_for_firefox_still_swaps_in_chromium() -> Result<
     let refresh = read_fixture(&json!({
         "background": {"service_worker": "worker.js", "scripts": ["worker.js"]},
     }))?;
-    assert!(refresh.is_swappable("worker.js", true, refresh.manifest_stamp));
-    assert!(!refresh.is_swappable("worker.js", false, refresh.manifest_stamp));
+    for is_extension_reachable in [true, false] {
+        assert!(refresh.is_swappable("worker.js", is_extension_reachable, refresh.manifest_stamp));
+        assert!(refresh.is_run_by_background("worker.js", is_extension_reachable));
+    }
     Ok(())
 }
 

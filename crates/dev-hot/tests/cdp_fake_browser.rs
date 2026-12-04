@@ -371,11 +371,13 @@ async fn a_background_with_declarations_is_swapped_in_its_own_scope() -> Result<
         source: source.into(),
         copy: String::new(),
     };
-    let settings = SwapSettings::default();
-    let broken = script("broken(");
+    let build = |source: &str| PageRefresh {
+        background: Some(script(source)),
+        ..PageRefresh::default()
+    };
     assert!(fake
         .client
-        .swap_background(&broken, &settings)
+        .swap_background(&build("broken("))
         .await
         .is_err());
     // Nothing of the old copy was released
@@ -383,8 +385,8 @@ async fn a_background_with_declarations_is_swapped_in_its_own_scope() -> Result<
         .calls()
         .iter()
         .any(|call| call.contains("queryObjects")));
-    let edited = script("const held = 2;");
-    assert!(fake.client.swap_background(&edited, &settings).await?);
+    let edited = build("const held = 2;");
+    assert!(fake.client.swap_background(&edited).await?);
     assert!(fake.calls().contains(&"worker scoped copy".to_owned()));
     Ok(())
 }

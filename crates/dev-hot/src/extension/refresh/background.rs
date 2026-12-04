@@ -1,7 +1,8 @@
 //! The backgrounds that are more than one classic script. A module service worker imports other
 //! modules, and a service worker allows no `import()`, so a swap evaluates the whole graph bundled
 //! into one classic script. A build without a service worker (Firefox: `background.scripts` or a
-//! `background.page` in both manifest versions) runs in a document no debugger swaps.
+//! `background.page` in both manifest versions) runs in a document no debugger swaps into, so the
+//! driver starts it again instead.
 
 use std::collections::BTreeSet;
 
@@ -94,7 +95,7 @@ impl PageRefresh {
         Ok(Some(bundle))
     }
 
-    /// Notes every file the background document runs, so a change to one reloads the extension,
+    /// Notes every file the background document runs, so a change to one restarts it,
     /// and takes that document out of the pages an update reaches. A chunk a page shares with it
     /// counts as the background's.
     pub(super) fn read_background_document(&mut self, entry: &BackgroundEntry) {

@@ -17,6 +17,7 @@ mod jobs;
 const PAGE_SCRIPT: &str = "main.js";
 const ISOLATED_SCRIPT: &str = "bridge.js";
 const BACKGROUND_SCRIPT: &str = "background.js";
+const EVENT_PAGE_SCRIPT: &str = "event-page.js";
 const ICON: &str = "icons/16.png";
 const POPUP_PAGE: &str = "popup.html";
 const POPUP_CHUNK: &str = "chunks/popup-A.js";
@@ -74,6 +75,7 @@ fn refresh(manifest_stamp: u64) -> PageRefresh {
         page_scripts: vec![script(PAGE_SCRIPT)],
         isolated_scripts: vec![script(ISOLATED_SCRIPT)],
         background: Some(script(BACKGROUND_SCRIPT)),
+        background_files: [EVENT_PAGE_SCRIPT.to_owned()].into(),
         icon_files: [ICON.to_owned()].into(),
         loaded_files: [ICON.to_owned()].into(),
         manifest_stamp,
@@ -149,11 +151,7 @@ impl BrowserDriver for FakeDriver {
         self.log.push(format!("intercept {state}"));
     }
 
-    fn swap_background(
-        &self,
-        _background: &Script,
-        _swap: &SwapSettings,
-    ) -> impl Future<Output = Result<bool>> + Send {
+    fn swap_background(&self, _refresh: &PageRefresh) -> impl Future<Output = Result<bool>> + Send {
         self.log.push("swap background");
         ready(Ok(true))
     }
@@ -354,6 +352,18 @@ async fn only_what_is_out_of_reach_reloads_the_extension() {
     }
     let page_only = ["build", "intercept on", "swap pages, 1 isolated"];
     assert_eq!(run_one(changed(&[PAGE_SCRIPT]), false).await, page_only);
+}
+
+#[tokio::test]
+async fn a_background_document_out_of_reach_is_restarted_not_reloaded() {
+    let restarted = [
+        "build",
+        "swap background",
+        "intercept on",
+        "swap pages, 1 isolated, rerun bridge.js",
+    ];
+    let outcome = changed(&[EVENT_PAGE_SCRIPT]);
+    assert_eq!(run_one(outcome, false).await, restarted);
 }
 
 #[tokio::test]
