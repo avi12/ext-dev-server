@@ -21,6 +21,7 @@ mod worlds;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::future::join_all;
 use serde_json::Value;
 use tokio::sync::OnceCell;
 use tokio::time::timeout;
@@ -162,6 +163,21 @@ async fn sync_target(shared: &Shared, tab: Tab<'_>, target: &CdpTarget) -> Resul
     outcome.map(|()| changed)
 }
 
+/// Syncs the tab of `session`, handing both back so a busy one can be tried again.
+async fn sync_open_tab<'target>(
+    shared: &Shared,
+    any_tab: Tab<'_>,
+    session: String,
+    target: &'target CdpTarget,
+) -> (String, &'target CdpTarget, Result<usize>) {
+    let tab = Tab {
+        session: &session,
+        ..any_tab
+    };
+    let outcome = sync_target(shared, tab, target).await;
+    (session, target, outcome)
+}
+
 async fn reconcile(
     shared: &Shared,
     reloading: Option<&PageRefresh>,
@@ -203,26 +219,20 @@ async fn reconcile(
         loading,
         other_servers: &other_servers,
     };
+    // Every tab at once, each over a session of its own
+    let sync = |(session, target)| sync_open_tab(shared, any_tab, session, target);
     let mut changed = 0;
     // A tab still loading can be too busy to answer, so the ones that failed get a second turn
     // once the rest are done
     let mut busy = Vec::new();
-    for (session, target) in open {
-        let tab = Tab {
-            session: &session,
-            ..any_tab
-        };
-        match sync_target(shared, tab, target).await {
+    for (session, target, outcome) in join_all(open.into_iter().map(sync)).await {
+        match outcome {
             Ok(count) => changed += count,
             Err(_) => busy.push((session, target)),
         }
     }
-    for (session, target) in busy {
-        let tab = Tab {
-            session: &session,
-            ..any_tab
-        };
-        match sync_target(shared, tab, target).await {
+    for (_session, _target, outcome) in join_all(busy.into_iter().map(sync)).await {
+        match outcome {
             Ok(count) => changed += count,
             Err(error) => tracing::warn!("a tab was left as it was: {error}"),
         }

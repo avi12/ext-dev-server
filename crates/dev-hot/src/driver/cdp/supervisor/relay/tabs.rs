@@ -101,6 +101,8 @@ pub(in crate::driver::cdp::supervisor) async fn tab_of(
     session: &str,
 ) -> Option<i64> {
     let page = page_session(shared, session);
+    // Held until the id is recorded, so tabs that look alike are not given the same one
+    let _one_at_a_time = shared.looking_up_tab.lock().await;
     if let Some(id) = shared.state().tab_ids.get(&page) {
         return Some(*id);
     }
