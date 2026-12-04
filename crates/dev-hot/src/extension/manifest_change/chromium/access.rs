@@ -41,8 +41,8 @@ pub struct Registration {
     css: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     run_at: Option<String>,
-    #[serde(default)]
-    all_frames: bool,
+    #[serde(default, rename(serialize = "allFrames", deserialize = "all_frames"))]
+    is_all_frames: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     match_origin_as_fallback: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -60,7 +60,8 @@ fn patterns<'manifest>(manifest: &'manifest Value, key: &str) -> Vec<&'manifest 
 }
 
 fn host_of(pattern: &str) -> &str {
-    if pattern == EVERY_URL {
+    let is_every_url = pattern == EVERY_URL;
+    if is_every_url {
         return EVERY_HOST;
     }
     let after_scheme = pattern
