@@ -70,7 +70,7 @@ const FIRE_INSTALLED_FUNCTION: &str = r#"function () {
 /// manifest's when it set none or its own no longer draws.
 const REDRAW_ICON: &str = r"(async () => {
   const manifest = chrome.runtime.getManifest();
-  const built = { path: manifest.action?.default_icon ?? manifest.icons };
+  const built = { path: globalThis.__devBuiltIcon ?? manifest.action?.default_icon ?? manifest.icons };
   const draw = details => (chrome.action.setIcon.ofBrowser ?? chrome.action.setIcon).call(chrome.action, details);
   const shown = globalThis.__devIcon;
   if (!shown) return draw(built);

@@ -16,6 +16,7 @@
 
 mod carry;
 mod command;
+mod extensions_page;
 mod hold;
 mod reconcile;
 mod relay;

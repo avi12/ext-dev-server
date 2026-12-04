@@ -139,6 +139,10 @@ impl BrowserDriver for CdpClient {
         Ok(documents.collect())
     }
 
+    async fn apply_manifest(&self, loaded: &Value, built: &PageRefresh) -> Result<bool> {
+        self.apply_manifest_change(loaded, &built.manifest).await
+    }
+
     async fn redraw_icon(&self) -> Result<bool> {
         let ownership = &self.ownership_check()?;
         let redrawn = self

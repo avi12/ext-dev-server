@@ -5,7 +5,7 @@ use std::sync::Arc;
 use tokio::sync::oneshot;
 
 use crate::driver::cdp::supervisor::requests::intercept;
-use crate::driver::cdp::supervisor::{carry, reconcile, relay, Shared, Swapped};
+use crate::driver::cdp::supervisor::{carry, extensions_page, reconcile, relay, Shared, Swapped};
 use crate::error::{Error, Result};
 use crate::extension::content_scripts::ContentScriptEntry;
 use crate::extension::pages::hot::ServedScripts;
@@ -32,6 +32,13 @@ pub enum Command {
     /// Evaluate an expression in the background, starting it when it sleeps, and answer with its
     /// value.
     InBackground {
+        /// The expression, whose promise is waited on.
+        expression: String,
+        /// Where the value goes.
+        reply: oneshot::Sender<Result<Value>>,
+    },
+    /// Evaluate an expression on the browser's extensions page, and answer with its value.
+    OnExtensionsPage {
         /// The expression, whose promise is waited on.
         expression: String,
         /// Where the value goes.
@@ -110,6 +117,13 @@ pub(super) fn on_command(shared: &Arc<Shared>, command: Command) {
             tokio::spawn(async move {
                 let outcome = relay::in_worker(&shared, &expression).await;
                 let value = outcome.and_then(|evaluated| evaluated.map_err(Error::Protocol));
+                reply.send(value).ok();
+            });
+        }
+        Command::OnExtensionsPage { expression, reply } => {
+            let shared = Arc::clone(shared);
+            tokio::spawn(async move {
+                let value = extensions_page::evaluate(&shared, &expression).await;
                 reply.send(value).ok();
             });
         }

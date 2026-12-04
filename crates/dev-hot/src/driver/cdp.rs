@@ -6,6 +6,7 @@
 mod access;
 pub mod bridge;
 mod browser_driver;
+mod manifest;
 pub mod protocol;
 mod refreshing;
 mod restart;
