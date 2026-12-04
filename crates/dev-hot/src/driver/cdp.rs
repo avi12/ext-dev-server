@@ -36,7 +36,7 @@ pub use self::supervisor::LoadHold;
 use crate::backoff::Backoff;
 use crate::continuity::resume::{RestartSettings, ResumeSettings};
 use crate::driver::{BrowserDriver, PAGE_REFRESH_TIMEOUT};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::extension::refresh::{is_same_source, PageRefresh};
 
 const BACKGROUND_START_TIMEOUT: Duration = Duration::from_secs(5);
@@ -323,7 +323,7 @@ impl CdpClient {
 
     /// Runs `operation` on every running background worker; tells whether one was the extension's.
     /// A sleeping worker has no target, and the load supervisor hands it the latest build as it
-    /// wakes.
+    /// wakes. When none was the extension's and one failed, the failure is returned.
     async fn on_workers<F>(&self, operation: impl Fn(String) -> F) -> Result<bool>
     where
         F: Future<Output = Result<bool>>,
@@ -335,14 +335,22 @@ impl CdpClient {
             .filter_map(|worker| worker.web_socket_debugger_url);
         let outcomes =
             join_all(urls.map(|url| timeout(PAGE_REFRESH_TIMEOUT, operation(url)))).await;
+        let mut failure = None;
         for outcome in outcomes {
             // One worker that can't be reached never fails the others
             match outcome {
                 Ok(Ok(is_ours)) => is_reached |= is_ours,
-                Ok(Err(error)) => tracing::warn!("a background worker was skipped: {error}"),
-                Err(_elapsed) => tracing::warn!("a background worker stopped answering"),
+                Ok(Err(error)) => failure = Some(error),
+                Err(_elapsed) => failure = Some(Error::Timeout("a background worker's answer")),
             }
         }
-        Ok(is_reached)
+        match failure {
+            Some(error) if !is_reached => Err(error),
+            Some(error) => {
+                tracing::warn!("a background worker was skipped: {error}");
+                Ok(true)
+            }
+            None => Ok(is_reached),
+        }
     }
 }

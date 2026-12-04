@@ -117,6 +117,40 @@ pub struct ScriptParsed {
     pub execution_context_id: u64,
 }
 
+/// What `Runtime.compileScript` returns.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompiledScript {
+    /// Present only when the script doesn't parse.
+    pub exception_details: Option<ExceptionDetails>,
+}
+
+/// Why a script didn't parse.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ExceptionDetails {
+    /// The line, counted from 0.
+    pub line_number: u64,
+    /// The thrown error.
+    pub exception: ThrownError,
+}
+
+/// A thrown error, as far as it is read.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct ThrownError {
+    /// Its kind and message.
+    pub description: String,
+}
+
+/// What `Runtime.globalLexicalScopeNames` returns.
+#[derive(Debug, Deserialize)]
+pub struct LexicalScopeNames {
+    /// The declared names.
+    #[serde(default)]
+    pub names: Vec<String>,
+}
+
 /// What `Debugger.getScriptSource` returns.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

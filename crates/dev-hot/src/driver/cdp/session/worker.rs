@@ -5,10 +5,11 @@
 //! it off.
 
 use crate::driver::cdp::protocol::{
-    EvaluateParams, Method, NoParams, ScriptSource, ScriptSourceParams,
+    CompileScriptParams, CompiledScript, EvaluateParams, LexicalScopeNames, Method, NoParams,
+    ScriptSource, ScriptSourceParams,
 };
 use crate::driver::cdp::session::Session;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::extension::refresh::Script;
 use serde_json::Value;
 
@@ -75,6 +76,12 @@ const REDRAW_ICON: &str = r"(async () => {
   if (!shown) return draw(built);
   await draw(shown).catch(() => draw(built));
 })()";
+
+/// `source` in a function of its own, where its declarations shadow the ones an earlier copy left
+/// in the global scope instead of failing on them. `this` stays the global scope.
+fn in_own_scope(source: &str) -> String {
+    format!("(function () {{{source}\n}}).call(globalThis);")
+}
 
 /// What the extension's running background was loaded with.
 pub(in crate::driver::cdp) struct RunningBackground {
@@ -163,6 +170,38 @@ impl Session {
         Ok(None)
     }
 
+    /// The text a swap evaluates for `source`. The global scope refuses a second `let`, `const`
+    /// or `class` of one name, so once the worker holds any, the new copy gets a scope of its own.
+    /// One that doesn't parse is an error, found before anything of the old copy is released.
+    async fn swappable_source(&mut self, source: &str) -> Result<String> {
+        // Both questions are the runtime agent's, which answers only once enabled
+        self.call(Method::RuntimeEnable, &NoParams {}).await?;
+        let reply = self
+            .call(Method::RuntimeGlobalLexicalScopeNames, &NoParams {})
+            .await?;
+        let LexicalScopeNames { names } = serde_json::from_value(reply)?;
+        let source = if names.is_empty() {
+            source.to_owned()
+        } else {
+            in_own_scope(source)
+        };
+        let parameters = CompileScriptParams {
+            expression: &source,
+            source_url: "",
+            persist_script: false,
+        };
+        let reply = self.call(Method::RuntimeCompileScript, &parameters).await?;
+        let CompiledScript { exception_details } = serde_json::from_value(reply)?;
+        if let Some(details) = exception_details {
+            return Err(Error::Protocol(format!(
+                "it doesn't parse, so the old copy keeps running: {} (line {})",
+                details.exception.description,
+                details.line_number + 1
+            )));
+        }
+        Ok(source)
+    }
+
     /// Swaps `background` into the worker at `url` if it is the extension's; tells whether it was.
     pub(in crate::driver::cdp) async fn swap_background(
         url: &str,
@@ -173,6 +212,7 @@ impl Session {
         let Some(mut session) = Self::open_background(url, ownership).await? else {
             return Ok(false);
         };
+        let source = session.swappable_source(&background.source).await?;
         let removed = session
             .call_on_functions(REMOVE_LISTENERS_FUNCTION, None)
             .await?;
@@ -183,7 +223,7 @@ impl Session {
             .evaluated(&EvaluateParams::by_value(CLEAR_TIMERS))
             .await?;
         session
-            .evaluated(&EvaluateParams::by_reference(&background.source))
+            .evaluated(&EvaluateParams::by_reference(&source))
             .await?;
         if is_installed_fired {
             session
@@ -219,5 +259,19 @@ impl Session {
             .await?;
         session.close().await;
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::driver::cdp::session::worker::in_own_scope;
+
+    #[test]
+    fn the_scope_keeps_the_directive_first_and_closes_after_a_last_comment() {
+        let wrapped = in_own_scope("\"use strict\";\n//# sourceURL=a.js");
+        assert_eq!(
+            wrapped,
+            "(function () {\"use strict\";\n//# sourceURL=a.js\n}).call(globalThis);"
+        );
     }
 }

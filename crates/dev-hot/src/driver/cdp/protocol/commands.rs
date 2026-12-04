@@ -11,6 +11,12 @@ pub enum Method {
     /// Evaluates an expression.
     #[serde(rename = "Runtime.evaluate")]
     RuntimeEvaluate,
+    /// Parses a script without running it.
+    #[serde(rename = "Runtime.compileScript")]
+    RuntimeCompileScript,
+    /// The `let`, `const` and `class` names of the global scope.
+    #[serde(rename = "Runtime.globalLexicalScopeNames")]
+    RuntimeGlobalLexicalScopeNames,
     /// Reports the contexts, one event each, before it replies.
     #[serde(rename = "Runtime.enable")]
     RuntimeEnable,
@@ -105,6 +111,19 @@ impl CallArgument {
             object_id: Some(object_id),
         }
     }
+}
+
+/// The parameters of `Runtime.compileScript`.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompileScriptParams<'request> {
+    /// The script.
+    pub expression: &'request str,
+    /// The URL it would run from.
+    #[serde(rename = "sourceURL")]
+    pub source_url: &'request str,
+    /// Whether the compiled script is kept for running.
+    pub persist_script: bool,
 }
 
 /// The parameters of `Runtime.queryObjects`.

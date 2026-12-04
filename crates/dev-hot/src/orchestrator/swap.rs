@@ -26,9 +26,12 @@ async fn prepare_swap<D: BrowserDriver>(
         None
     };
     if let Some(background) = background {
-        let is_running = driver.swap_background(&background, &refresh.swap).await?;
-        if !is_running {
-            tracing::info!("The background is asleep - it gets the new build when it wakes");
+        match driver.swap_background(&background, &refresh.swap).await {
+            Ok(true) => {}
+            Ok(false) => {
+                tracing::info!("The background is asleep - it gets the new build when it wakes");
+            }
+            Err(error) => tracing::warn!("The background was not swapped: {error}"),
         }
         // Scripts that hold on to the old background (a port, say) start again in every page
         refresh.rerun_files = refresh

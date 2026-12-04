@@ -138,8 +138,14 @@ impl BrowserDriver for CdpClient {
 
     async fn redraw_icon(&self) -> Result<bool> {
         let ownership = &self.ownership_check()?;
-        self.on_workers(|url| async move { Session::redraw_icon(&url, ownership).await })
-            .await
+        let redrawn = self
+            .on_workers(|url| async move { Session::redraw_icon(&url, ownership).await })
+            .await;
+        // A background that failed to draw is not asleep
+        Ok(redrawn.unwrap_or_else(|error| {
+            tracing::warn!("the toolbar icon was not redrawn: {error}");
+            true
+        }))
     }
 
     /// A reload that lands while the previous reload's service worker is still registering fails

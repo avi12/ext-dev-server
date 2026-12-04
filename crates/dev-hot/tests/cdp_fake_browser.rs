@@ -115,8 +115,16 @@ async fn serve_websocket(stream: TcpStream, calls: CallLog) -> FakeResult<()> {
             || format!("{tab} {method}"),
             |id| format!("{tab} {method} {id}"),
         );
+        let expression = command
+            .pointer("/params/expression")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let is_scoped = method == "Runtime.evaluate" && expression.ends_with(".call(globalThis);");
         if let Ok(mut log) = calls.lock() {
             log.push(call);
+            if is_scoped {
+                log.push(format!("{tab} scoped copy"));
+            }
         }
         let result = match method.as_str() {
             "Page.getFrameTree" => json!({ "frameTree": {
@@ -141,7 +149,12 @@ async fn serve_websocket(stream: TcpStream, calls: CallLog) -> FakeResult<()> {
             }
             "Runtime.queryObjects" => json!({ "objects": { "type": "object", "objectId": "all" } }),
             "DOMDebugger.getEventListeners" => json!({ "listeners": [] }),
-            "Runtime.releaseObjectGroup" => json!({}),
+            // The background has a top-level `const`
+            "Runtime.globalLexicalScopeNames" => json!({ "names": ["held"] }),
+            "Runtime.compileScript" if expression.contains("broken(") => {
+                json!({ "exceptionDetails": { "lineNumber": 0 } })
+            }
+            "Runtime.releaseObjectGroup" | "Runtime.compileScript" => json!({}),
             // Answers the staleness and link checks, and hands out a handle for the rest
             _ => json!({ "result": { "type": "boolean", "value": true, "objectId": "o" } }),
         };
@@ -343,5 +356,35 @@ async fn a_registered_script_is_handed_only_to_the_frames_it_matches() -> Result
     expected.extend(calls_of("tab", &["Runtime.evaluate 2"; 5]));
     expected.sort();
     assert_eq!(fake.calls(), expected);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_background_with_declarations_is_swapped_in_its_own_scope() -> Result<()> {
+    let fake = start_fake(|port| {
+        let url = "chrome-extension://abc/sw.js";
+        vec![target(port, "worker", "service_worker", url)]
+    })
+    .await?;
+    let script = |source: &str| Script {
+        file: "sw.js".to_owned(),
+        source: source.into(),
+        copy: String::new(),
+    };
+    let settings = SwapSettings::default();
+    let broken = script("broken(");
+    assert!(fake
+        .client
+        .swap_background(&broken, &settings)
+        .await
+        .is_err());
+    // Nothing of the old copy was released
+    assert!(!fake
+        .calls()
+        .iter()
+        .any(|call| call.contains("queryObjects")));
+    let edited = script("const held = 2;");
+    assert!(fake.client.swap_background(&edited, &settings).await?);
+    assert!(fake.calls().contains(&"worker scoped copy".to_owned()));
     Ok(())
 }

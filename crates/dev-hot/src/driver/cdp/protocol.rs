@@ -5,12 +5,14 @@ mod commands;
 mod replies;
 
 pub use self::commands::{
-    encode_command, CallArgument, CallFunctionParams, EvaluateParams, EventListenersParams, Method,
-    NavigateParams, NoParams, ObjectGroupParams, QueryObjectsParams, ScriptSourceParams,
+    encode_command, CallArgument, CallFunctionParams, CompileScriptParams, EvaluateParams,
+    EventListenersParams, Method, NavigateParams, NoParams, ObjectGroupParams, QueryObjectsParams,
+    ScriptSourceParams,
 };
 pub use self::replies::{
-    relayed_world_name, AuxData, ContextCreated, CreatedTarget, EventListener, EventListeners,
-    ExecutionContext, Frame, FrameTree, FrameTreeResult, Incoming, ObjectReply, QueriedObjects,
-    RemoteObject, ScriptParsed, ScriptSource, TargetInfo, TargetInfos, CONTEXT_CREATED_EVENT,
-    RELAYED_WORLD_PREFIX, SCRIPT_PARSED_EVENT,
+    relayed_world_name, AuxData, CompiledScript, ContextCreated, CreatedTarget, EventListener,
+    EventListeners, ExceptionDetails, ExecutionContext, Frame, FrameTree, FrameTreeResult,
+    Incoming, LexicalScopeNames, ObjectReply, QueriedObjects, RemoteObject, ScriptParsed,
+    ScriptSource, TargetInfo, TargetInfos, CONTEXT_CREATED_EVENT, RELAYED_WORLD_PREFIX,
+    SCRIPT_PARSED_EVENT,
 };
