@@ -87,7 +87,9 @@ impl Session {
     }
 
     /// Reloads the target's page and scrolls it back to where it was once it has loaded again.
-    async fn reload_keeping_scroll(&mut self) -> Result<()> {
+    /// `Page.reload` serves tabs and the like alone, so a frame that is a target of its own (a
+    /// `DevTools` page or panel, a sidebar pane, an extension frame in a web page) reloads itself.
+    async fn reload_keeping_scroll(&mut self, is_frame_target: bool) -> Result<()> {
         let position = self
             .evaluated(&EvaluateParams::by_value(SCROLL_POSITION))
             .await?;
@@ -99,7 +101,11 @@ impl Session {
             self.call(Method::PageAddScriptToEvaluateOnNewDocument, &restore)
                 .await?;
         }
-        self.call(Method::PageReload, &NoParams {}).await?;
+        if is_frame_target {
+            self.evaluated(&EvaluateParams::by_value(RELOAD)).await?;
+        } else {
+            self.call(Method::PageReload, &NoParams {}).await?;
+        }
         within(
             RELOAD_TIMEOUT,
             "the reloaded page",
@@ -109,9 +115,14 @@ impl Session {
     }
 
     /// Reloads one frame; tells whether it was the target's own document.
-    async fn reload_frame(&mut self, touched: &Touched<'_>, context: u64) -> Result<bool> {
+    async fn reload_frame(
+        &mut self,
+        touched: &Touched<'_>,
+        context: u64,
+        is_frame_target: bool,
+    ) -> Result<bool> {
         if touched.is_main {
-            self.reload_keeping_scroll().await?;
+            self.reload_keeping_scroll(is_frame_target).await?;
             return Ok(true);
         }
         self.value_in(RELOAD, context).await?;
@@ -119,7 +130,12 @@ impl Session {
     }
 
     /// Hands one frame its update; tells whether the target's own document was replaced.
-    async fn update_frame(&mut self, touched: &Touched<'_>, context: u64) -> Result<bool> {
+    async fn update_frame(
+        &mut self,
+        touched: &Touched<'_>,
+        context: u64,
+        is_frame_target: bool,
+    ) -> Result<bool> {
         let update = touched.update;
         match &update.action {
             PageAction::Styles => {
@@ -136,7 +152,7 @@ impl Session {
                             "{} has no hot boundary for this change - reloading",
                             update.file
                         );
-                        return self.reload_frame(touched, context).await;
+                        return self.reload_frame(touched, context, is_frame_target).await;
                     }
                 }
                 Ok(false)
@@ -151,13 +167,20 @@ impl Session {
                     "{} opened before its hot bundle - reloading it onto it",
                     update.file
                 );
-                self.reload_frame(touched, context).await
+                self.reload_frame(touched, context, is_frame_target).await
             }
-            PageAction::Reload | PageAction::Close => self.reload_frame(touched, context).await,
+            PageAction::Reload | PageAction::Close => {
+                self.reload_frame(touched, context, is_frame_target).await
+            }
         }
     }
 
-    async fn update_frames(&mut self, plan: &PagePlan, origin: &str) -> Result<usize> {
+    async fn update_frames(
+        &mut self,
+        plan: &PagePlan,
+        origin: &str,
+        is_frame_target: bool,
+    ) -> Result<usize> {
         let tree = self.call(Method::PageGetFrameTree, &NoParams {}).await?;
         let FrameTreeResult { frame_tree } = serde_json::from_value(tree)?;
         let touched = touched_frames(frame_tree, plan, origin);
@@ -172,7 +195,10 @@ impl Session {
                 continue;
             };
             updated += 1;
-            if self.update_frame(frame, contexts.page).await? {
+            if self
+                .update_frame(frame, contexts.page, is_frame_target)
+                .await?
+            {
                 break;
             }
         }
@@ -185,9 +211,10 @@ impl Session {
         url: &str,
         plan: &PagePlan,
         origin: &str,
+        is_frame_target: bool,
     ) -> Result<usize> {
         let mut session = Self::open(url).await?;
-        let outcome = session.update_frames(plan, origin).await;
+        let outcome = session.update_frames(plan, origin, is_frame_target).await;
         session.close().await;
         outcome
     }

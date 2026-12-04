@@ -61,7 +61,8 @@ pub(super) async fn update_extension_target(
     let Some(url) = target.debugger_url() else {
         return 0;
     };
-    let updating = Session::update_extension_pages(url, plan, origin);
+    let is_frame_target = target.kind == TargetKind::Iframe;
+    let updating = Session::update_extension_pages(url, plan, origin, is_frame_target);
     match timeout(PAGE_REFRESH_TIMEOUT, updating).await {
         Ok(Ok(updated)) => updated,
         Ok(Err(error)) => {
