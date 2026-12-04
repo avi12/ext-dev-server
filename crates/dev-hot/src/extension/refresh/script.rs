@@ -18,6 +18,9 @@ const SOURCE_URL_LINE: &str = "\n//# sourceURL=";
 /// Ends a built script that has a source map.
 const SOURCE_MAP_COMMENT: &str = "//# sourceMappingURL=";
 
+/// The two spellings of the strict mode directive, which counts only as a script's first statement.
+const STRICT_DIRECTIVES: [&str; 2] = ["\"use strict\";", "'use strict';"];
+
 /// One built script and the source it is evaluated as.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Script {
@@ -36,6 +39,25 @@ impl Script {
             source: std::fs::read_to_string(output_directory.join(file))?.into(),
             copy: String::new(),
         })
+    }
+
+    /// Takes the copy's name off the source again.
+    fn untag(&mut self) {
+        let named = self.source.rsplit_once(SOURCE_URL_LINE);
+        if let Some(text) = named.map(|(text, _name)| Arc::from(text)) {
+            self.source = text;
+        }
+    }
+
+    /// Puts `prelude` first, after the directive that has to stay first to count.
+    fn prepend(&mut self, prelude: &str) {
+        let text = self.source.trim_start_matches('\u{feff}');
+        let is_strict = STRICT_DIRECTIVES
+            .iter()
+            .any(|directive| text.starts_with(directive));
+        let [directive, _] = STRICT_DIRECTIVES;
+        let directive = if is_strict { directive } else { "" };
+        self.source = format!("{directive}{prelude}{text}").into();
     }
 
     /// Names the copy after the build `tag`.
@@ -100,6 +122,18 @@ impl PageRefresh {
             .chain(&mut self.background)
     }
 
+    /// Runs `prelude`, statements on one line, ahead of every script of the extension's own
+    /// contexts, and names the copies anew. The built lines keep their numbers.
+    pub fn prepend_to_extension_scripts(&mut self, prelude: &str) {
+        for script in self.scripts_mut() {
+            script.untag();
+        }
+        for script in self.isolated_scripts.iter_mut().chain(&mut self.background) {
+            script.prepend(prelude);
+        }
+        self.tag_copies();
+    }
+
     /// Names every copy after the build, which the same files always give the same tag.
     pub(super) fn tag_copies(&mut self) {
         let texts: Vec<&str> = self
@@ -121,7 +155,22 @@ impl PageRefresh {
 
 #[cfg(test)]
 mod tests {
-    use crate::extension::refresh::script::is_same_source;
+    use crate::extension::refresh::script::{is_same_source, Script};
+
+    #[test]
+    fn a_prelude_goes_first_and_keeps_strict_mode() {
+        let mut script = Script {
+            file: "a.js".to_owned(),
+            source: "'use strict';run();".into(),
+            copy: String::new(),
+        };
+        script.prepend("before();");
+        let prepended = "\"use strict\";before();'use strict';run();";
+        assert_eq!(&*script.source, prepended);
+        script.tag(1);
+        script.untag();
+        assert_eq!(&*script.source, prepended);
+    }
 
     #[test]
     fn a_stored_script_of_an_earlier_build_is_told_apart() {

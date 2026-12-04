@@ -129,6 +129,7 @@ async fn apply_build<D: BrowserDriver>(
     }
     let reloaded = refresh.for_reload(changed_files, driver.is_reload_restarting_scripts());
     driver.intercept_loads(None);
+    running.overlay.retire(driver, refresh).await;
     running.pages.follow(&reloaded, true).await;
     let started = driver.reload_extension(&reloaded).await?;
     running.manifest_stamp = reloaded.manifest_stamp;

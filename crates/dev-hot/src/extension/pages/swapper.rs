@@ -238,6 +238,45 @@ impl PageSwapper {
         plan
     }
 
+    /// Adds every page of `refresh` to `plan`, each taking rebuilt messages as the project has it
+    /// take a change: a hot page runs `expression` in place, a kept-alive one is closed and any
+    /// other reloads.
+    pub fn include_every_page(&self, plan: &mut PagePlan, refresh: &PageRefresh, expression: &str) {
+        for page in &refresh.pages {
+            let is_kept_alive = self.settings.keep_alive.contains(&page.file);
+            let is_hot = self.settings.policy(&page.file) == PagePolicy::Hot;
+            let action = if is_kept_alive {
+                PageAction::Close
+            } else if is_hot {
+                PageAction::Hot {
+                    expressions: vec![expression.to_owned()],
+                }
+            } else {
+                PageAction::Reload
+            };
+            let planned = plan
+                .updates
+                .iter_mut()
+                .find(|update| update.file == page.file);
+            let Some(update) = planned else {
+                plan.updates.push(PageUpdate {
+                    file: page.file.clone(),
+                    action,
+                    style_expression: String::new(),
+                });
+                continue;
+            };
+            match (&mut update.action, action) {
+                (PageAction::Hot { expressions }, PageAction::Hot { expressions: first }) => {
+                    expressions.splice(0..0, first);
+                }
+                // Swapped stylesheets alone would leave the loaded messages
+                (planned @ PageAction::Styles, action) => *planned = action,
+                _ => {}
+            }
+        }
+    }
+
     /// Takes `refresh` as the build the pages run from now on, rebundling the hot pages when
     /// `is_rebundled`.
     pub async fn follow(&mut self, refresh: &PageRefresh, is_rebundled: bool) {

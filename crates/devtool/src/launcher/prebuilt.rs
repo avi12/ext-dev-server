@@ -5,13 +5,24 @@
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use dev_hot::continuity::swap::SwapSettings;
 use dev_hot::extension::refresh::MANIFEST_FILE;
 use rayon::prelude::*;
 use zip::ZipArchive;
 
 use crate::error::{Error, Result};
 use crate::snapshot::{fingerprint, relative_name, snapshot};
+
+/// `swap` for an extension built elsewhere, whose folder the dev server writes nothing into.
+pub(super) fn without_writes(mut swap: Arc<SwapSettings>) -> Arc<SwapSettings> {
+    if swap.in_place.should_apply_locales {
+        tracing::warn!("applying locales writes into the build, so it is off with --extension");
+        Arc::make_mut(&mut swap).in_place.should_apply_locales = false;
+    }
+    swap
+}
 
 /// A zip to be loaded from the folder `unpacked`.
 #[derive(Debug, Clone)]

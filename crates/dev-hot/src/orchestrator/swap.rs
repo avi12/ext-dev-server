@@ -121,18 +121,24 @@ fn hold_for_jobs(
 pub(super) async fn swap_build<D: BrowserDriver>(
     driver: &D,
     running: &mut Running,
-    pass: Pass<'_>,
+    mut pass: Pass<'_>,
 ) -> Result<Applied> {
+    let messages = running.overlay.messages(&mut pass.build);
     let changed: BTreeSet<&str> = pass
         .build
         .changed_files
         .iter()
         .map(String::as_str)
         .collect();
-    let plan = running
+    let mut plan = running
         .pages
         .plan(&pass.build.refresh, &changed, pass.sources)
         .await;
+    if let Some(expression) = &messages {
+        running
+            .pages
+            .include_every_page(&mut plan, &pass.build.refresh, expression);
+    }
     let written = || {
         let build = &pass.build;
         let files = build.changed_files.iter();
@@ -159,6 +165,10 @@ pub(super) async fn swap_build<D: BrowserDriver>(
             tracing::warn!("open pages may show the cached copy of a changed file: {error}");
         }
     }
+    running
+        .overlay
+        .apply(driver, &build.refresh, messages.as_deref())
+        .await;
     // What the pages call into comes before any page
     let prepared = if is_content_change {
         Some(prepare_swap(driver, build.refresh, &build.changed_files).await?)

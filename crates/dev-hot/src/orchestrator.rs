@@ -6,6 +6,7 @@
 
 mod apply;
 mod held;
+mod overlay;
 mod report;
 mod swap;
 
@@ -19,6 +20,7 @@ use tokio_util::sync::CancellationToken;
 
 use self::apply::{apply, release_held};
 use self::held::Held;
+use self::overlay::Overlay;
 use self::report::report;
 use self::swap::swap_new_pages;
 use crate::changes::watcher::ChangeBatch;
@@ -55,6 +57,7 @@ struct Running {
     manifest_stamp: u64,
     swapped: Option<Arc<PageRefresh>>,
     pages: PageSwapper,
+    overlay: Overlay,
     jobs: JobSettings,
     /// What waits for the extension's jobs to end.
     held: Option<Held>,
@@ -108,6 +111,7 @@ pub async fn run<B: Builder, D: BrowserDriver>(
         manifest_stamp: loaded.refresh.manifest_stamp,
         swapped: None,
         pages,
+        overlay: Overlay::new(&loaded.refresh),
         jobs: loaded.jobs,
         held: None,
     };

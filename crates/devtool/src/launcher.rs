@@ -270,6 +270,10 @@ pub async fn run(args: DevArgs) -> Result<()> {
         prebuilt.as_ref(),
     );
     let batches = watcher::spawn(watched, shutdown.clone())?;
+    let swap = match prebuilt {
+        Some(_) => prebuilt::without_writes(project.swap.settings()),
+        None => project.swap.settings(),
+    };
     let mut builder = ExtensionBuilder {
         project_root: project_root.clone(),
         browser,
@@ -279,7 +283,7 @@ pub async fn run(args: DevArgs) -> Result<()> {
             |prebuilt| prebuilt.directory().to_path_buf(),
         ),
         prebuilt,
-        swap: project.swap.settings(),
+        swap: Arc::clone(&swap),
         built: Snapshot::default(),
         launched: LaunchSettings::new(Arc::clone(&environment)),
     };
@@ -292,7 +296,7 @@ pub async fn run(args: DevArgs) -> Result<()> {
     };
     tokio::try_join!(builder.first_build(), stop_leftovers)?;
     let extension_directory = builder.output_directory.clone();
-    let loaded = PageRefresh::read(&extension_directory, project.swap.settings())?;
+    let loaded = PageRefresh::read(&extension_directory, swap)?;
     let is_theme = loaded.is_theme;
     builder.launched.launch(browser, &extension_directory);
     if is_theme {

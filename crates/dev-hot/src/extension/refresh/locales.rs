@@ -57,6 +57,12 @@ pub const I18N_FACTORY: &str = r#"((locales, defaultLocale, current, extensionId
   return { getMessage, uiLanguage: chosen.replace("_", "-"), keys: Object.keys(messages) };
 })"#;
 
+/// Whether the output `file` is one of the build's messages.
+pub(super) fn is_locale_file(file: &str) -> bool {
+    file.strip_prefix(LOCALES_DIRECTORY)
+        .is_some_and(|below| below.starts_with('/'))
+}
+
 /// What a refresh not read from a build has for messages.
 static NO_LOCALES: LazyLock<Value> = LazyLock::new(|| Value::Object(Map::new()));
 
@@ -84,6 +90,18 @@ impl PageRefresh {
             return &NO_LOCALES;
         }
         &self.messages
+    }
+
+    /// Statements on one line that have `chrome.i18n.getMessage` of the extension context they run
+    /// in answer from this build's messages, which the browser read only as it loaded the
+    /// extension; as an expression they answer `"ok"`.
+    pub fn message_override_expression(&self) -> Result<String> {
+        let locales = serde_json::to_string(self.locales())?;
+        let default_locale = serde_json::to_string(&self.default_locale())?;
+        let factory = I18N_FACTORY.replace('\n', " ");
+        Ok(format!(
+            r#"(() => {{ const api = globalThis.chrome; if (!api?.runtime?.id || !api.i18n) return "ok"; const current = api.i18n.getMessage("@@ui_locale") || api.runtime.getManifest().current_locale; const built = {factory}({locales}, {default_locale}, current?.replace("-", "_"), api.runtime.id); for (const i18n of [api.i18n, globalThis.browser?.i18n]) {{ if (i18n) i18n.getMessage = built.getMessage; }} return "ok"; }})()"#
+        ))
     }
 
     /// The manifest's `default_locale`.

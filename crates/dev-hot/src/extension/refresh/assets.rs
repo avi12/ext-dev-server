@@ -7,10 +7,9 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::extension::pages::walk_scripts;
+use crate::extension::refresh::locales::is_locale_file;
 use crate::extension::refresh::MANIFEST_FILE;
 
-/// The folder of the messages, which the browser reads as it loads the extension.
-const LOCALES_DIRECTORY: &str = "_locales/";
 /// The one manifest key naming files the browser only serves.
 const SERVED_ONLY_KEY: &str = "web_accessible_resources";
 /// Code is swapped or reloaded for, never merely served.
@@ -60,6 +59,6 @@ pub(super) fn is_asset(file: &str, loaded: &BTreeSet<String>) -> bool {
     let is_script = SCRIPT_EXTENSIONS
         .iter()
         .any(|extension| file.ends_with(extension));
-    let is_read_at_load = file == MANIFEST_FILE || file.starts_with(LOCALES_DIRECTORY);
+    let is_read_at_load = file == MANIFEST_FILE || is_locale_file(file);
     !is_script && !is_read_at_load && !loaded.contains(file)
 }

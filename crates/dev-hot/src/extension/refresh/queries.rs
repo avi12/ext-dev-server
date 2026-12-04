@@ -4,6 +4,7 @@ use crate::extension::refresh::manifest::ManifestView;
 use serde::Deserialize;
 
 use crate::extension::content_scripts::{is_pattern_match, FrameUrl};
+use crate::extension::refresh::locales::is_locale_file;
 use crate::extension::refresh::{assets, PageRefresh, Stamps, MANIFEST_FILE};
 
 impl PageRefresh {
@@ -52,7 +53,10 @@ impl PageRefresh {
         if is_loaded_copy_kept {
             return false;
         }
+        let is_applied_in_place = (self.swap.in_place.should_apply_locales && is_locale_file(file))
+            || self.rulesets.iter().any(|ruleset| ruleset.file == file);
         is_page_file
+            || is_applied_in_place
             || self.is_asset(file)
             || self.is_extension_page_file(file)
             || is_descriptive_manifest_change

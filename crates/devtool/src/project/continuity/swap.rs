@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use dev_hot::continuity::swap::{ReplayEvent, SwapOrder, SwapSettings};
+use dev_hot::continuity::swap::{InPlace, ReplayEvent, SwapOrder, SwapSettings};
 use serde::Deserialize;
 
 /// The globals extensions commonly wrap, restored when the copy that wrapped them is released.
@@ -13,6 +13,19 @@ const DEFAULT_RESTORED_GLOBALS: [&str; 5] = [
     "history.pushState",
     "history.replaceState",
 ];
+
+/// What the browser reads only as it loads the extension.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LoadedOnce {
+    /// `_locales`: `chrome.i18n.getMessage` answers from the build, while what the browser
+    /// resolved as it loaded the extension (`__MSG_` in the manifest and stylesheets) waits for a
+    /// reload.
+    Locales,
+    /// Static `declarativeNetRequest` rulesets: the extension's background disables each changed
+    /// one and adds its rules as session rules.
+    Rulesets,
+}
 
 /// How the scripts are swapped. Every default is the plain swap, for extensions that retire their
 /// own old copies (as WXT's content script context does).
@@ -44,6 +57,9 @@ pub struct SwapConfig {
     pub injected_scripts: Vec<String>,
     /// Globals of the page's own world restored when the copy that overwrote them is released.
     pub restore_globals: Vec<String>,
+    /// What the browser reads only as it loads the extension, applied to the running one all the
+    /// same instead of reloading it.
+    pub apply_without_reload: Vec<LoadedOnce>,
 }
 
 impl Default for SwapConfig {
@@ -58,6 +74,7 @@ impl Default for SwapConfig {
             should_fire_installed_event: true,
             injected_scripts: Vec::new(),
             restore_globals: DEFAULT_RESTORED_GLOBALS.map(str::to_owned).to_vec(),
+            apply_without_reload: Vec::new(),
         }
     }
 }
@@ -75,6 +92,10 @@ impl SwapConfig {
             is_installed_event_skipped: !self.should_fire_installed_event,
             injected_scripts: self.injected_scripts.clone(),
             restored_globals: self.restore_globals.clone(),
+            in_place: InPlace {
+                should_apply_locales: self.apply_without_reload.contains(&LoadedOnce::Locales),
+                should_apply_rulesets: self.apply_without_reload.contains(&LoadedOnce::Rulesets),
+            },
         })
     }
 }
@@ -106,6 +127,7 @@ mod tests {
             fire-installed-event = false
             injected-scripts = ["youtube-page.js"]
             restore-globals = ["fetch"]
+            apply-without-reload = ["locales", "rulesets"]
 
             [[swap.replay-events]]
             script = "content-scripts/document-worker.js"
@@ -120,6 +142,7 @@ mod tests {
         assert!(settings.is_installed_event_skipped);
         assert!(settings.is_reloaded_for("content-scripts/main-world.js"));
         assert_eq!(settings.restored_globals, ["fetch"]);
+        assert!(settings.in_place.should_apply_locales && settings.in_place.should_apply_rulesets);
         let replay = settings
             .replays_of("content-scripts/document-worker.js")
             .next();

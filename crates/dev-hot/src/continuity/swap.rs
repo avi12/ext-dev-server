@@ -50,6 +50,15 @@ pub struct ReplayEvent {
     pub kind: String,
 }
 
+/// What is applied to the running extension rather than taken in by a reload.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct InPlace {
+    /// Rebuilt `_locales`.
+    pub should_apply_locales: bool,
+    /// Rebuilt static rulesets, as session rules.
+    pub should_apply_rulesets: bool,
+}
+
 /// How the project's scripts are swapped.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SwapSettings {
@@ -74,6 +83,9 @@ pub struct SwapSettings {
     /// Globals of the page's own world restored when the copy that overwrote them is released, as
     /// dotted paths from the global object.
     pub restored_globals: Vec<String>,
+    /// What the browser reads only as it loads the extension, applied to the running one all the
+    /// same.
+    pub in_place: InPlace,
 }
 
 impl SwapSettings {

@@ -10,6 +10,7 @@ mod locales;
 mod manifest;
 mod marks;
 mod queries;
+mod rulesets;
 mod script;
 
 use std::collections::BTreeSet;
@@ -30,6 +31,8 @@ pub use manifest::MANIFEST_FILE;
 use manifest::{icon_paths, manifest_stamp, Manifest};
 use marks::style_expression;
 pub use marks::Stamps;
+use rulesets::read_rulesets;
+pub use rulesets::{restore_expression, stand_in_expression, Ruleset};
 use script::Known;
 pub use script::{is_same_source, Script, BUILD_QUERY};
 
@@ -84,6 +87,8 @@ pub struct PageRefresh {
     pub build_tag: u64,
     /// Every locale's messages in the build, by locale, read once with it.
     pub messages: Arc<Value>,
+    /// The static rulesets as built, when the project has rebuilt ones applied in place.
+    pub rulesets: Vec<Ruleset>,
     /// The marks a document is handed, kept once worked out.
     pub stamps: Stamps,
 }
@@ -116,6 +121,9 @@ impl PageRefresh {
             refresh
                 .injected_scripts
                 .push(Script::read(output_directory, file)?);
+        }
+        if swap.in_place.should_apply_rulesets {
+            refresh.rulesets = read_rulesets(output_directory, &manifest_value);
         }
         refresh.swap = swap;
 
