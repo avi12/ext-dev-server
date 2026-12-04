@@ -7,6 +7,10 @@ const LINK_TAG: &str = "link";
 const STYLESHEET_REL: &str = "stylesheet";
 const MODULE_PRELOAD_REL: &str = "modulepreload";
 const IMPORT_KEYWORDS: [&str; 2] = ["from", "import"];
+/// Opens `new Worker(...)` and `new SharedWorker(...)`.
+const WORKER_CONSTRUCTOR: &str = "Worker(";
+/// What bundlers wrap a worker's address in.
+const WORKER_ADDRESS_WRAPPER: &str = "new URL(";
 const QUOTES: [char; 3] = ['"', '\'', '`'];
 const PARENT_SEGMENT: &str = "..";
 const SOURCE_MAP_COMMENT: &str = "//# sourceMappingURL=";
@@ -157,13 +161,14 @@ fn literal(text: &str) -> Option<&str> {
     inner.get(..inner.find(quote)?)
 }
 
-/// The files of the build that the script at `file` imports.
+/// The files of the build that the script at `file` imports or starts as web workers.
 pub(super) fn imported_files<'source>(
     file: &'source str,
     source: &'source str,
 ) -> impl Iterator<Item = String> + 'source {
     module_imports(source)
         .into_iter()
+        .chain(worker_scripts(source))
         .filter_map(move |specifier| resolve(file, specifier))
 }
 
@@ -188,6 +193,21 @@ fn module_imports(source: &str) -> Vec<&str> {
         }
     }
     found
+}
+
+/// The scripts a built script starts as web workers. A new worker reads its file anew, so a rebuild
+/// of it takes the page that starts it, not the extension. A bare name is taken as beside the
+/// script, as the page's own scripts usually are.
+fn worker_scripts(source: &str) -> impl Iterator<Item = &str> {
+    source
+        .match_indices(WORKER_CONSTRUCTOR)
+        .filter_map(|(start, constructor)| {
+            let after = source.get(start + constructor.len()..)?.trim_start();
+            let address = after
+                .strip_prefix(WORKER_ADDRESS_WRAPPER)
+                .map_or(after, str::trim_start);
+            literal(address)
+        })
 }
 
 #[cfg(test)]
@@ -237,6 +257,13 @@ mod tests {
         );
         assert_eq!(resolve("a.html", "https://cdn/x.js"), None);
         assert_eq!(resolve("a.html", "//cdn/x.js"), None);
+    }
+
+    #[test]
+    fn built_scripts_start_their_workers() {
+        let source = r#"new Worker("worker.js");new SharedWorker(new URL("/assets/s.js",import.meta.url));new Worker(url)"#;
+        let started: Vec<String> = imported_files("page.js", source).collect();
+        assert_eq!(started, ["worker.js", "assets/s.js"]);
     }
 
     #[test]
