@@ -46,12 +46,14 @@ Never work in a copy or sibling directory of the repository. Parallel work happe
 4. Move each consuming extension's pin and commit `build: move to ext-dev-server vX.Y.Z`. No store deploys
 
 # Known gaps
-- Chromium: a reload the server didn't make carries nothing, and the toolbar popup is not reopened
-- Chromium: after a forced reload `storage.session` is there from the start, but alarms come back about a second later, so an earlier read finds none (Firefox has them from the start)
-- Chromium: a frame never linked to the extension has no `sender.frameId` below the top frame, and is matched to its tab by window, address, title, then order
-- Chromium: a reloaded `devtools_page` doesn't get back its panels' events until DevTools reopens, and an offscreen document made before an attach isn't made again after a reload
+- Firefox: every lookup takes the first temporary add-on. Android's app outlives a session, so another project's add-on left in it can be picked instead (seen: a permission change reinstalled); force-stop Firefox between projects
+- Firefox: a required permission added live is persisted, and an Android profile still grants it in a later session whose manifest no longer asks
+- Firefox: a changed gecko id, `theme`, `theme_experiment` or `experiment_apis` reinstalls, and `__MSG_` text in the manifest and stylesheets stays until one
+- Chromium: many manifest keys are read only at load and reload (README table), and `runtime.getManifest()` stays old after a live apply. A removed command, a changed background `type` and an added or removed action were judged, not probed
+- Chromium: until a reload, its own UI keeps the loaded `name`, `description` and command descriptions
+- Chromium: a reload the server didn't make puts back the last reported state (open pages about a second old) without learned frame ids; with no background only `storage.session`
+- Chromium: an offscreen document made before an attach is made again with reason `DOM_PARSER`
 - Chromium: a tab open before the server keeps the nodes without an id that the browser's own MAIN-world copy inserted
-- Firefox: a background swap can't rerun isolated content scripts, so one holding a port has to reconnect itself
-- Applying `_locales` without a reload leaves manifest and CSS `__MSG_` text, and Firefox content scripts, on the loaded messages
-- Not tried in a real browser: `[jobs]` holds and `[resume]` job restarts across a Firefox background swap; Opera for any of the above
 - Opera applies no extension themes and is refused up front
+- Not tried in a real browser: `[jobs]` holds and `[resume]` job restarts across a Firefox background swap; DevTools reopening after a reload, a managed schema, default ruleset swaps and `_locales` with `--extension`; Opera for any of the above
+- Intermittent, cause unknown: one Firefox attach failed to start; one Edge run left 3 frames unrelayed
