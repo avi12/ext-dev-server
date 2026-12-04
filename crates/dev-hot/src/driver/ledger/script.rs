@@ -144,6 +144,29 @@ pub(super) const INSTALL: &str = r#"(() => {
   const NODE_PRUNE_AT = 512;
   const insertedBy = node => node instanceof DocumentFragment ? [...node.childNodes] : node instanceof Node ? [node] : [];
   const refused = { appendChild: args => args[0], insertBefore: args => args[0], replaceChild: args => args[1], insertAdjacentElement: () => null };
+  const insertedNodes = new WeakSet();
+  // A ledger that joins a document with a body is late: the browser's own copy may have put nodes
+  // there that nothing recorded. The one that can be told is the twin of a node a rebuilt copy
+  // creates: same parent, tag and id. Without an id it may as well be the page's, so it stays
+  const isLate = !isIsolated && Boolean(globalThis.document?.body);
+  const createdNodes = new WeakSet();
+  if (isLate) {
+    for (const name of ["createElement", "createElementNS"]) {
+      const create = Document.prototype[name];
+      Document.prototype[name] = function (...args) {
+        const element = apply(create, this, args);
+        if (copyOf()?.includes(build)) createdNodes.add(element);
+        return element;
+      };
+    }
+  }
+  const removeTwins = node => {
+    if (!createdNodes.has(node) || !node.id || !node.isConnected) return;
+    for (const other of [...(node.parentNode?.children ?? [])]) {
+      const isTwin = other !== node && !insertedNodes.has(other) && other.id === node.id && other.localName === node.localName;
+      if (isTwin) safely(() => other.remove());
+    }
+  };
   const insertion = (prototype, name, nodesOf) => {
     const original = prototype?.[name];
     if (typeof original !== "function") return;
@@ -155,7 +178,11 @@ pub(super) const INSTALL: &str = r#"(() => {
       const nodes = nodesOf(args).flatMap(insertedBy).filter(node => !node.isConnected);
       const outcome = apply(original, this, args);
       const entry = entryOf(url);
-      for (const node of nodes) entry.nodes.push(new WeakRef(node));
+      for (const node of nodes) {
+        entry.nodes.push(new WeakRef(node));
+        insertedNodes.add(node);
+        removeTwins(node);
+      }
       if (entry.nodes.length > NODE_PRUNE_AT) entry.nodes = entry.nodes.filter(node => node.deref()?.isConnected);
       return outcome;
     };
