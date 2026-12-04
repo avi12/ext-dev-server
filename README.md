@@ -292,10 +292,27 @@ The app's own profile is used, nothing is cloned. For the session the server set
 | User scripts (files) | Registered again and swapped into the open pages that ran them | Documents loaded from then on run the new file; no reinstall |
 | Files read on request: images, fonts, JSON, wasm and other data, `web_accessible_resources` ones included | No reload; the pages' caches are emptied, so the next request reads the new file | No reinstall; the image cache is emptied |
 | Files the browser takes in at load (`_locales`, DNR rulesets and anything else the manifest names outside `web_accessible_resources`) or a script imports | Reloads the extension; `_locales` and rulesets can be [applied without it](#messages-and-rulesets-without-a-reload) | No reinstall: the caches are emptied, `_locales` and rulesets [taken in](#messages-and-rulesets-without-a-reload) |
-| Manifest keys the browser never reads (version, description...) | Nothing to do | Nothing to do |
+| Manifest keys a running extension never reads (version, description, `minimum_chrome_version`, `update_url`...) | Nothing to do | Nothing to do |
+| [Manifest changes the browser takes live](#manifest-changes-without-a-reload) | Applied to the running extension | Applied to the loaded add-on |
 | Any other manifest change | Reloads the extension; open tabs are relinked | Reinstalls the add-on |
 
 An element already showing a changed image keeps the old one until its page asks for it again (a reload, or a new element). A script no entry, page or `injected-scripts` names still reloads the extension on Chromium; Firefox empties its script caches instead. Only a manifest change reinstalls a Firefox add-on. Sandbox pages (the manifest's `sandbox` key: Chromium, and Firefox 154 or later) take stylesheet swaps like any extension page.
+
+### Manifest changes without a reload
+
+Applied when every changed key is listed here and no other file of the build takes a reload; otherwise the extension is reloaded or reinstalled as usual. While a job runs, the change is held with the rest.
+
+| Key | Chrome, Edge, Opera | Firefox, Firefox for Android |
+| --- | --- | --- |
+| `action`, `browser_action`: title, popup, icon | `action.set*`; a value the extension set itself is kept; removing the icon reloads | The button's defaults, under whatever the extension set; removing the icon reinstalls (`page_action` too) |
+| `side_panel.default_path` | `sidePanel.setOptions` | Reinstalls |
+| `sidebar_action`: title, panel, icon | Opera: title and panel through `opr.sidebarAction` | The sidebar's defaults |
+| `commands` | Changed `suggested_key`s are rebound on the extensions page, unless rebound by hand; a command added, removed or described anew reloads | Registered again, additions and removals included |
+| `omnibox`, `devtools_page` (open toolboxes keep theirs), `chrome_url_overrides` | Reloads | Registered again, when the key was there before |
+| `content_scripts` | Reloads | Replaced in every process; an entry with only new files also runs in the open tabs it matches, others apply to pages loaded from now on; a removed entry's running copies stay until their page reloads |
+| `permissions`, `optional_permissions`, `host_permissions` | Reloads | Granted and revoked; an API permission restarts the background |
+
+Everything else takes a reload, `name`, `icons`, `options_page`, `options_ui`, `web_accessible_resources`, `content_security_policy`, `background`, `declarative_net_request`, `externally_connectable` and `default_locale` among them. On Chromium, `runtime.getManifest()` keeps answering the loaded manifest until the next reload.
 
 ### What a Firefox reinstall keeps
 
