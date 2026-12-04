@@ -7,8 +7,10 @@
 //! permissions and the rest are read and written by the extension itself.
 
 mod adopt;
+mod frame_ids;
 mod messaging;
 mod pages;
+mod position;
 mod requests;
 mod shim;
 mod tabs;
@@ -25,6 +27,7 @@ use crate::driver::cdp::supervisor::{reconcile, Relay, Shared};
 use crate::error::{Error, Result};
 
 pub(super) use self::adopt::adopt_listeners;
+pub(super) use self::frame_ids::frame_of;
 use self::messaging::{deliver_tab_message, forward_messaging, TAB_EVENTS};
 pub(super) use self::pages::extension_pages;
 pub(super) use self::requests::RESET_EXPRESSION;

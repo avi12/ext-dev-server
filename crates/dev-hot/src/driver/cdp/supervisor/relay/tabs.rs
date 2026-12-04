@@ -1,28 +1,29 @@
 //! Telling which of the browser's tabs a relayed world is in, without touching anything the page
 //! can see. A tab whose frames were linked when a reload came is already known by the id the
 //! extension told (`carry::identities`). Otherwise a frame in a process of its own belongs to the
-//! tab of the page above it, and a tab is told among the background's by its address, title and
-//! window; the protocol names no tab id, so tabs alike in all three that were never linked are
-//! told apart only by the order they are asked for in, each taking an id no other has taken.
+//! tab of the page above it, and the page's tab is the one at its window and place in the tab
+//! strip (`position`). A browser that tells no place has its tabs told apart by address and title,
+//! alike ones by the order they are asked for, each taking an id no other has taken.
 
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::driver::cdp::access::http;
 use crate::driver::cdp::access::target::CdpTarget;
-use crate::driver::cdp::supervisor::relay::outcome_in_worker;
+use crate::driver::cdp::supervisor::relay::{outcome_in_worker, position};
 use crate::driver::cdp::supervisor::Shared;
 
 const TARGETS_PATH: &str = "/json/list";
 /// The background's open tabs, as far as it can see them.
 const OPEN_TABS: &str =
-    "(async () => (await chrome.tabs.query({})).map(({ id, url, title, windowId }) => ({ id, url, title, windowId })))()";
+    "(async () => (await chrome.tabs.query({})).map(({ id, index, url, title, windowId }) => ({ id, index, url, title, windowId })))()";
 
 /// One open tab, as the background sees it.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct OpenTab {
     id: i64,
+    index: i64,
     #[serde(default)]
     url: String,
     #[serde(default)]
@@ -63,24 +64,14 @@ async fn window_of(shared: &Shared, target_id: &str) -> Option<i64> {
     Some(window.window_id)
 }
 
-async fn look_up(shared: &Shared, page: &str) -> Option<i64> {
-    let target_id = shared.state().documents.get(page).cloned()?;
-    let list = http::get(&shared.endpoint, TARGETS_PATH).await.ok()?;
-    let targets: Vec<CdpTarget> = serde_json::from_str(&list).ok()?;
-    let target = targets
-        .into_iter()
-        .find(|target| target.id.0 == target_id)?;
-    let window = window_of(shared, &target_id).await?;
-    let tabs = outcome_in_worker(shared, Ok(OPEN_TABS.to_owned()))
-        .await
-        .ok()?;
-    let tabs: Vec<OpenTab> = serde_json::from_value(tabs).ok()?;
+/// The tab among `tabs` by address and title alone, for a browser that tells no place.
+fn told_apart(shared: &Shared, tabs: &[&OpenTab], target: &CdpTarget) -> Option<i64> {
     let state = shared.state();
-    let untaken = |tab: &&OpenTab| !state.tab_ids.values().any(|taken| *taken == tab.id);
     let at_address: Vec<&OpenTab> = tabs
         .iter()
-        .filter(|tab| tab.window_id == window && tab.url == target.url)
-        .filter(untaken)
+        .copied()
+        .filter(|tab| tab.url == target.url)
+        .filter(|tab| !state.tab_ids.values().any(|taken| *taken == tab.id))
         .collect();
     // A title tells tabs at one address apart, unless it changed while they were read
     let titled: Vec<&OpenTab> = at_address
@@ -105,6 +96,32 @@ async fn look_up(shared: &Shared, page: &str) -> Option<i64> {
     alike.first().copied()
 }
 
+async fn look_up(shared: &Shared, page: &str) -> Option<i64> {
+    let target_id = shared.state().documents.get(page).cloned()?;
+    let list = http::get(&shared.endpoint, TARGETS_PATH).await.ok()?;
+    let targets: Vec<CdpTarget> = serde_json::from_str(&list).ok()?;
+    let target = targets
+        .into_iter()
+        .find(|target| target.id.0 == target_id)?;
+    let (window, place, tabs) = tokio::join!(
+        window_of(shared, &target_id),
+        position::strip_index(shared, &target_id, &target.url),
+        outcome_in_worker(shared, Ok(OPEN_TABS.to_owned())),
+    );
+    let window = window?;
+    let tabs: Vec<OpenTab> = serde_json::from_value(tabs.ok()?).ok()?;
+    let in_window: Vec<&OpenTab> = tabs.iter().filter(|tab| tab.window_id == window).collect();
+    // The address is empty for a tab the extension may not read
+    let at_place = in_window.iter().find(|tab| {
+        let is_at_address = tab.url.is_empty() || tab.url == target.url;
+        Some(tab.index) == place && is_at_address
+    });
+    match at_place {
+        Some(tab) => Some(tab.id),
+        None => told_apart(shared, &in_window, &target),
+    }
+}
+
 /// Records the tab id the extension itself told of the frame of `session`.
 pub(in crate::driver::cdp::supervisor) fn remember_tab(shared: &Shared, session: &str, id: i64) {
     let page = page_session(shared, session);
@@ -118,7 +135,7 @@ pub(in crate::driver::cdp::supervisor) async fn tab_of(
 ) -> Option<i64> {
     let page = page_session(shared, session);
     // Held until the id is recorded, so tabs that look alike are not given the same one
-    let _one_at_a_time = shared.looking_up_tab.lock().await;
+    let _one_at_a_time = shared.identifying.lock().await;
     if let Some(id) = shared.state().tab_ids.get(&page) {
         return Some(*id);
     }

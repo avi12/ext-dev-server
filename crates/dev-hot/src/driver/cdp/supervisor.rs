@@ -153,8 +153,9 @@ pub(super) struct Shared {
     restart: RestartSettings,
     /// One reconciliation at a time.
     reconciling: tokio::sync::Mutex<()>,
-    /// One tab id lookup at a time: each takes an id no other tab has taken.
-    looking_up_tab: tokio::sync::Mutex<()>,
+    /// One tab or frame id lookup at a time: each tab takes an id no other has, and the browser
+    /// records one trace at a time.
+    identifying: tokio::sync::Mutex<()>,
 }
 
 impl Shared {
@@ -302,7 +303,7 @@ pub(super) fn spawn(
         restart,
         resume,
         reconciling: tokio::sync::Mutex::new(()),
-        looking_up_tab: tokio::sync::Mutex::new(()),
+        identifying: tokio::sync::Mutex::new(()),
     });
     let (sender, commands) = mpsc::unbounded_channel();
     tokio::spawn(run(shared, events, commands));

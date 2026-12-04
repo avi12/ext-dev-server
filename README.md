@@ -341,6 +341,8 @@ Chromium drops the extension's runtime state and closes its pages as it reloads 
 - Open side panels are opened again, a tab's own with its path, and the toolbar popup if it was open
 - Relayed content scripts keep the tab id and frame id they had, so `sender.frameId` is right in subframes and `tabs.sendMessage` with a `frameId` reaches that frame. For this, just before the reload each linked content script sends the old background one message, which its own listeners don't see (an open extension page's `runtime.onMessage` does)
 
+A frame the extension never ran in (host access granted after it loaded) is told its real tab id and frame id too: the tab by its place in the tab strip, a subframe by a browser trace of about a second, in which the page sees nothing.
+
 A reload the server doesn't make (the extensions page's button, the extension's own `chrome.runtime.reload`, an update) can't be seen coming, so what is put back is what the extension reported as it changed and what was open about a second before. Running `[resume]` jobs restart too. Relayed content scripts then have no frame id learned beforehand. An extension with no background gets `storage.session` back in the next page of it you open, and its tabs are not reopened.
 
 ### What a Chromium background swap releases

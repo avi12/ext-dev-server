@@ -100,6 +100,12 @@ async fn start_relayed(
         Some(identity) => Some(identity.tab_id),
         None => tab.tab_id(shared).await,
     };
+    // A top frame's id is the same in every tab
+    let extension_frame = match identity {
+        Some(identity) => Some(identity.frame_id),
+        None if frame.is_top => None,
+        None => relay::frame_of(shared, session, context_id, &frame.url).await,
+    };
     {
         let mut state = shared.state();
         // The browser hands back the world of the same name an earlier run made, which was stopped
@@ -109,7 +115,7 @@ async fn start_relayed(
             frame_id: frame.frame_id.clone(),
             context_id,
             tab_id,
-            extension_frame: identity.map(|identity| identity.frame_id),
+            extension_frame,
             is_top: frame.is_top,
         });
     }
