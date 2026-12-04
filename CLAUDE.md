@@ -47,6 +47,7 @@ Never work in a copy or sibling directory of the repository. Parallel work happe
 
 # Known gaps
 - Chromium: a reload the server didn't make carries nothing, and the toolbar popup is not reopened
+- Chromium: after a forced reload `storage.session` is there from the start, but alarms come back about a second later, so an earlier read finds none (Firefox has them from the start)
 - Chromium: a frame never linked to the extension has no `sender.frameId` below the top frame, and is matched to its tab by window, address, title, then order
 - Chromium: a reloaded `devtools_page` doesn't get back its panels' events until DevTools reopens, and an offscreen document made before an attach isn't made again after a reload
 - Chromium: a tab open before the server keeps the nodes without an id that the browser's own MAIN-world copy inserted
