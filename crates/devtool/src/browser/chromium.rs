@@ -10,6 +10,7 @@ use std::process::{Command, Stdio};
 
 use dev_hot::driver::cdp::CdpClient;
 use dev_hot::extension::refresh::{PageRefresh, MANIFEST_FILE};
+use dev_hot::types::Port;
 use serde::Deserialize;
 use tokio::process::Child;
 
@@ -121,9 +122,18 @@ pub(crate) struct Launched {
     pub(crate) extension_id: Option<String>,
 }
 
-/// Launches the browser on the start page, or, replacing one, on its `reopened` tabs (the start
-/// page when it showed none) without asking for the focus.
-pub(crate) async fn launch(launch: Launch<'_>, reopened: Option<&[String]>) -> Result<Launched> {
+/// How the browser is given the extension.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sideload {
+    /// `Extensions.loadUnpacked`, once the browser runs.
+    OverPipe,
+    /// `--load-extension`, for an Opera without the pipe's load command. Never with the pipe load,
+    /// which would load it a second time and leave the first background worker behind, dead.
+    BySwitch,
+}
+
+/// The browser on its dev profile and debug `port`.
+fn command(launch: &Launch<'_>, port: Port, sideload: Sideload, is_theme: bool) -> Result<Command> {
     let Launch {
         browser,
         project,
@@ -131,11 +141,7 @@ pub(crate) async fn launch(launch: Launch<'_>, reopened: Option<&[String]>) -> R
         extension_directory,
         environment,
         ..
-    } = launch;
-    profile::chromium::setup(profile_directory, browser, environment).await?;
-    let ManifestName { name, theme } = ManifestName::read(extension_directory)?;
-    let is_opera = browser == Browser::Opera;
-    let port = claim_port(project.port(browser), "debug")?;
+    } = *launch;
     let mut command = Command::new(find_binary(browser, environment)?);
     command
         .arg(format!("--user-data-dir={}", profile_directory.display()))
@@ -153,7 +159,7 @@ pub(crate) async fn launch(launch: Launch<'_>, reopened: Option<&[String]>) -> R
             project.is_edge_sign_in_allowed,
             &project.chromium_args,
         ));
-    if theme.is_some() {
+    if is_theme {
         // The profile is seeded from the real one, whose own installed theme the browser would
         // otherwise put back over the developed one moments after each repaint
         command.arg(format!(
@@ -161,13 +167,14 @@ pub(crate) async fn launch(launch: Launch<'_>, reopened: Option<&[String]>) -> R
             extension_directory.display()
         ));
     }
+    let is_opera = browser == Browser::Opera;
     if !is_opera {
         // The browser's own first window would show a new tab from before the extension was
         // loaded; the start page opens the window instead
         command.arg("--no-startup-window");
     }
-    if is_opera {
-        // An Opera without the pipe's load command still sideloads from the command line
+    let is_sideloaded_by_switch = sideload == Sideload::BySwitch;
+    if is_sideloaded_by_switch {
         command.arg(format!(
             "--load-extension={}",
             extension_directory.display()
@@ -177,13 +184,34 @@ pub(crate) async fn launch(launch: Launch<'_>, reopened: Option<&[String]>) -> R
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    Ok(command)
+}
+
+/// Launches the browser on the start page, or, replacing one, on its `reopened` tabs (the start
+/// page when it showed none) without asking for the focus.
+pub(crate) async fn launch(launch: Launch<'_>, reopened: Option<&[String]>) -> Result<Launched> {
+    let Launch {
+        browser,
+        project,
+        profile_directory,
+        extension_directory,
+        environment,
+        ..
+    } = launch;
+    profile::chromium::setup(profile_directory, browser, environment).await?;
+    let ManifestName { name, theme } = ManifestName::read(extension_directory)?;
+    let is_opera = browser == Browser::Opera;
+    let is_theme = theme.is_some();
+    let port = claim_port(project.port(browser), "debug")?;
     let start_page = std::slice::from_ref(&project.start_url);
     let pages = reopened
         .filter(|tabs| !tabs.is_empty())
         .unwrap_or(start_page);
     let is_replacement = reopened.is_some();
-    let starting = pipe::launch(command, extension_directory, is_replacement).await?;
+    let browser_command = command(&launch, port, Sideload::OverPipe, is_theme)?;
+    let starting = pipe::launch(browser_command, extension_directory, is_replacement).await?;
     log_event(&format!("{} debug port {}", browser.name(), port.get()));
+    let client_name = name.clone();
     let client =
         CdpClient::new(port, name, starting.loader.clone()).resuming(project.resume.settings());
     let loaded = PageRefresh::read(extension_directory, project.swap.settings())?;
@@ -194,7 +222,10 @@ pub(crate) async fn launch(launch: Launch<'_>, reopened: Option<&[String]>) -> R
     } else {
         Some(client.holding_loads().await?)
     };
-    let pipe::Launched { process, outcome } = starting.load(pages).await?;
+    let pipe::Launched {
+        mut process,
+        outcome,
+    } = starting.load(pages).await?;
     match outcome {
         Ok(extension_id) => Ok(Launched {
             process,
@@ -207,8 +238,16 @@ pub(crate) async fn launch(launch: Launch<'_>, reopened: Option<&[String]>) -> R
         // Returning drops the hold, which lets everything held go
         Err(error) if is_opera => {
             log_event(&format!(
-                "Opera refused the pipe load ({error}) - pages and the background that start after a swap run the loaded build"
+                "Opera refused the pipe load ({error}) - starting it again with the extension on its command line; pages and the background that start after a swap run the loaded build"
             ));
+            process.kill().await?;
+            let browser_command = command(&launch, port, Sideload::BySwitch, is_theme)?;
+            let starting =
+                pipe::launch(browser_command, extension_directory, is_replacement).await?;
+            let client = CdpClient::new(port, client_name, starting.loader.clone())
+                .resuming(project.resume.settings());
+            // The pipe load stays refused, and the switch has the extension loaded already
+            let pipe::Launched { process, .. } = starting.load(pages).await?;
             Ok(Launched {
                 process,
                 client,
