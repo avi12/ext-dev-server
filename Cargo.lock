@@ -325,7 +325,7 @@ checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
 name = "dev-hot"
-version = "0.5.3"
+version = "0.6.0"
 dependencies = [
  "base64",
  "futures-util",
@@ -342,7 +342,7 @@ dependencies = [
 
 [[package]]
 name = "devtool"
-version = "0.5.3"
+version = "0.6.0"
 dependencies = [
  "clap",
  "command-fds",
@@ -1146,7 +1146,7 @@ dependencies = [
 
 [[package]]
 name = "private-desktop"
-version = "0.5.3"
+version = "0.6.0"
 dependencies = [
  "windows-sys 0.61.2",
 ]
