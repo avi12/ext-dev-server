@@ -79,7 +79,7 @@ const REDRAW_ICON: &str = r"(async () => {
 
 /// `source` in a function of its own, where its declarations shadow the ones an earlier copy left
 /// in the global scope instead of failing on them. `this` stays the global scope.
-fn in_own_scope(source: &str) -> String {
+pub(in crate::driver::cdp::session) fn in_own_scope(source: &str) -> String {
     format!("(function () {{{source}\n}}).call(globalThis);")
 }
 

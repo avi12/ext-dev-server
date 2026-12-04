@@ -22,7 +22,7 @@ use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
 
 use self::frames::{frame_contexts, matching_frames, FrameContexts};
 use self::handover::Handover;
-use self::worker::REMOVE_LISTENERS_FUNCTION;
+use self::worker::{in_own_scope, REMOVE_LISTENERS_FUNCTION};
 use crate::driver::cdp::protocol::{
     encode_command, CallArgument, CallFunctionParams, ContextCreated, EvaluateParams,
     EventListeners, EventListenersParams, ExecutionContext, Frame, FrameTreeResult, Incoming,
@@ -36,6 +36,8 @@ use crate::extension::content_scripts::FrameUrl;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 /// True in a content script context that still reaches its extension.
+/// What a script that declares a name again throws.
+const REDECLARED_ERROR: &str = "has already been declared";
 const LINKED_CHECK: &str = "Boolean(globalThis.chrome?.runtime?.id)";
 /// What Chrome answers for a context its document's navigation destroyed.
 const GONE_CONTEXT_ERRORS: [&str; 2] = [
@@ -280,10 +282,20 @@ impl Session {
     }
 
     /// The value of `expression` in one context; a thrown exception is logged and yields nothing,
-    /// as does a context that is gone, whose new document gets its scripts as it loads.
+    /// as does a context that is gone, whose new document gets its scripts as it loads. A script
+    /// whose `let`, `const` or `class` an earlier copy already declared there runs in a scope of
+    /// its own instead: that is refused before any of it runs.
     async fn value_in(&mut self, expression: &str, context_id: u64) -> Result<Option<Value>> {
         let parameters = EvaluateParams::in_context(expression, context_id);
-        match self.evaluated(&parameters).await {
+        let mut outcome = self.evaluated(&parameters).await;
+        let is_redeclaration =
+            matches!(&outcome, Err(Error::Protocol(thrown)) if thrown.contains(REDECLARED_ERROR));
+        if is_redeclaration {
+            let scoped = in_own_scope(expression);
+            let parameters = EvaluateParams::in_context(&scoped, context_id);
+            outcome = self.evaluated(&parameters).await;
+        }
+        match outcome {
             Ok(result) => Ok(result.value),
             Err(Error::Protocol(message)) if is_gone_context(&message) => {
                 tracing::debug!("a document left before a script ran in it: {message}");
