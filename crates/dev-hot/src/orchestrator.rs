@@ -14,6 +14,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
+use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio::time::{interval, Instant, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
@@ -55,6 +56,8 @@ pub trait Builder: Send {
 /// since, which whatever starts from now on is handed.
 struct Running {
     manifest_stamp: u64,
+    /// The manifest the running extension goes by: the loaded one, with what was applied since.
+    manifest: Value,
     swapped: Option<Arc<PageRefresh>>,
     pages: PageSwapper,
     overlay: Overlay,
@@ -109,6 +112,7 @@ pub async fn run<B: Builder, D: BrowserDriver>(
     idle_checks.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut running = Running {
         manifest_stamp: loaded.refresh.manifest_stamp,
+        manifest: loaded.refresh.manifest.clone(),
         swapped: None,
         pages,
         overlay: Overlay::new(&loaded.refresh),

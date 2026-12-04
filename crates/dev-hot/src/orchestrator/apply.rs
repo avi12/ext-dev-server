@@ -1,11 +1,14 @@
 //! Applying a build to the browser: a swap, a reload when part of it can't be swapped, or a hold
 //! while one of the extension's jobs runs.
 
+use std::collections::BTreeSet;
+
 use tokio::time::Instant;
 
 use crate::continuity::jobs::JobSettings;
 use crate::driver::BrowserDriver;
 use crate::error::Result;
+use crate::extension::manifest_change::newly_named;
 use crate::extension::pages::PageUpdate;
 use crate::extension::refresh::{PageRefresh, MANIFEST_FILE};
 use crate::orchestrator::overlay::forget_own_files;
@@ -117,6 +120,27 @@ pub(super) struct Pass<'sources> {
     pub(super) held_pages: Vec<PageUpdate>,
 }
 
+/// Whether the running extension took the build's manifest without a reload.
+async fn is_manifest_applied<D: BrowserDriver>(
+    driver: &D,
+    running: &mut Running,
+    refresh: &PageRefresh,
+) -> bool {
+    match driver.apply_manifest(&running.manifest, refresh).await {
+        Ok(false) => false,
+        Ok(true) => {
+            tracing::info!("Applied the manifest changes to the running extension");
+            running.manifest_stamp = refresh.manifest_stamp;
+            running.manifest.clone_from(&refresh.manifest);
+            true
+        }
+        Err(error) => {
+            tracing::warn!("The manifest changes could not be applied in place: {error}");
+            false
+        }
+    }
+}
+
 /// Applies a build to the browser: a swap, or a reload when part of it can't be swapped.
 async fn apply_build<D: BrowserDriver>(
     driver: &D,
@@ -129,17 +153,35 @@ async fn apply_build<D: BrowserDriver>(
         removed_files,
         refresh,
     } = &pass.build;
-    let cause = changed_files
-        .iter()
-        .filter(|file| !removed_files.contains(file))
-        .find(|file| {
-            // A browser that reads anything again takes every file but the manifest
-            let is_reread = driver.is_reloadable_in_place() && *file != MANIFEST_FILE;
-            !is_reread
-                && !refresh.is_swappable(file, is_extension_reachable, running.manifest_stamp)
-        })
-        .cloned();
+    let reload_cause = |loaded_stamp: u64, applied: &BTreeSet<String>| {
+        changed_files
+            .iter()
+            .filter(|file| !removed_files.contains(file) && !applied.contains(*file))
+            .find(|file| {
+                // A browser that reads anything again takes every file but the manifest
+                let is_reread = driver.is_reloadable_in_place() && *file != MANIFEST_FILE;
+                !is_reread && !refresh.is_swappable(file, is_extension_reachable, loaded_stamp)
+            })
+    };
+    // The manifest first, where nothing else calls for a reload anyway
+    let mut applied = BTreeSet::new();
+    let is_manifest_changed = refresh.manifest_stamp != running.manifest_stamp;
+    let is_manifest_due = is_manifest_changed && !pass.is_busy;
+    if is_manifest_due {
+        let named = newly_named(&running.manifest, &refresh.manifest);
+        let is_rest_swappable = reload_cause(refresh.manifest_stamp, &named).is_none();
+        let is_applied = is_rest_swappable && is_manifest_applied(driver, running, refresh).await;
+        if is_applied {
+            applied = named;
+        }
+    }
+    let cause = reload_cause(running.manifest_stamp, &applied).cloned();
     let Some(cause) = cause else {
+        let mut pass = pass;
+        // The browser took these in with the manifest; swapping them too would run them twice
+        pass.build
+            .changed_files
+            .retain(|file| !applied.contains(file));
         return swap_build(driver, running, pass).await;
     };
     if pass.is_busy {
@@ -152,6 +194,7 @@ async fn apply_build<D: BrowserDriver>(
     running.pages.follow(&reloaded, true).await;
     let started = driver.reload_extension(&reloaded).await?;
     running.manifest_stamp = reloaded.manifest_stamp;
+    running.manifest.clone_from(&reloaded.manifest);
     running.swapped = None;
     // The reload orphans the open pages' isolated scripts, which can't be revived
     let pages = started + driver.refresh_pages(&reloaded.without_isolated()).await?;

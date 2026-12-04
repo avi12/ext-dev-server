@@ -1,3 +1,4 @@
+use serde_json::Value;
 use std::collections::VecDeque;
 use std::future::{ready, Future};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -13,6 +14,7 @@ use crate::orchestrator::*;
 use crate::types::RelPath;
 
 mod jobs;
+mod manifest;
 
 const PAGE_SCRIPT: &str = "main.js";
 const ISOLATED_SCRIPT: &str = "bridge.js";
@@ -23,6 +25,8 @@ const POPUP_PAGE: &str = "popup.html";
 const POPUP_CHUNK: &str = "chunks/popup-A.js";
 const OLD_POPUP_CHUNK: &str = "chunks/popup-old.js";
 const LOADED_MANIFEST: u64 = 1;
+/// A rebuilt manifest the fake browser takes live.
+const LIVE_MANIFEST: u64 = LOADED_MANIFEST + 2;
 
 #[derive(Debug, Clone, Default)]
 struct Log(Arc<Mutex<Vec<String>>>);
@@ -174,6 +178,18 @@ impl BrowserDriver for FakeDriver {
             None => "probe failed",
         });
         ready(is_busy.ok_or(Error::Timeout("a busy probe's answer")))
+    }
+
+    fn apply_manifest(
+        &self,
+        _loaded: &Value,
+        built: &PageRefresh,
+    ) -> impl Future<Output = Result<bool>> + Send {
+        let is_live = built.manifest_stamp == LIVE_MANIFEST;
+        if is_live {
+            self.log.push("apply manifest");
+        }
+        ready(Ok(is_live))
     }
 
     fn redraw_icon(&self) -> impl Future<Output = Result<bool>> + Send {

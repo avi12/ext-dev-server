@@ -63,6 +63,16 @@ pub trait BrowserDriver: Send + Sync {
     /// Draws the rebuilt icons on the toolbar; tells whether the background was running to do it.
     fn redraw_icon(&self) -> impl Future<Output = Result<bool>> + Send;
 
+    /// Hands the running extension what the build `built` changed of the manifest `loaded` it
+    /// runs with. False when part of it takes a reload.
+    fn apply_manifest(
+        &self,
+        _loaded: &Value,
+        _built: &PageRefresh,
+    ) -> impl Future<Output = Result<bool>> + Send {
+        ready(Ok(false))
+    }
+
     /// Loads the freshly built extension into the browser, which then runs `loaded`, and links the
     /// open tabs to it again; returns how many open pages the load itself started the scripts in.
     fn reload_extension(&self, loaded: &PageRefresh) -> impl Future<Output = Result<usize>> + Send;
