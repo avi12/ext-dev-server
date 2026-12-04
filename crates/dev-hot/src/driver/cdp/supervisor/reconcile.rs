@@ -32,7 +32,7 @@ use self::state::{extension_state, merge_registered, ExtensionState};
 pub(super) use self::teardown::tear_down;
 use self::worlds::sort_worlds;
 use crate::driver::cdp::access::http;
-use crate::driver::cdp::access::target::CdpTarget;
+use crate::driver::cdp::access::target::{CdpTarget, TargetKind};
 use crate::driver::cdp::session::frames::FrameWorlds;
 use crate::driver::cdp::session::Session;
 use crate::driver::cdp::supervisor::{relay, Shared};
@@ -144,9 +144,15 @@ async fn sync_target(shared: &Shared, tab: Tab<'_>, target: &CdpTarget) -> Resul
     let mut changed = 0;
     let outcome = async {
         let extension = &shared.extension;
-        let frames = inspector
+        let mut frames = inspector
             .frame_worlds(&extension.name, &extension.origin)
             .await?;
+        // The root of a cross-site frame's own target is no tab's top frame
+        if target.kind == TargetKind::Iframe {
+            for frame in &mut frames {
+                frame.is_top = false;
+            }
+        }
         let retired =
             foreign::retire_left_behind(&mut inspector, &frames, tab.other_servers).await?;
         let is_any_retired = retired > 0;
