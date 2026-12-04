@@ -1,6 +1,6 @@
 use serde_json::{json, Value};
 
-use crate::extension::manifest_change::chromium::{Shortcut, Update};
+use crate::extension::manifest_change::chromium::{HostChange, Shortcut, Update};
 use crate::extension::manifest_change::{chromium, firefox, newly_named};
 
 fn manifest() -> Value {
@@ -56,11 +56,69 @@ fn chromium_rebinds_a_command_but_reloads_for_a_new_one() {
 }
 
 #[test]
-fn chromium_reloads_for_content_scripts_and_unknown_keys() {
+fn chromium_reloads_for_removed_content_scripts_and_unknown_keys() {
     let scripts = with("content_scripts", json!([]));
     assert_eq!(chromium::plan(&manifest(), &scripts), None);
     let renamed = with("name", json!("other"));
     assert_eq!(chromium::plan(&manifest(), &renamed), None);
+}
+
+#[test]
+fn chromium_registers_added_content_scripts_with_the_scripting_permission() {
+    let loaded = with("permissions", json!(["scripting"]));
+    let mut built = loaded.clone();
+    let added = json!({ "matches": ["https://c.d/*"], "js": ["b.js"], "run_at": "document_end" });
+    built["content_scripts"].as_array_mut().unwrap().push(added);
+    let plan = chromium::plan(&loaded, &built).unwrap();
+    let registered = serde_json::to_value(plan.registrations).unwrap();
+    assert_eq!(registered[0]["runAt"], "document_end");
+    // Without the permission nothing can register
+    let unpermitted = with("content_scripts", built["content_scripts"].clone());
+    assert_eq!(chromium::plan(&manifest(), &unpermitted), None);
+    // An entry with a key registering has no word for can't be kept
+    built["content_scripts"][1]["include_globs"] = json!(["*x*"]);
+    assert_eq!(chromium::plan(&loaded, &built), None);
+}
+
+#[test]
+fn chromium_withholds_a_host_no_content_script_matches() {
+    let loaded = with(
+        "host_permissions",
+        json!(["https://a.b/*", "https://c.d/*"]),
+    );
+    let mut built = loaded.clone();
+    built["host_permissions"] = json!(["https://a.b/*", "https://e.f/*"]);
+    let plan = chromium::plan(&loaded, &built).unwrap();
+    let change = |pattern: &str, is_granted| HostChange {
+        pattern: pattern.into(),
+        is_granted,
+    };
+    assert_eq!(
+        plan.hosts,
+        [
+            change("https://c.d/*", false),
+            change("https://e.f/*", true)
+        ]
+    );
+    // The manifest's content scripts still run on a.b, which withholding it would stop
+    built["host_permissions"] = json!(["https://c.d/*"]);
+    assert_eq!(chromium::plan(&loaded, &built), None);
+}
+
+#[test]
+fn chromium_opens_and_closes_a_side_panel() {
+    let built = with("permissions", json!(["sidePanel"]));
+    let mut loaded = built.clone();
+    loaded.as_object_mut().unwrap().remove("side_panel");
+    let opened = chromium::plan(&loaded, &built).unwrap();
+    assert_eq!(
+        opened.updates,
+        [Update::PanelOpen {
+            to: "side.html".into()
+        }]
+    );
+    let closed = chromium::plan(&built, &loaded).unwrap();
+    assert_eq!(closed.updates, [Update::PanelClose]);
 }
 
 #[test]

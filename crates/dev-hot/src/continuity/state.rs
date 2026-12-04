@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::Result;
+use crate::extension::manifest_change::own_registration_prefix;
 
 /// How long the new build has to set up its own state before the missing rest is put back.
 pub(crate) const SETTLE_TIME: Duration = Duration::from_secs(1);
@@ -17,7 +18,8 @@ pub(crate) const SETTLE_TIME: Duration = Duration::from_secs(1);
 /// The state the extension's APIs list, in the background. Rulesets are kept as what differs from
 /// the manifest, so a build that changes which ones are on by default is not overruled. An API
 /// that refuses to list holds nothing.
-pub(crate) const SAVE_EXPRESSION: &str = r"(async () => {
+pub(crate) const SAVE_EXPRESSION: &str = concat!(
+    r"(async () => {
   const api = globalThis.browser ?? globalThis.chrome;
   const listed = async read => {
     try {
@@ -33,14 +35,18 @@ pub(crate) const SAVE_EXPRESSION: &str = r"(async () => {
   const enabled = await rules?.getEnabledRulesets() ?? byDefault;
   return {
     alarms: await listed(() => api.alarms?.getAll()),
-    scripts: await listed(() => api.scripting?.getRegisteredContentScripts()),
+    scripts: (await listed(() => api.scripting?.getRegisteredContentScripts()))
+      .filter(script => !script.id.startsWith('",
+    own_registration_prefix!(),
+    r"')),
     worlds: await listed(() => api.userScripts?.getWorldConfigurations?.()),
     userScripts: await listed(() => api.userScripts?.getScripts?.()),
     rules: await listed(() => rules?.getSessionRules()),
     enabled: enabled.filter(id => !byDefault.includes(id)),
     disabled: byDefault.filter(id => !enabled.includes(id))
   };
-})()";
+})()"
+);
 
 /// Creates one saved alarm again in `alarms`.
 const CREATE_ALARM: &str = r"(alarms, { name, scheduledTime, periodInMinutes, persistAcrossSessions }) =>

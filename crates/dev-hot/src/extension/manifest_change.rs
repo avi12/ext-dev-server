@@ -12,6 +12,15 @@ use serde_json::{Map, Value};
 
 use crate::extension::refresh::DESCRIPTIVE_MANIFEST_KEYS;
 
+/// Starts the id of every content script the server registers itself, which are neither the
+/// extension's to keep across a reload nor to swap as its own.
+macro_rules! own_registration_prefix {
+    () => {
+        "ext-dev-server:"
+    };
+}
+pub(crate) use own_registration_prefix;
+
 /// A manifest key some browser takes live. A change to any other one reloads the extension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -312,9 +312,28 @@ Applied when no file of the build besides the ones the new manifest names takes 
 | Key | Applied through |
 | --- | --- |
 | `action`, `browser_action`: title, popup, icon | `action.set*`; a value the extension set itself is kept; removing the icon reloads |
-| `side_panel.default_path` | `sidePanel.setOptions` |
+| `side_panel`: path changed, key added or removed | `sidePanel.setOptions` (a removed panel is turned off); adding it needs the `sidePanel` permission already there |
 | `sidebar_action`: title and panel | Opera's `opr.sidebarAction` |
 | `commands`: changed `suggested_key`s | Rebound on the extensions page, unless rebound by hand; a command added, removed or described anew reloads |
+| `content_scripts`: entries added, none changed or removed | `scripting.registerContentScripts`, and started in the open tabs; needs the `scripting` permission, host access to every match, and no `include_globs`, `exclude_globs` or `match_about_blank` |
+| `host_permissions`: removed, or added back after a removal | Withheld and given back on the extensions page; a host some content script still matches, and a host the extension was never loaded with, reload |
+
+Everything else reloads, because Chromium reads a manifest once and no extension API, extensions page call or protocol method reads it again. Probed on Chrome 158, Edge 158 and Opera 141 against a manifest rewritten under the loaded extension:
+
+| Key | What was tried | Outcome |
+| --- | --- | --- |
+| `name`, `default_locale` | `runtime.getManifest`, `i18n.getMessage`, `developerPrivate.getExtensionInfo` | The loaded values |
+| `icons`, `options_page`, `options_ui` | Extension info, `runtime.openOptionsPage` | The loaded icon and page |
+| `permissions` added or removed | `permissions.request`, `permissions.remove`; `developerPrivate` has none | "Only permissions specified in the manifest", "cannot remove required permissions" |
+| `host_permissions` never loaded | `permissions.request`, `developerPrivate.addHostPermission` | Refused; the call succeeds and grants nothing |
+| `optional_permissions` | `permissions.request` of a newly listed one | Refused |
+| `content_scripts` removed or changed | `scripting.getRegisteredContentScripts`, `unregisterContentScripts` | Manifest entries aren't listed, and still run on new pages |
+| `commands` added | `developerPrivate.updateExtensionCommand` | Ignored (a removed one could be unbound, but stays listed) |
+| `background` file | `navigator.serviceWorker.register` of the new one | "The user denied permission to use Service Worker" |
+| `declarative_net_request` ruleset added | `updateEnabledRulesets` | "Invalid ruleset id" |
+| `web_accessible_resources`, `content_security_policy`, `externally_connectable` | A web page fetching the new resource, a `connect-src` the new CSP allows, `chrome.runtime` on a page no longer listed | All as loaded |
+| `omnibox`, `devtools_page`, `chrome_url_overrides` | Extension info, a new tab | The loaded keyword, page and override |
+| Any key | `Extensions.loadUnpacked` on the same folder | A full reload: extension pages close |
 
 ### What a Firefox reinstall keeps
 

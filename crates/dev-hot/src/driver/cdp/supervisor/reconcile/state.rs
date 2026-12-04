@@ -10,15 +10,21 @@ use crate::driver::cdp::supervisor::relay;
 use crate::driver::cdp::supervisor::Shared;
 use crate::error::{Error, Result};
 use crate::extension::content_scripts::{ContentScriptEntry, HostAccess};
+use crate::extension::manifest_change::own_registration_prefix;
 use crate::extension::refresh::PageRefresh;
 
 /// The extension's host access, the content scripts it registered at runtime and its locale, read
 /// together.
-const EXTENSION_STATE: &str = r"Promise.all([
+const EXTENSION_STATE: &str = concat!(
+    r"Promise.all([
   chrome.permissions.getAll(),
-  chrome.scripting?.getRegisteredContentScripts?.() ?? [],
+  Promise.resolve(chrome.scripting?.getRegisteredContentScripts?.() ?? [])
+    .then(scripts => scripts.filter(script => !script.id.startsWith('",
+    own_registration_prefix!(),
+    r"'))),
   chrome.runtime.getManifest().current_locale ?? null,
-])";
+])"
+);
 
 /// How long the background may take to tell what the extension holds.
 const STATE_TIMEOUT: Duration = Duration::from_secs(8);
