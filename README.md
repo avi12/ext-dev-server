@@ -185,6 +185,18 @@ type = "yt-navigate-finish"
 
 On Firefox the web console reaches the top frame's page world only: the ledger, `cleanup-selectors`, `replay-events` for main-world scripts, `reload-tabs-for` and `injected-scripts` work there; the isolated world and the background reinstall the add-on as before, so `order` applies to the main world, and `rerun-after-background-swap` and `fire-installed-event` have nothing to act on. The ledger is there before the add-on's first copy runs: the open tabs get it before each install, and a hook in every content process (the parent process's privileged console loads it, `Debugger` runs it past the page's CSP) installs it in each matching document as the document is created. Firefox runs the add-on's own page-world copies with no script URL (`<anonymous code>`), so they count for its one page-world file, or for all of them when it has several, and any add-on's such calls count. Each reinstall releases the copies in the open tabs first and marks the tabs as handed the build, since Firefox starts every content script there itself, the page's own world included. That would run a `reload-tabs-for` script a second time in the same document, so every reinstall for a rebuild, whichever file caused it, then reloads each open tab running one, once.
 
+### Messages and rulesets without a reload
+
+The browser reads `_locales` and static `declarativeNetRequest` rulesets only as it loads the extension, so a change to either reloads it. A project can have them applied to the running one instead:
+
+```toml
+[swap]
+apply-without-reload = ["locales", "rulesets"]  # either or both; none by default
+```
+
+- **`locales`**: `chrome.i18n.getMessage` of the background, the extension's pages and (Chromium) the content scripts answers from the rebuilt messages. The background and content scripts are swapped with them and every open extension page takes the change as its `[pages]` setting says (reload, `hot` in place, or closed when `keep-alive`). Pages opened later load a `devserver-i18n.js` the server writes into the dev build and adds ahead of each page's first script, so it is off with `--extension`, and Android pages opened later show the loaded messages. What the browser resolved itself keeps its text until the extension reloads: `__MSG_` in the manifest (name, action title...) and in stylesheets, and on Firefox the content scripts' messages
+- **`rulesets`**: the background (with the permission the extension already has) disables each changed ruleset that is enabled and adds its rules as session rules, ids from 1000000000 up. So `getEnabledRulesets` no longer lists it, the rules count against the session rule limit and obey its restrictions, and an extension that enables it again itself gets the old rules back. A ruleset that is disabled waits for a reload. Whatever reloads the extension reads the rebuilt files natively, and the stand-ins are taken out first. With `--attach`, quitting your browser while they stand in leaves the ruleset disabled until the extension is reloaded
+
 ### Keeping long-running jobs alive
 
 An extension that runs long jobs in the background (a download, an export, a sync) tells the server how to see one running, and no save cuts it off:
@@ -221,7 +233,12 @@ command = ["bun", "run", "journeys"]       # run from the project root
 optional = true                            # skip silently when none of the watched paths exists
 after = "globalThis.reconnectCompanion?.()"  # evaluated in the extension's background once the command succeeds
 debounce-ms = 800                          # the default
+binaries = ["companion/target/release/companion.exe", "companion/target/release/**/companion.exe"]  # outputs a running program may be
 ```
+
+**Native messaging hosts.** Windows refuses to overwrite a running program, so a build fails while the browser holds the host. Each file `binaries` names (a path, or a glob like `watch`) is renamed aside and copied back before the command runs: the running host keeps going, the build writes a free file, and the next `connectNative` starts the new one, with no reload. Name every path the build writes the program to, hard links included (Cargo links the one in `release/` to one under its intermediate folder, hence the glob). To replace the open connection too, disconnect and reconnect in `after`.
+
+Across a swap, a content script, stylesheet or page change leaves the background's native port open. A background swap disconnects it (the host reads end of input and exits) and the new copy connects afresh, as a reload would; on Firefox a background change is a reinstall, with the same result.
 
 `after` runs in the service worker over CDP (a sleeping worker is started for it) and in the background page through the add-on's console over RDP (a suspended event page is not reached, and the log says so). Its promise is awaited.
 
@@ -259,7 +276,7 @@ The app's own profile is used, nothing is cloned. For the session the server set
 | Icons | Redrawn; an icon the extension set for every tab (`action.setIcon`) is drawn again from the new files instead of the manifest's | Reinstalls the add-on |
 | Extension pages (popup, options, side panel...) | Stylesheets swapped in place, otherwise reloaded in place keeping the scroll position, or `hot` | Open tabs and popups: stylesheets swapped, reloaded, or `hot`; tabs a reinstall closes are opened again (desktop) |
 | Files read on request: images, fonts, JSON, wasm and other data, `web_accessible_resources` ones included | No reload; the pages' caches are emptied, so the next request reads the new file | No reinstall; the image cache is emptied |
-| Files the browser takes in at load (`_locales`, DNR rulesets and anything else the manifest names outside `web_accessible_resources`) or a script imports | Reloads the extension | Reinstalls the add-on |
+| Files the browser takes in at load (`_locales`, DNR rulesets and anything else the manifest names outside `web_accessible_resources`) or a script imports | Reloads the extension; `_locales` and rulesets can be [applied without it](#messages-and-rulesets-without-a-reload) | Reinstalls the add-on; the same two can be applied without it |
 | Manifest keys the browser never reads (version, description...) | Nothing to do | Nothing to do |
 | Any other manifest change | Reloads the extension; open tabs are relinked | Reinstalls the add-on |
 
