@@ -14,13 +14,16 @@ use crate::extension::refresh::PageRefresh;
 pub const MANIFEST_FILE: &str = "manifest.json";
 
 /// Manifest keys a running extension never reads, so changing them takes no reload.
-const DESCRIPTIVE_MANIFEST_KEYS: [&str; 6] = [
+pub(crate) const DESCRIPTIVE_MANIFEST_KEYS: [&str; 8] = [
     "version",
     "version_name",
     "description",
     "homepage_url",
     "author",
     "developer",
+    // Both are read only as a store installs or updates an extension
+    "minimum_chrome_version",
+    "update_url",
 ];
 
 /// Keys the browser adds to the manifest it reports to the extension.
