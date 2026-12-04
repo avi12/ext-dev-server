@@ -4,7 +4,7 @@ use tokio::time::timeout;
 
 use crate::driver::cdp::access::target::{CdpTarget, TargetKind};
 use crate::driver::cdp::session::handover::Handover;
-use crate::driver::cdp::session::Session;
+use crate::driver::cdp::session::{Host, Session};
 use crate::driver::PAGE_REFRESH_TIMEOUT;
 use crate::extension::pages::PagePlan;
 
@@ -57,12 +57,17 @@ pub(super) async fn update_extension_target(
     target: &CdpTarget,
     plan: &PagePlan,
     origin: &str,
+    devtools: &[String],
 ) -> usize {
     let Some(url) = target.debugger_url() else {
         return 0;
     };
-    let is_frame_target = target.kind == TargetKind::Iframe;
-    let updating = Session::update_extension_pages(url, plan, origin, is_frame_target);
+    let host = if target.kind == TargetKind::Iframe {
+        Host::Frame { devtools }
+    } else {
+        Host::Tab
+    };
+    let updating = Session::update_extension_pages(url, plan, origin, host);
     match timeout(PAGE_REFRESH_TIMEOUT, updating).await {
         Ok(Ok(updated)) => updated,
         Ok(Err(error)) => {

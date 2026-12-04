@@ -28,6 +28,9 @@ const BACKGROUND_START_ATTEMPTS: u32 = 3;
 /// How long taking the relayed worlds out may hold up the dev server's stop.
 const RELEASE_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How the address of a `DevTools` window starts.
+const DEVTOOLS_PREFIX: &str = "devtools://";
+
 impl CdpClient {
     /// Hands `refresh` to every open page the content scripts run on; returns how many took it.
     /// `is_relay_unserved` as [`Handover`] tells.
@@ -267,7 +270,14 @@ impl BrowserDriver for CdpClient {
         let Some(origin) = &self.origin else {
             return Ok(0);
         };
-        let pages = self.list_targets().await?.into_iter().filter(|target| {
+        let targets = self.list_targets().await?;
+        let devtools: Vec<String> = targets
+            .iter()
+            .filter(|target| target.url.starts_with(DEVTOOLS_PREFIX))
+            .filter_map(|target| target.debugger_url().map(str::to_owned))
+            .collect();
+        let devtools = devtools.as_slice();
+        let pages = targets.into_iter().filter(|target| {
             let is_extension_url = target.url.starts_with(origin.as_str());
             target.kind != TargetKind::ServiceWorker && (is_extension_url || target.is_new_tab())
         });
@@ -278,7 +288,7 @@ impl BrowserDriver for CdpClient {
                 .update_for(path)
                 .is_some_and(|update| update.action == PageAction::Close);
             if !is_closed {
-                return Ok(update_extension_target(&target, plan, origin).await);
+                return Ok(update_extension_target(&target, plan, origin, devtools).await);
             }
             http::get(&self.endpoint, &format!("{CLOSE_PATH}{}", target.id)).await?;
             Ok::<usize, Error>(1)

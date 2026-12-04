@@ -86,6 +86,8 @@ fn is_gone_context(message: &str) -> bool {
 }
 
 /// One CDP session: a WebSocket to one target, a command counter and the contexts and scripts
+pub(super) use self::pages::Host;
+
 /// reported so far.
 pub(super) struct Session {
     socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
