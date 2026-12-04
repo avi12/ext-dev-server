@@ -26,6 +26,7 @@ use crate::error::{Error, Result};
 
 pub(super) use self::adopt::adopt_listeners;
 use self::messaging::{deliver_tab_message, forward_messaging, TAB_EVENTS};
+pub(super) use self::pages::extension_pages;
 pub(super) use self::requests::RESET_EXPRESSION;
 use self::requests::{
     answer_expression, call_expression, emit_expression, listen_expression, Relayed, Request,

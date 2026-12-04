@@ -17,6 +17,7 @@ use tokio::time::timeout;
 
 use crate::continuity::swap::SwapOrder;
 use crate::driver::cdp::session::tracking::isolated_ledger;
+use crate::driver::cdp::supervisor::carry;
 use crate::driver::cdp::supervisor::relay::{self, PERMISSION_EVENTS};
 use crate::driver::cdp::supervisor::wire::protocol::{
     EvaluationReply, Location, LocationsReply, Paused, SetBreakpointReply,
@@ -98,7 +99,7 @@ fn plan(shared: &Shared, session: &str, paused: &Paused) -> Result<Option<(Start
         return Ok(None);
     };
     let is_background_script = shared.is_background_url(&script.url);
-    let state = shared.state();
+    let mut state = shared.state();
     let is_background = state.worker.as_deref() == Some(session) && is_background_script;
     let start = if is_background {
         let events = state
@@ -110,6 +111,10 @@ fn plan(shared: &Shared, session: &str, paused: &Paused) -> Result<Option<(Start
         let mut prelude = relay::worker_prelude(events, tabs)?;
         if shared.restart.is_enabled() {
             prelude.push_str(&shared.restart.capture()?);
+        }
+        // A reloaded extension's `storage.session` is back before its first statement
+        if let Some(items) = state.carried.take_session() {
+            prelude.push_str(&carry::session_prelude(&items)?);
         }
         Some(Start {
             file: file.to_owned(),
@@ -242,7 +247,7 @@ pub(super) async fn on_paused(shared: Arc<Shared>, session: String, paused: Paus
     }
     if is_stale {
         // Not told as ready: whoever waits on the background gets the reloaded one
-        tokio::spawn(stale::reload(shared));
+        tokio::spawn(stale::reload(shared, session));
         return;
     }
     // Its script has set up `chrome` by now, or never will

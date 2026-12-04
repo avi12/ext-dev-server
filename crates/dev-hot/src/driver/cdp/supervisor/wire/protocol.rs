@@ -113,6 +113,39 @@ pub(in crate::driver::cdp::supervisor) struct CreatedWorld {
     pub(in crate::driver::cdp::supervisor) execution_context_id: u64,
 }
 
+/// The parameters of a `Runtime.evaluate` whose value, or settled promise, is read.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::driver::cdp::supervisor) struct Evaluate<'expression> {
+    expression: &'expression str,
+    await_promise: bool,
+    return_by_value: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context_id: Option<u64>,
+    /// Whether it runs as the user's own act, which some APIs ask for.
+    user_gesture: bool,
+}
+
+impl<'expression> Evaluate<'expression> {
+    pub(in crate::driver::cdp::supervisor) const fn new(expression: &'expression str) -> Self {
+        Self {
+            expression,
+            await_promise: true,
+            return_by_value: true,
+            context_id: None,
+            user_gesture: false,
+        }
+    }
+
+    /// The same evaluation as the user's act.
+    pub(in crate::driver::cdp::supervisor) const fn by_user(self) -> Self {
+        Self {
+            user_gesture: true,
+            ..self
+        }
+    }
+}
+
 /// What an evaluation returns.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]

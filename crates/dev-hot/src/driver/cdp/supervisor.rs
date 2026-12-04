@@ -14,6 +14,8 @@
 //!
 //! Nothing polls: the connection only reacts to the browser's events and the client's commands.
 
+mod carry;
+mod command;
 mod hold;
 mod reconcile;
 mod relay;
@@ -22,6 +24,9 @@ mod starts;
 mod wire;
 mod worker;
 
+use self::command::on_command;
+pub use self::command::Command;
+
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -29,12 +34,12 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
 
+use self::carry::Carried;
 pub(super) use self::hold::hold;
 pub use self::hold::LoadHold;
-use self::requests::intercept;
 use self::wire::connection::{Connection, Event};
 use self::wire::events::on_event;
-use self::wire::protocol::Paused;
+use self::wire::protocol::{Evaluate, EvaluationReply, Paused};
 use crate::continuity::resume::{Cache, RestartSettings};
 use crate::driver::cdp::{access::http, Endpoint, ExtensionLoader};
 use crate::error::{Error, Result};
@@ -44,31 +49,6 @@ use crate::extension::refresh::PageRefresh;
 
 /// The latest swapped build, or nothing while the loaded one is current.
 pub type Swapped = Option<Arc<PageRefresh>>;
-
-/// What the client tells the supervisor.
-#[derive(Debug)]
-pub enum Command {
-    /// The build swapped in since the extension loaded, or none.
-    Swapped(Swapped),
-    /// The extension was loaded again with this build.
-    Reloaded(Arc<PageRefresh>),
-    /// This build is about to be loaded.
-    Reloading(Arc<PageRefresh>),
-    /// Serve these scripts in place of the hot pages' built entry scripts.
-    ServeHot(ServedScripts),
-    /// Answer with the content scripts the extension registered at runtime, as last read.
-    Registered(oneshot::Sender<Vec<ContentScriptEntry>>),
-    /// Evaluate an expression in the background, starting it when it sleeps, and answer with its
-    /// value.
-    InBackground {
-        /// The expression, whose promise is waited on.
-        expression: String,
-        /// Where the value goes.
-        reply: oneshot::Sender<Result<Value>>,
-    },
-    /// The dev server stops: take the relayed worlds out, and answer with how many there were.
-    Release(oneshot::Sender<usize>),
-}
 
 const VERSION_PATH: &str = "/json/version";
 #[derive(Deserialize)]
@@ -132,6 +112,8 @@ struct State {
     parents: HashMap<String, String>,
     /// The browser's tab id of each page session, once a relayed world asked for it.
     tab_ids: HashMap<String, i64>,
+    /// What the last reload dropped, until it is put back.
+    carried: Carried,
     /// The events relayed worlds listen to.
     events: BTreeSet<String>,
     /// Contexts whose scripts the dev server stopped, by session.
@@ -184,6 +166,14 @@ impl Shared {
             .await
     }
 
+    /// What `evaluation` gives in `session`; a thrown exception is an error.
+    async fn evaluate(&self, session: &str, evaluation: &Evaluate<'_>) -> Result<Value> {
+        let parameters = serde_json::to_value(evaluation)?;
+        let reply = self.call(session, "Runtime.evaluate", parameters).await?;
+        let reply: EvaluationReply = serde_json::from_value(reply)?;
+        reply.outcome().map_err(Error::Protocol)
+    }
+
     fn resume(&self, session: &str) {
         self.notify(session, "Debugger.resume", &json!({}));
     }
@@ -208,71 +198,6 @@ impl Shared {
             return;
         }
         self.notify(session, "Debugger.disable", &json!({}));
-    }
-}
-
-fn on_command(shared: &Arc<Shared>, command: Command) {
-    match command {
-        Command::Swapped(swapped) => {
-            let is_on = swapped.is_some();
-            let sessions: Vec<String> = {
-                let mut state = shared.state();
-                state.swapped = swapped;
-                // A newer swapped build is read as each script pauses, so only a switch matters
-                let is_same_switch = state.is_instrumented == is_on;
-                if is_same_switch {
-                    return;
-                }
-                state.is_instrumented = is_on;
-                state.documents.keys().cloned().collect()
-            };
-            for session in sessions {
-                shared.instrument(&session, is_on);
-            }
-        }
-        Command::Reloaded(loaded) => {
-            {
-                let mut state = shared.state();
-                state.loaded = Arc::clone(&loaded);
-                state.swapped = None;
-            }
-            tokio::spawn(reconcile::run(
-                Arc::clone(shared),
-                "the extension reloaded",
-                Some(loaded),
-            ));
-        }
-        Command::Reloading(incoming) => {
-            let mut state = shared.state();
-            if let Some(background) = &incoming.background {
-                state.background = Some(background.file.clone());
-            }
-            // Its background starts before the reload is told as over, and is not a stale one
-            state.loaded = incoming;
-            state.swapped = None;
-        }
-        Command::Registered(reply) => {
-            reply.send(shared.state().registered.clone()).ok();
-        }
-        Command::Release(reply) => {
-            let shared = Arc::clone(shared);
-            tokio::spawn(async move {
-                let _one_at_a_time = shared.reconciling.lock().await;
-                reply.send(reconcile::tear_down(&shared).await).ok();
-            });
-        }
-        Command::InBackground { expression, reply } => {
-            let shared = Arc::clone(shared);
-            tokio::spawn(async move {
-                let outcome = relay::in_worker(&shared, &expression).await;
-                let value = outcome.and_then(|evaluated| evaluated.map_err(Error::Protocol));
-                reply.send(value).ok();
-            });
-        }
-        Command::ServeHot(scripts) => {
-            shared.state().hot = Some(scripts);
-            intercept::enable(shared);
-        }
     }
 }
 

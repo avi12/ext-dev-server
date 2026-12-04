@@ -273,6 +273,16 @@ Quitting the dev Firefox keeps the add-on's storage, and the desktop dev profile
 - An event page's persisted menus are cleared before the install, so a removed one goes and a changed one takes its new title. A build that makes none within a moment (menus made on a first install only) gets the old ones back; one that makes only some of them that way loses the rest, and one that stops making menus keeps the old ones
 - `storage.session` is there before the new build's first script. Alarms (at their next time), `scripting` and `userScripts` registrations and world configurations, `declarativeNetRequest` session rules and the rulesets switched on or off at runtime are put back a second after the new background is up, where it hasn't made them itself. This wakes a sleeping event page just before the install (it then runs the files already rebuilt, or Firefox's cached ones, under the old add-on), and anything the new build removed on purpose comes back until the browser is restarted. `contentScripts.register` handles, ports, notifications and the action's badge are not carried
 
+### What a Chromium reload keeps
+
+Chromium drops the extension's runtime state and closes its pages as it reloads it. Around each reload the dev server makes (a manifest change, or a stored background found stale):
+
+- `storage.session` is there before the new background's first statement. Alarms (at their next time), `scripting` and `userScripts` registrations and world configurations, `declarativeNetRequest` session rules and the rulesets switched on or off at runtime are put back a second after the new background is up, where it hasn't made them itself, so anything the new build removed on purpose comes back until the browser is restarted
+- The extension's own tabs (a popup page opened in one among them) are opened again in their windows and places, pinned and active as they were. A window of nothing else keeps one on the new tab page, which is navigated back
+- Open side panels are opened again, a tab's own with its path. The toolbar popup is not: it closes whenever you look away
+
+A reload the server doesn't make (the extensions page, the extension's own `chrome.runtime.reload`) keeps none of this.
+
 ### What a Chromium background swap releases
 
 Before the new script runs, what the old one holds is shut down, as a stopping worker's would be:

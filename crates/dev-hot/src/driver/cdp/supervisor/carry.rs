@@ -1,0 +1,191 @@
+//! What Chromium drops when it reloads the extension, saved from the one being replaced and put
+//! back into the one that replaces it: `storage.session` (before the new background's first
+//! statement), the state its APIs list (`continuity::state`), and its open tabs and side panels
+//! (`pages`).
+
+mod pages;
+
+use serde_json::{Map, Value};
+use tokio::time::sleep;
+
+use self::pages::OpenPages;
+use crate::continuity::state::{RuntimeState, SAVE_EXPRESSION, SETTLE_TIME};
+use crate::driver::cdp::supervisor::relay::{self, extension_pages};
+use crate::driver::cdp::supervisor::wire::protocol::Evaluate;
+use crate::driver::cdp::supervisor::Shared;
+use crate::error::Result;
+
+/// The session storage of the context it runs in.
+const SAVE_SESSION: &str =
+    "(async () => await globalThis.chrome?.storage?.session?.get(null) ?? {})()";
+/// Sets `__ITEMS__` ahead of the new build's first read, and marks them as handed over.
+const SESSION_PRELUDE: &str = ";globalThis.chrome?.storage?.session?.set(__ITEMS__); \
+     globalThis.__devSessionCarried = true;";
+/// Sets what of `__ITEMS__` the new background is missing, when no prelude handed them over.
+const RESTORE_SESSION: &str = r"(async () => {
+  const session = globalThis.chrome?.storage?.session;
+  if (!session || globalThis.__devSessionCarried) return null;
+  const items = __ITEMS__;
+  const present = await session.get(Object.keys(items));
+  await session.set(Object.fromEntries(Object.entries(items).filter(([key]) => !(key in present))));
+  return null;
+})()";
+
+/// What one reload drops, until it is put back.
+#[derive(Debug, Default)]
+pub(super) struct Carried {
+    /// `storage.session`, until the new background's first statement takes it.
+    session: Option<Map<String, Value>>,
+    /// A second copy, for a new background no prelude reached.
+    fallback_session: Option<Map<String, Value>>,
+    runtime: Option<RuntimeState>,
+    pages: OpenPages,
+}
+
+impl Carried {
+    /// `storage.session`, handed out once.
+    pub(super) fn take_session(&mut self) -> Option<Map<String, Value>> {
+        self.session.take()
+    }
+}
+
+/// The statements that set `items` as the new background starts.
+pub(super) fn session_prelude(items: &Map<String, Value>) -> Result<String> {
+    Ok(SESSION_PRELUDE.replace("__ITEMS__", &serde_json::to_string(items)?))
+}
+
+/// The value `expression` gives in `session`, or none with the reason logged.
+async fn read<T: serde::de::DeserializeOwned>(
+    shared: &Shared,
+    session: &str,
+    expression: &str,
+    what: &str,
+) -> Option<T> {
+    let value = shared.evaluate(session, &Evaluate::new(expression)).await;
+    match value.and_then(|value| Ok(serde_json::from_value(value)?)) {
+        Ok(value) => Some(value),
+        Err(error) => {
+            tracing::warn!("{what} could not be saved, so a reload drops it: {error}");
+            None
+        }
+    }
+}
+
+/// The context to save from: the background, or with none one of the extension's open pages.
+async fn source(shared: &Shared) -> Option<String> {
+    let has_background = shared.state().background.is_some();
+    if has_background {
+        return match relay::worker(shared).await {
+            Ok(session) => Some(session),
+            Err(error) => {
+                tracing::warn!("nothing is carried over the reload: {error}");
+                None
+            }
+        };
+    }
+    let pages = extension_pages(shared).await.unwrap_or_default();
+    pages.into_iter().next()
+}
+
+/// Saves what a reload is about to drop, from the stale background at `old` when given.
+pub(super) async fn save(shared: &Shared, old: Option<String>) {
+    let found = match old {
+        Some(session) => Some(session),
+        None => source(shared).await,
+    };
+    let Some(session) = found else {
+        return;
+    };
+    let items: Option<Map<String, Value>> =
+        read(shared, &session, SAVE_SESSION, "storage.session").await;
+    let items = items.filter(|items| !items.is_empty());
+    let runtime: Option<RuntimeState> =
+        read(shared, &session, SAVE_EXPRESSION, "the runtime state").await;
+    let open = pages::list(shared, &session).await.unwrap_or_else(|error| {
+        tracing::warn!("the extension's open pages are not brought back: {error}");
+        OpenPages::default()
+    });
+    let mut state = shared.state();
+    state.carried = Carried {
+        session: items.clone(),
+        fallback_session: items,
+        runtime: runtime.filter(|runtime| !runtime.is_empty()),
+        pages: open,
+    };
+}
+
+async fn restore_in_background(
+    shared: &Shared,
+    session_items: Option<Map<String, Value>>,
+    runtime: Option<RuntimeState>,
+) -> Result<()> {
+    if session_items.is_none() && runtime.is_none() {
+        return Ok(());
+    }
+    let worker = relay::worker(shared).await?;
+    if let Some(items) = session_items {
+        let expression = RESTORE_SESSION.replace("__ITEMS__", &serde_json::to_string(&items)?);
+        shared
+            .evaluate(&worker, &Evaluate::new(&expression))
+            .await?;
+    }
+    let Some(runtime) = runtime else {
+        return Ok(());
+    };
+    sleep(SETTLE_TIME).await;
+    let expression = runtime.restore_expression()?;
+    let refused = shared
+        .evaluate(&worker, &Evaluate::new(&expression))
+        .await?;
+    let refused: Vec<String> = serde_json::from_value(refused)?;
+    for item in refused {
+        tracing::warn!("not carried over the reload: {item}");
+    }
+    Ok(())
+}
+
+/// Puts what [`save`] kept into the reloaded extension, once.
+pub(super) async fn restore(shared: &Shared) {
+    let (carried, has_background) = {
+        let mut state = shared.state();
+        (
+            std::mem::take(&mut state.carried),
+            state.background.is_some(),
+        )
+    };
+    let Carried {
+        session: _,
+        fallback_session,
+        runtime,
+        pages,
+    } = carried;
+    if has_background {
+        let restored = restore_in_background(shared, fallback_session, runtime).await;
+        if let Err(error) = restored {
+            tracing::warn!("the runtime state was not put back: {error}");
+        }
+    }
+    if let Err(error) = pages::reopen(shared, &pages, has_background).await {
+        tracing::warn!("the extension's pages were not opened again: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use crate::driver::cdp::supervisor::carry::*;
+
+    #[test]
+    fn session_storage_is_handed_over_once() -> Result<()> {
+        let items: Map<String, Value> = serde_json::from_value(json!({ "k": null }))?;
+        let mut carried = Carried {
+            session: Some(items.clone()),
+            ..Carried::default()
+        };
+        assert_eq!(carried.take_session(), Some(items.clone()));
+        assert_eq!(carried.take_session(), None);
+        assert!(session_prelude(&items)?.contains(r#"session?.set({"k":null});"#));
+        Ok(())
+    }
+}

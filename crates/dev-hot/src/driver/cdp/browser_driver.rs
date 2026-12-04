@@ -148,6 +148,7 @@ impl BrowserDriver for CdpClient {
     async fn reload_extension(&self, loaded: &PageRefresh) -> Result<usize> {
         let new_tabs = self.overridden_new_tabs(loaded).await;
         let jobs = self.save_jobs().await;
+        self.ask_supervisor(Command::Carry).await;
         // Told first: the new worker attaches before the reload is over, maybe under a new name
         let incoming = Arc::new(loaded.clone());
         self.tell(Command::Reloading(Arc::clone(&incoming)));
@@ -160,6 +161,8 @@ impl BrowserDriver for CdpClient {
                 // The open tabs are cut off from the reloaded extension until they are relinked
                 self.tell(Command::Reloaded(incoming));
                 self.reopen_new_tabs(&new_tabs).await;
+                // The state first, which the jobs may rely on
+                self.ask_supervisor(Command::Restore).await;
                 self.restart_jobs(jobs).await;
                 return Ok(0);
             }

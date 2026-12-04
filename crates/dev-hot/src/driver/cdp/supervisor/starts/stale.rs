@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use serde_json::json;
 
-use crate::driver::cdp::supervisor::{reconcile, Shared};
+use crate::driver::cdp::supervisor::{carry, reconcile, Shared};
 use crate::extension::refresh::is_same_source;
 
 /// The latest build of `file` when the starting script differs from it.
@@ -56,8 +56,10 @@ pub(super) async fn claim_reload(
     true
 }
 
-/// Loads the extension from disk again. A refused load leaves the stored background running.
-pub(super) async fn reload(shared: Arc<Shared>) {
+/// Loads the extension from disk again, having saved what the stale background at `session` holds.
+/// A refused load leaves the stored background running.
+pub(super) async fn reload(shared: Arc<Shared>, session: String) {
+    carry::save(&shared, Some(session)).await;
     if let Err(error) = shared.loader.load().await {
         tracing::warn!("the extension could not be reloaded: {error}");
     }
@@ -81,4 +83,6 @@ pub(super) fn finish_reload(shared: &Arc<Shared>) {
         "the extension reloaded",
         Some(loaded),
     ));
+    let shared = Arc::clone(shared);
+    tokio::spawn(async move { carry::restore(&shared).await });
 }

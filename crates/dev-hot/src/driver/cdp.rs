@@ -21,7 +21,7 @@ use futures_util::future::join_all;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use serde::Deserialize;
 use serde_json::Value;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio::time::{timeout, Instant};
 
 pub use self::access::endpoint::Endpoint;
@@ -139,6 +139,13 @@ impl CdpClient {
         if let Some(supervisor) = &self.supervisor {
             supervisor.send(command).ok();
         }
+    }
+
+    /// Waits for the supervisor to carry out `command`; with none running, nothing is done.
+    async fn ask_supervisor(&self, command: fn(oneshot::Sender<()>) -> Command) {
+        let (reply, done) = oneshot::channel();
+        self.tell(command(reply));
+        done.await.ok();
     }
 
     /// All targets of the browser (`/json/list`).

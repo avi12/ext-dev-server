@@ -13,7 +13,7 @@ use crate::driver::cdp::access::http;
 use crate::driver::cdp::access::target::CdpTarget;
 use crate::driver::cdp::supervisor::relay::requests::inbound_expression;
 use crate::driver::cdp::supervisor::relay::{adopt_listeners, outcome_in_worker, page_messaging};
-use crate::driver::cdp::supervisor::wire::protocol::EvaluationReply;
+use crate::driver::cdp::supervisor::wire::protocol::Evaluate;
 use crate::driver::cdp::supervisor::{Relay, Shared};
 use crate::error::Result;
 
@@ -44,7 +44,9 @@ impl Delivered {
 }
 
 /// The sessions of the extension's open pages, found by their address.
-async fn extension_pages(shared: &Shared) -> Result<Vec<String>> {
+pub(in crate::driver::cdp::supervisor) async fn extension_pages(
+    shared: &Shared,
+) -> Result<Vec<String>> {
     let list = http::get(&shared.endpoint, TARGETS_PATH).await?;
     let targets: Vec<CdpTarget> = serde_json::from_str(&list)?;
     let origin = shared.extension.origin.as_str();
@@ -65,15 +67,10 @@ async fn evaluate_in_page(
     session: &str,
     expression: &str,
 ) -> std::result::Result<Value, String> {
-    let parameters =
-        json!({ "expression": expression, "awaitPromise": true, "returnByValue": true });
-    let reply = shared
-        .call(session, "Runtime.evaluate", parameters)
+    shared
+        .evaluate(session, &Evaluate::new(expression))
         .await
-        .map_err(|error| error.to_string())?;
-    serde_json::from_value::<EvaluationReply>(reply)
-        .map_err(|error| error.to_string())?
-        .outcome()
+        .map_err(|error| error.to_string())
 }
 
 /// Hands `deliver` to one extension page, whose listeners are hooked and found the first time.
