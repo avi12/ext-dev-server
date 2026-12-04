@@ -67,6 +67,24 @@ pub(in crate::driver::cdp) const WORKER_HOOKS: &str = r#"(() => {
       }
     };
   }
+  // A reload closes the offscreen document, and no API tells what it was made with
+  const offscreen = api?.offscreen;
+  const create = offscreen?.createDocument;
+  if (create) {
+    offscreen.createDocument = (details, ...rest) => {
+      const remember = () => {
+        globalThis.__devOffscreen = details;
+      };
+      remember.isDevServerOwn = true;
+      const outcome = create.call(offscreen, details, ...rest);
+      if (outcome?.then) {
+        outcome.then(remember, () => {});
+      } else {
+        remember();
+      }
+      return outcome;
+    };
+  }
   // Registered beside the extension's own listeners and removed with them on a swap, so a port is
   // never accepted while only the dev server listens
   const accept = port => {

@@ -121,6 +121,10 @@ A Chromium module service worker (`"type": "module"`) swaps like a classic one, 
 
 On Firefox a change to anything the background document runs reinstalls the add-on. A suspended event page has no document to reach: sidecar `after` scripts say so, there are no `[resume]` jobs to read, and the `[jobs]` probe asks another of the extension's open pages, if there is one. Each time the server reaches a running event page it restarts its idle timer, as an event would, so a dev session's event page can live longer than a released one. Scripts registered with Manifest V2's `contentScripts.register` can't be listed, so they are not swapped: a rebuild of one reinstalls the add-on.
 
+### Offscreen documents
+
+A rebuilt offscreen page reloads in place like any other page. An extension reload closes the document, so on Chromium the dev server makes it again, with the address, reasons and justification the background passed to `offscreen.createDocument`, unless the reloaded background has made one itself within a second. One the background created before the dev server joined it (`--attach`) is not known, and is left to the extension.
+
 ### Extension pages
 
 The popup, options, new tab, side panel, offscreen documents and every other HTML page of the build are found by reading the built HTML and following its scripts' imports, so a rebuild touches only the pages whose files changed, and never reloads the extension for them:

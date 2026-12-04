@@ -23,12 +23,17 @@ impl PageRefresh {
 
     /// Whether the extension may register user scripts.
     pub fn is_user_scripts_permitted(&self) -> bool {
+        self.is_permitted(USER_SCRIPTS_PERMISSION)
+    }
+
+    /// Whether the manifest asks for `name`, optionally or not.
+    pub fn is_permitted(&self, name: &str) -> bool {
         ManifestView::deserialize(&self.manifest).is_ok_and(|manifest| {
             let mut permissions = manifest
                 .permissions
                 .iter()
                 .chain(&manifest.optional_permissions);
-            permissions.any(|permission| *permission == USER_SCRIPTS_PERMISSION)
+            permissions.any(|permission| *permission == name)
         })
     }
 
