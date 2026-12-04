@@ -154,7 +154,9 @@ impl BrowserDriver for CdpClient {
         for i_attempt in 1..=BACKGROUND_START_ATTEMPTS {
             let previous = self.background_worker_ids().await;
             self.loader.load().await?;
-            if self.is_new_worker_started(&previous).await {
+            // An extension with no background has no worker to wait for
+            let is_up = loaded.background.is_none() || self.is_new_worker_started(&previous).await;
+            if is_up {
                 // The open tabs are cut off from the reloaded extension until they are relinked
                 self.tell(Command::Reloaded(incoming));
                 self.reopen_new_tabs(&new_tabs).await;
