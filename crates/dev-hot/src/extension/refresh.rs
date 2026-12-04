@@ -27,6 +27,7 @@ use crate::extension::pages::{read_pages, ExtensionPage};
 
 use locales::read_locales;
 pub use locales::I18N_FACTORY;
+pub(crate) use manifest::DESCRIPTIVE_MANIFEST_KEYS;
 pub use manifest::MANIFEST_FILE;
 use manifest::{icon_paths, manifest_stamp, Manifest};
 use marks::style_expression;
