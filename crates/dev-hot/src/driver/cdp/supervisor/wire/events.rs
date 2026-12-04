@@ -18,6 +18,10 @@ use crate::extension::refresh::PageRefresh;
 const PAGE_TARGET: &str = "page";
 const FRAME_TARGET: &str = "iframe";
 const WORKER_TARGET: &str = "service_worker";
+/// A context stopped; a worker keeps its session for when it starts again.
+const STOPPED_EVENT: &str = "Inspector.targetCrashed";
+/// A stopped context started again, held until it is resumed like a new one.
+const RESTARTED_EVENT: &str = "Inspector.targetReloadedAfterCrash";
 
 fn attach_parameters(kinds: &[&str]) -> Value {
     let filter: Vec<Value> = kinds.iter().map(|kind| json!({ "type": kind })).collect();
@@ -112,6 +116,15 @@ fn on_attached(shared: &Arc<Shared>, parent: Option<String>, event: AttachedToTa
     shared.notify(&session, "Runtime.runIfWaitingForDebugger", &json!({}));
 }
 
+/// The background's script is not running until it has started again.
+fn on_stopped(shared: &Shared, session: &str) {
+    let mut state = shared.state();
+    let is_background = state.worker.as_deref() == Some(session);
+    if is_background {
+        state.is_worker_ready = false;
+    }
+}
+
 fn on_detached(shared: &Shared, event: &DetachedFromTarget) {
     let mut state = shared.state();
     let session = &event.session_id;
@@ -169,6 +182,12 @@ pub(in crate::driver::cdp::supervisor) fn on_event(
                 paused,
             ));
         }
+        STOPPED_EVENT => on_stopped(shared, &session.unwrap_or_default()),
+        RESTARTED_EVENT => shared.notify(
+            &session.unwrap_or_default(),
+            "Runtime.runIfWaitingForDebugger",
+            &json!({}),
+        ),
         BINDING_EVENT => {
             let called: BindingCalled = serde_json::from_value(parameters)?;
             relay::on_binding_called(shared, &session.unwrap_or_default(), called);
