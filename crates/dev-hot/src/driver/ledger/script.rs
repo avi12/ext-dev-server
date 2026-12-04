@@ -275,6 +275,7 @@ pub(super) const INSTALL: &str = r#"(() => {
   Object.defineProperty(globalThis, KEY, {
     value: Object.freeze({
       begin(url) {
+        releasedCopies.delete(url);
         current = url;
       },
       copies() {
