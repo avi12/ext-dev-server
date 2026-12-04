@@ -1,7 +1,9 @@
-//! User scripts (`chrome.userScripts`). The browser keeps each registered file as it read it, so a
-//! rebuilt one is registered again, unchanged, from the background: pages loading from then on get
-//! it from the browser itself. An open document runs the new copy in the very worlds its debugger
-//! says ran the old one, the page's own or a user script world.
+//! Scripts that run where the extension asks, not where a manifest entry says: user scripts
+//! (`chrome.userScripts`) and the files it runs on request (`scripting.executeScript`, a
+//! `<script>` it adds). An open document runs the new copy in the very worlds its debugger says
+//! ran the old one. A file run on request is read anew the next time; the browser keeps each
+//! registered user script file as it read it, so a rebuilt one is also registered again,
+//! unchanged, from the background.
 
 use std::collections::BTreeMap;
 
@@ -38,15 +40,22 @@ const REGISTER_AGAIN: &str = r"(async files => {
   return scripts.length;
 })";
 
-/// The user script copies one context of a document ran, in the order it first ran them.
-type Ran<'script> = BTreeMap<u64, Vec<(&'script Script, String)>>;
+/// One file's copies in one context.
+struct Copies<'script> {
+    script: &'script Script,
+    /// The debugger's ids of the copies the context ran, the latest last.
+    ids: Vec<String>,
+}
 
-/// What the user scripts of one build are swapped with.
+/// The copies one context of a document ran, in the order it first ran them.
+type Ran<'script> = BTreeMap<u64, Vec<Copies<'script>>>;
+
+/// What the scripts of one build are swapped with.
 #[derive(Clone, Copy)]
 struct UserSwap<'build> {
     refresh: &'build PageRefresh,
     origin: &'build str,
-    /// Every registered file, as the build has it.
+    /// Every registered and changed file, as the build has it.
     scripts: &'build [Script],
     changed: &'build [String],
 }
@@ -68,22 +77,27 @@ fn copy_of<'script>(
 }
 
 impl Session {
-    /// The user script copies each of the target's contexts ran, each with the id of its latest.
-    async fn ran_user_scripts<'build>(&mut self, swap: UserSwap<'build>) -> Result<Ran<'build>> {
+    /// The copies each of the target's contexts ran. A module is left to its importer: its text
+    /// is no script of its own.
+    async fn ran_copies<'build>(&mut self, swap: UserSwap<'build>) -> Result<Ran<'build>> {
         self.call(Method::RuntimeEnable, &NoParams {}).await?;
         self.call(Method::DebuggerEnable, &NoParams {}).await?;
         let mut ran = Ran::new();
-        for parsed in &self.scripts {
+        for parsed in self.scripts.iter().filter(|parsed| !parsed.is_module) {
             let Some(script) = copy_of(swap.scripts, swap.origin, &parsed.url) else {
                 continue;
             };
             let copies = ran.entry(parsed.execution_context_id).or_default();
+            let id = parsed.script_id.clone();
             match copies
                 .iter_mut()
-                .find(|(known, _)| known.file == script.file)
+                .find(|known| known.script.file == script.file)
             {
-                Some((_, latest)) => latest.clone_from(&parsed.script_id),
-                None => copies.push((script, parsed.script_id.clone())),
+                Some(known) => known.ids.push(id),
+                None => copies.push(Copies {
+                    script,
+                    ids: vec![id],
+                }),
             }
         }
         Ok(ran)
@@ -104,7 +118,7 @@ impl Session {
     async fn swap_context(
         &mut self,
         context_id: u64,
-        copies: &[(&Script, String)],
+        copies: &[Copies<'_>],
         swap: UserSwap<'_>,
     ) -> Result<bool> {
         let context = self
@@ -115,12 +129,12 @@ impl Session {
             return Ok(false);
         };
         let mut stale = Vec::new();
-        for (script, script_id) in copies {
+        for Copies { script, ids } in copies {
             let is_changed = swap.changed.contains(&script.file);
-            if !is_changed {
+            let Some(latest) = ids.last().filter(|_| is_changed) else {
                 continue;
-            }
-            let is_current = self.is_current(script, script_id).await?;
+            };
+            let is_current = self.is_current(script, latest).await?;
             if !is_current {
                 stale.push(*script);
             }
@@ -140,11 +154,24 @@ impl Session {
             let presence = self.value_in(ledger::PRESENCE, context_id).await?;
             presence == Some(Value::Bool(true))
         };
-        let is_scanned = !is_page_world && !is_ledger_kept;
+        let is_user_script_world = !is_page_world
+            && stale
+                .iter()
+                .any(|script| swap.refresh.user_script_files.contains(&script.file));
+        let is_scanned = is_user_script_world && !is_ledger_kept;
         if is_scanned {
             // A scan can't tell the copies apart, so all of them stop and all run again
             self.release_world(context_id, false).await?;
-            stale = copies.iter().map(|(script, _)| *script).collect();
+            stale = copies.iter().map(|copies| copies.script).collect();
+        } else if !is_ledger_kept {
+            // The listeners the old copies put on the window and document are told by their
+            // script, which leaves those of whatever else runs in this world
+            let old: Vec<&str> = copies
+                .iter()
+                .filter(|copies| stale.contains(&copies.script))
+                .flat_map(|copies| copies.ids.iter().map(String::as_str))
+                .collect();
+            self.remove_dom_listeners(context_id, Some(&old)).await?;
         }
         if !is_page_world {
             let install = isolated_ledger(Some(swap.origin), swap.refresh)?;
@@ -164,8 +191,8 @@ impl Session {
         Ok(true)
     }
 
-    async fn swap_user_scripts(&mut self, swap: UserSwap<'_>) -> Result<bool> {
-        let ran = self.ran_user_scripts(swap).await?;
+    async fn swap_ran(&mut self, swap: UserSwap<'_>) -> Result<bool> {
+        let ran = self.ran_copies(swap).await?;
         let mut is_swapped = false;
         for (context_id, copies) in ran {
             is_swapped |= self.swap_context(context_id, &copies, swap).await?;
@@ -185,9 +212,10 @@ impl CdpClient {
         Ok(files.into_iter().map(bare).collect())
     }
 
-    /// Registers the user scripts naming a `changed` file again and runs the new copies in the
-    /// open documents that ran the old ones; returns how many targets those were.
-    pub(in crate::driver::cdp) async fn swap_registered_user_scripts(
+    /// Registers the user scripts naming a `changed` file again and runs the new copies of every
+    /// `changed` file in the open documents that ran the old ones; returns how many targets those
+    /// were.
+    pub(in crate::driver::cdp) async fn swap_ran_copies(
         &self,
         refresh: &PageRefresh,
         changed: &[String],
@@ -195,9 +223,14 @@ impl CdpClient {
         let Some(origin) = &self.origin else {
             return Ok(0);
         };
-        let register = format!("{REGISTER_AGAIN}({})", serde_json::to_string(changed)?);
-        self.evaluate_in_background(&register).await?;
-        let scripts = refresh.user_scripts()?;
+        let is_registered = changed
+            .iter()
+            .any(|file| refresh.user_script_files.contains(file));
+        if is_registered {
+            let register = format!("{REGISTER_AGAIN}({})", serde_json::to_string(changed)?);
+            self.evaluate_in_background(&register).await?;
+        }
+        let scripts = refresh.scripts_run_by_file(changed)?;
         let swap = UserSwap {
             refresh,
             origin,
@@ -211,14 +244,14 @@ impl CdpClient {
             let url = target.debugger_url()?;
             let swapping = async {
                 let mut session = Session::open(url).await?;
-                let outcome = session.swap_user_scripts(swap).await;
+                let outcome = session.swap_ran(swap).await;
                 session.close().await;
                 outcome
             };
             match timeout(PAGE_REFRESH_TIMEOUT, swapping).await {
                 Ok(Ok(is_swapped)) => is_swapped.then_some(()),
                 Ok(Err(error)) => {
-                    tracing::debug!("{} kept its user scripts: {error}", target.id);
+                    tracing::debug!("{} kept the scripts it ran: {error}", target.id);
                     None
                 }
                 Err(_elapsed) => None,

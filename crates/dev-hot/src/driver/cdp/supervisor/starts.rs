@@ -125,6 +125,15 @@ fn plan(shared: &Shared, session: &str, paused: &Paused) -> Result<Option<(Start
             replacement: None,
             postlude: None,
         })
+    } else if state.worker.as_deref() == Some(session) && latest.is_background(file) {
+        // A classic worker's import is only compared with the build, never replaced: a stale one
+        // has the extension loaded again
+        Some(Start {
+            file: file.to_owned(),
+            prelude: None,
+            replacement: None,
+            postlude: None,
+        })
     } else {
         match &state.swapped {
             Some(refresh) => content_start(&shared.extension.origin, refresh, file)?,
@@ -241,12 +250,14 @@ pub(super) async fn on_paused(shared: Arc<Shared>, session: String, paused: Paus
         return;
     };
     let is_background = shared.state().background.as_deref() == Some(planned.file.as_str());
-    let is_module = !is_background && stale::is_background_module(&shared, &session, &planned.file);
+    let import = stale::background_import(&shared, &session, &planned.file);
+    let is_module = import == Some(true);
     if is_module {
         stale::note_module(&shared, &session, &script_id, &planned.file).await;
     }
+    let is_checked = is_background || import == Some(false);
     let is_stale =
-        is_background && stale::claim_reload(&shared, &session, &script_id, &planned.file).await;
+        is_checked && stale::claim_reload(&shared, &session, &script_id, &planned.file).await;
     if let Err(error) = start(&shared, &session, planned, script_id).await {
         tracing::warn!("a starting script was left as loaded: {error}");
         shared.state().armed.remove(&session);
@@ -257,8 +268,8 @@ pub(super) async fn on_paused(shared: Arc<Shared>, session: String, paused: Paus
         tokio::spawn(stale::reload(shared, session));
         return;
     }
-    // A module runs before the worker script, which is yet to set up
-    if is_module {
+    // An import runs before the worker script has set up, or from the middle of it
+    if import.is_some() {
         return;
     }
     // Its script has set up `chrome` by now, or never will

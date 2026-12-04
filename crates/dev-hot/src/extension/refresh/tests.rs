@@ -168,7 +168,10 @@ fn only_files_in_reach_swap() -> Result<()> {
     }
     assert!(refresh.is_swappable(MANIFEST_FILE, true, loaded));
     assert!(!refresh.is_swappable(MANIFEST_FILE, true, loaded + 1));
-    assert!(!refresh.is_swappable("chunk.js", true, loaded));
+    // A script nothing holds is read off disk by whatever next asks for it
+    assert!(refresh.is_swappable("chunk.js", true, loaded));
+    assert!(refresh.is_run_on_request("chunk.js"));
+    assert!(!refresh.is_run_on_request("isolated.js"));
     Ok(())
 }
 
@@ -250,19 +253,12 @@ fn only_files_the_browser_reads_on_request_are_assets() -> Result<()> {
             json!([{"resources": ["photo.png"], "matches": ["<all_urls>"]}]),
         );
     }
-    let main = r#"import data from "./imported.json";"#;
-    let refresh = read_fixture_with(&manifest, main, SwapSettings::default())?;
+    let refresh = read_fixture_with(&manifest, "run()", SwapSettings::default())?;
     let loaded = refresh.manifest_stamp;
     for asset in ["photo.png", "data.json", "font.woff2", "add.wasm"] {
         assert!(refresh.is_swappable(asset, false, loaded), "{asset}");
     }
-    let taken_at_load = [
-        "rules.json",
-        "icons/16.png",
-        "_locales/en/messages.json",
-        "imported.json",
-        "chunk.mjs",
-    ];
+    let taken_at_load = ["rules.json", "icons/16.png", "_locales/en/messages.json"];
     for file in taken_at_load {
         assert!(!refresh.is_swappable(file, false, loaded), "{file}");
     }

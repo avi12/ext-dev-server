@@ -141,6 +141,24 @@ impl PageRefresh {
         self.tag_copies();
     }
 
+    /// Gives each content script `edit` has a new text for (a one-line prelude and the text after
+    /// it) that text, and names the copies anew.
+    pub(super) fn rewrite_content_scripts(
+        &mut self,
+        edit: impl Fn(&str, &str) -> Option<(&'static str, String)>,
+    ) {
+        for script in self.scripts_mut() {
+            script.untag();
+        }
+        for script in self.scripts_mut() {
+            if let Some((prelude, source)) = edit(&script.file, &script.source) {
+                script.source = source.into();
+                script.prepend(prelude);
+            }
+        }
+        self.tag_copies();
+    }
+
     /// Names every copy after the build, which the same files always give the same tag.
     pub(super) fn tag_copies(&mut self) {
         let texts: Vec<&str> = self

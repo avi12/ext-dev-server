@@ -90,6 +90,9 @@ pub(super) async fn apply<B: Builder, D: BrowserDriver>(
         is_busy(driver, &running.jobs)
     );
     build.refresh = refresh;
+    if let Err(error) = build.refresh.carry_lazy_imports().await {
+        tracing::warn!("open pages keep the modules their content scripts imported: {error}");
+    }
     let mut pass = Pass {
         build,
         sources,

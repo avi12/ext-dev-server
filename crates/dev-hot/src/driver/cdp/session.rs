@@ -219,6 +219,22 @@ impl Session {
             self.call_on_functions(REMOVE_LISTENERS_FUNCTION, Some(context_id))
                 .await?;
         }
+        self.remove_dom_listeners(context_id, None).await?;
+        // A world's observers inherit from that world's own prototypes, so these are its alone
+        for prototype in OBSERVER_PROTOTYPES {
+            self.call_on_instances(prototype, DISCONNECT_FUNCTION, Some(context_id))
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Removes the listeners a context put on its window and document: all of them, or those
+    /// defined in one of the scripts `defined_in`.
+    pub(in crate::driver::cdp) async fn remove_dom_listeners(
+        &mut self,
+        context_id: u64,
+        defined_in: Option<&[&str]>,
+    ) -> Result<()> {
         for target in DOM_LISTENER_TARGETS {
             let evaluation = EvaluateParams::by_reference(target)
                 .within(Some(context_id))
@@ -234,6 +250,11 @@ impl Session {
                 .await?;
             let EventListeners { listeners } = serde_json::from_value(reply)?;
             for listener in listeners {
+                let is_chosen = defined_in
+                    .is_none_or(|scripts| scripts.contains(&listener.script_id.as_str()));
+                if !is_chosen {
+                    continue;
+                }
                 let Some(handler) = listener.handler.and_then(|handler| handler.object_id) else {
                     continue;
                 };
@@ -249,11 +270,6 @@ impl Session {
                 };
                 self.call(Method::RuntimeCallFunctionOn, &removal).await?;
             }
-        }
-        // A world's observers inherit from that world's own prototypes, so these are its alone
-        for prototype in OBSERVER_PROTOTYPES {
-            self.call_on_instances(prototype, DISCONNECT_FUNCTION, Some(context_id))
-                .await?;
         }
         let release = ObjectGroupParams {
             object_group: SWAP_OBJECT_GROUP,

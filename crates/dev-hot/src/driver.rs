@@ -147,9 +147,10 @@ pub trait BrowserDriver: Send + Sync {
         ready(Ok(Vec::new()))
     }
 
-    /// Has the browser take the rebuilt `changed` files of the user scripts and runs them in the
-    /// open documents that ran the old ones; returns how many pages those were.
-    fn swap_user_scripts(
+    /// Runs the new copy of each of `changed`, user scripts and scripts the extension runs on
+    /// request, in the open documents that ran the old one, having the browser take the user
+    /// scripts' files anew; returns how many pages those were.
+    fn swap_ran_scripts(
         &self,
         _refresh: &PageRefresh,
         _changed: &[String],

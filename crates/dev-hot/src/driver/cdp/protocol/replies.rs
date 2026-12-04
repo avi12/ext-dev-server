@@ -31,6 +31,9 @@ pub struct EventListener {
     pub is_capture: bool,
     /// The listener function, present for an object of an object group.
     pub handler: Option<RemoteObject>,
+    /// The script the listener is defined in.
+    #[serde(default, rename = "scriptId")]
+    pub script_id: String,
 }
 
 /// What `Runtime.queryObjects` returns.
@@ -115,6 +118,9 @@ pub struct ScriptParsed {
     /// The context it ran in.
     #[serde(default)]
     pub execution_context_id: u64,
+    /// Whether it is an ES module.
+    #[serde(default, rename = "isModule")]
+    pub is_module: bool,
 }
 
 /// What `Runtime.compileScript` returns.

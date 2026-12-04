@@ -136,6 +136,8 @@ impl ExtensionPage {
 
 /// Adds the `pending` scripts and the modules they import to `files`, handing `visit` the source
 /// of each one not listed yet.
+pub(crate) use scan::imported_scripts;
+
 pub(crate) fn walk_scripts(
     output_directory: &Path,
     mut pending: Vec<String>,

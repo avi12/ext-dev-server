@@ -11,6 +11,8 @@ const IMPORT_KEYWORDS: [&str; 2] = ["from", "import"];
 const WORKER_CONSTRUCTOR: &str = "Worker(";
 /// What bundlers wrap a worker's address in.
 const WORKER_ADDRESS_WRAPPER: &str = "new URL(";
+/// A classic worker's synchronous loads.
+const IMPORT_SCRIPTS_CALL: &str = "importScripts(";
 const QUOTES: [char; 3] = ['"', '\'', '`'];
 const PARENT_SEGMENT: &str = "..";
 const SOURCE_MAP_COMMENT: &str = "//# sourceMappingURL=";
@@ -161,6 +163,31 @@ fn literal(text: &str) -> Option<&str> {
     inner.get(..inner.find(quote)?)
 }
 
+/// The files of the build the script at `file` loads with `importScripts`, in call order; names
+/// resolve against `file`, as a classic worker's do against its own script.
+pub(crate) fn imported_scripts<'source>(
+    file: &'source str,
+    source: &'source str,
+) -> impl Iterator<Item = String> + 'source {
+    source
+        .match_indices(IMPORT_SCRIPTS_CALL)
+        .filter_map(|(start, call)| source.get(start + call.len()..))
+        .flat_map(literal_arguments)
+        .filter_map(move |specifier| resolve(file, specifier))
+}
+
+/// The string literals leading a call's arguments, `text` starting right after its parenthesis.
+fn literal_arguments(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        let argument = rest.trim_start();
+        let found = literal(argument)?;
+        let after = argument.get(found.len() + 2..)?.trim_start();
+        rest = after.strip_prefix(',').unwrap_or_default();
+        Some(found)
+    })
+}
+
 /// The files of the build that the script at `file` imports or starts as web workers.
 pub(super) fn imported_files<'source>(
     file: &'source str,
@@ -170,6 +197,7 @@ pub(super) fn imported_files<'source>(
         .into_iter()
         .chain(worker_scripts(source))
         .filter_map(move |specifier| resolve(file, specifier))
+        .chain(imported_scripts(file, source))
 }
 
 /// The relative and root-relative modules a built script imports, statically or dynamically.
@@ -264,6 +292,13 @@ mod tests {
         let source = r#"new Worker("worker.js");new SharedWorker(new URL("/assets/s.js",import.meta.url));new Worker(url)"#;
         let started: Vec<String> = imported_files("page.js", source).collect();
         assert_eq!(started, ["worker.js", "assets/s.js"]);
+    }
+
+    #[test]
+    fn a_classic_worker_names_what_it_imports() {
+        let source = r#"importScripts("lib.js", '/b/c.js');importScripts(name)"#;
+        let found: Vec<String> = imported_scripts("a/worker.js", source).collect();
+        assert_eq!(found, ["a/lib.js", "b/c.js"]);
     }
 
     #[test]

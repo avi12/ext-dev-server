@@ -75,24 +75,26 @@ async fn update_open_pages<D: BrowserDriver>(
     Ok((web_pages?, extension_pages?))
 }
 
-/// Hands the browser the rebuilt user scripts among `written`; returns how many open pages ran
-/// them anew.
-async fn swap_user_scripts<'file, D: BrowserDriver>(
+/// Hands the browser the rebuilt user scripts among `written`, and the scripts nothing holds, to
+/// run where the old copies ran; returns how many open pages ran them anew.
+async fn swap_ran_scripts<'file, D: BrowserDriver>(
     driver: &D,
     refresh: &PageRefresh,
     written: impl Iterator<Item = &'file String>,
 ) -> usize {
     let changed: Vec<String> = written
-        .filter(|file| refresh.user_script_files.contains(*file))
+        .filter(|file| {
+            refresh.user_script_files.contains(*file) || refresh.is_run_on_request(file)
+        })
         .cloned()
         .collect();
     if changed.is_empty() {
         return 0;
     }
-    match driver.swap_user_scripts(refresh, &changed).await {
+    match driver.swap_ran_scripts(refresh, &changed).await {
         Ok(pages) => pages,
         Err(error) => {
-            tracing::warn!("the user scripts were not swapped: {error}");
+            tracing::warn!("open pages keep the scripts they ran: {error}");
             0
         }
     }
@@ -209,7 +211,12 @@ pub(super) async fn swap_build<D: BrowserDriver>(
     driver.publish_build().await?;
     let mut build = build;
     let is_reloadable = driver.is_reloadable_in_place();
-    let is_forgetting = is_asset_change || is_reloadable;
+    // A document loaded from now on is to read a rebuilt lazy module off disk too
+    let is_lazy_change = build
+        .changed_files
+        .iter()
+        .any(|file| build.refresh.lazy_files().any(|lazy| lazy == file));
+    let is_forgetting = is_asset_change || is_lazy_change || is_reloadable;
     if is_forgetting {
         if let Err(error) = driver.forget_cached_files(&build.refresh).await {
             tracing::warn!("open pages may show the cached copy of a changed file: {error}");
@@ -234,7 +241,7 @@ pub(super) async fn swap_build<D: BrowserDriver>(
         .changed_files
         .iter()
         .filter(|file| !build.removed_files.contains(file));
-    let user_script_pages = swap_user_scripts(driver, &build.refresh, written).await;
+    let ran_script_pages = swap_ran_scripts(driver, &build.refresh, written).await;
     // What the pages call into comes before any page
     let prepared = if is_content_change {
         Some(prepare_swap(driver, build.refresh, &build.changed_files).await?)
@@ -248,7 +255,7 @@ pub(super) async fn swap_build<D: BrowserDriver>(
         running.swapped = Some(settled);
     }
     Ok(Applied::Swapped {
-        pages: pages + user_script_pages,
+        pages: pages + ran_script_pages,
         extension_pages,
     })
 }

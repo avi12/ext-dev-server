@@ -33,13 +33,15 @@ async fn newer_source(
     (!is_same_source(&latest, &running.script_source)).then_some(latest)
 }
 
-/// Whether `file`, starting in `session`, is a module the background imports.
-pub(super) fn is_background_module(shared: &Shared, session: &str, file: &str) -> bool {
+/// Whether `file`, starting in `session`, is one the background imports, and if so whether it is
+/// a module, which runs before the worker script rather than from the middle of it.
+pub(super) fn background_import(shared: &Shared, session: &str, file: &str) -> Option<bool> {
     let state = shared.state();
     let latest = state.swapped.as_ref().unwrap_or(&state.loaded);
-    state.worker.as_deref() == Some(session)
-        && latest.is_module_background
-        && latest.is_background(file)
+    let is_import = state.worker.as_deref() == Some(session)
+        && state.background.as_deref() != Some(file)
+        && latest.is_background(file);
+    is_import.then_some(latest.is_module_background)
 }
 
 /// Remembers a starting module the browser stored before the latest build.

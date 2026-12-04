@@ -6,6 +6,7 @@
 
 mod assets;
 mod background;
+mod lazy;
 mod locales;
 mod localized;
 mod manifest;
@@ -14,7 +15,7 @@ mod queries;
 mod rulesets;
 mod script;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -26,6 +27,7 @@ use crate::error::Result;
 use crate::extension::content_scripts::{ContentScriptEntry, FrameUrl, HostAccess, World};
 use crate::extension::pages::{read_pages, ExtensionPage};
 
+pub use lazy::LazyImports;
 use locales::read_locales;
 pub use locales::I18N_FACTORY;
 pub(crate) use manifest::DESCRIPTIVE_MANIFEST_KEYS;
@@ -67,6 +69,8 @@ pub struct PageRefresh {
     pub is_module_background: bool,
     /// What a background without a service worker runs, by file.
     pub background_files: BTreeSet<String>,
+    /// The modules each content script imports at runtime, by the script's file.
+    pub lazy_imports: BTreeMap<String, LazyImports>,
     /// The files of the user scripts the extension registered at runtime, as last read.
     pub user_script_files: BTreeSet<String>,
     /// The toolbar and extension icons.
@@ -158,7 +162,8 @@ impl PageRefresh {
             .chain(&refresh.background)
             .chain(&refresh.background_modules)
             .map(|script| script.file.as_str());
-        refresh.loaded_files = assets::loaded_files(output_directory, &refresh.manifest, scripts);
+        refresh.loaded_files = assets::loaded_files(&refresh.manifest, scripts);
+        refresh.read_lazy_imports();
         refresh.tag_copies();
         refresh.pages = read_pages(output_directory)?;
         if let Some(entry) = &manifest.background {

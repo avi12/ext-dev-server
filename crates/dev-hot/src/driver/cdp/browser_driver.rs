@@ -249,8 +249,8 @@ impl BrowserDriver for CdpClient {
         self.read_user_script_files().await
     }
 
-    async fn swap_user_scripts(&self, refresh: &PageRefresh, changed: &[String]) -> Result<usize> {
-        self.swap_registered_user_scripts(refresh, changed).await
+    async fn swap_ran_scripts(&self, refresh: &PageRefresh, changed: &[String]) -> Result<usize> {
+        self.swap_ran_copies(refresh, changed).await
     }
 
     async fn release(&self) -> usize {

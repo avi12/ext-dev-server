@@ -37,10 +37,15 @@ impl PageRefresh {
         })
     }
 
-    /// The registered user script files the build has, each named after its text.
-    pub fn user_scripts(&self) -> Result<Vec<Script>> {
+    /// The registered user script files and those of `changed` the build has, each named after
+    /// its text.
+    pub fn scripts_run_by_file(&self, changed: &[String]) -> Result<Vec<Script>> {
+        let others = changed
+            .iter()
+            .filter(|file| !self.user_script_files.contains(*file));
         self.user_script_files
             .iter()
+            .chain(others)
             .filter(|file| self.output_directory.join(file).is_file())
             .map(|file| {
                 let mut script = Script::read(&self.output_directory, file)?;
@@ -100,8 +105,11 @@ impl PageRefresh {
         }
         let is_applied_in_place = (self.swap.in_place.should_apply_locales && is_locale_file(file))
             || self.rulesets.iter().any(|ruleset| ruleset.file == file);
+        // A swapped content script carries what it imports at runtime
+        let is_lazy = self.lazy_files().any(|lazy| lazy == file);
         // A restarted background document reads every file it runs anew
         is_document_file
+            || is_lazy
             || is_page_file
             || is_isolated
             || is_applied_in_place
@@ -114,8 +122,23 @@ impl PageRefresh {
     /// Whether the browser reads `file` off disk each time it is asked for, so a new copy needs
     /// neither a swap nor a reload.
     pub fn is_asset(&self, file: &str) -> bool {
-        let is_handed_over = self.style_files.contains(file) || self.is_extension_page_file(file);
+        let is_handed_over = self.style_files.contains(file)
+            || self.is_extension_page_file(file)
+            || self.user_script_files.contains(file)
+            || self.is_background(file)
+            || self.background_files.contains(file)
+            || self.lazy_files().any(|lazy| lazy == file)
+            || self.content_scripts().any(|script| script.file == file);
         !is_handed_over && assets::is_asset(file, &self.loaded_files)
+    }
+
+    /// Whether `file` is a script nothing holds, which the browser reads each time it is asked to
+    /// run it (`scripting.executeScript`, a `<script>` a content script adds).
+    pub fn is_run_on_request(&self, file: &str) -> bool {
+        let is_script = [".js", ".mjs", ".cjs"]
+            .iter()
+            .any(|extension| file.ends_with(extension));
+        is_script && self.is_asset(file)
     }
 
     /// Whether `file` is a content script whose tabs are reloaded instead of swapped.
