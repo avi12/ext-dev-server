@@ -53,6 +53,7 @@ Never work in a copy or sibling directory of the repository. Parallel work happe
 - Chromium: a reload the server didn't make puts back the last reported state (open pages about a second old) without learned frame ids; with no background only `storage.session`
 - Chromium: an offscreen document made before an attach is made again with reason `DOM_PARSER`
 - Chromium: a tab open before the server keeps the nodes without an id that the browser's own MAIN-world copy inserted
+- Firefox for Android: a dev server started again against the still-running app can show the earlier session's content stylesheet until that file is next saved
 - Opera applies no extension themes and is refused up front
 - Not tried in a real browser: `[jobs]` holds and `[resume]` job restarts across a Firefox background swap; DevTools reopening after a reload, a managed schema, default ruleset swaps and `_locales` with `--extension`; Opera for any of the above
-- Intermittent, cause unknown: one Firefox attach failed to start; one Edge run left 3 frames unrelayed
+- Intermittent, cause unknown: one Firefox attach failed to start; one Edge run left 3 frames unrelayed; on Android, one run in five did not give the restarted background an added permission's API
