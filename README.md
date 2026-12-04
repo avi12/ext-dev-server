@@ -125,7 +125,7 @@ On Firefox a change to anything the background document runs ends that document 
 
 ### Offscreen documents
 
-A rebuilt offscreen page reloads in place like any other page. An extension reload closes the document, so on Chromium the dev server makes it again, with the address, reasons and justification the background passed to `offscreen.createDocument`, unless the reloaded background has made one itself within a second. One the background created before the dev server joined it (`--attach`) is not known, and is left to the extension.
+A rebuilt offscreen page reloads in place like any other page. An extension reload closes the document, so on Chromium the dev server makes it again, with the address, reasons and justification the background passed to `offscreen.createDocument`, unless the reloaded background has made one itself within a second. For one created before the dev server joined (`--attach`) the browser tells the address but not the reasons, so it is made with `DOM_PARSER`, which sets no time limit on it.
 
 ### Extension pages
 
@@ -315,14 +315,14 @@ Only the background document is replaced, so everything the add-on holds outside
 
 ### What a Chromium reload keeps
 
-Chromium drops the extension's runtime state and closes its pages as it reloads it. Around each reload the dev server makes (a manifest change, or a stored background found stale):
+Chromium drops the extension's runtime state and closes its pages as it reloads it. Around each reload (a manifest change, a stored background found stale, and one the server didn't make):
 
-- `storage.session` is there before the new background's first statement. Alarms (at their next time), `scripting` and `userScripts` registrations and world configurations, `declarativeNetRequest` session rules and the rulesets switched on or off at runtime are put back a second after the new background is up, where it hasn't made them itself, so anything the new build removed on purpose comes back until the browser is restarted
+- `storage.session` and the alarms (at their next time) are there before the new background's first statement. `scripting` and `userScripts` registrations and world configurations, `declarativeNetRequest` session rules and the rulesets switched on or off at runtime are put back a second after the new background is up, where it hasn't made them itself, so anything the new build removed on purpose comes back until the browser is restarted
 - The extension's own tabs (a popup page opened in one among them) are opened again in their windows and places, pinned and active as they were. A window of nothing else keeps one on the new tab page, which is navigated back
-- Open side panels are opened again, a tab's own with its path. The toolbar popup is not: it closes whenever you look away
+- Open side panels are opened again, a tab's own with its path, and the toolbar popup if it was open
 - Relayed content scripts keep the tab id and frame id they had, so `sender.frameId` is right in subframes and `tabs.sendMessage` with a `frameId` reaches that frame. For this, just before the reload each linked content script sends the old background one message, which its own listeners don't see (an open extension page's `runtime.onMessage` does)
 
-A reload the server doesn't make (the extensions page, the extension's own `chrome.runtime.reload`) keeps none of this.
+A reload the server doesn't make (the extensions page's button, the extension's own `chrome.runtime.reload`, an update) can't be seen coming, so what is put back is what the extension reported as it changed and what was open about a second before. Running `[resume]` jobs restart too. Relayed content scripts then have no frame id learned beforehand. An extension with no background gets `storage.session` back in the next page of it you open, and its tabs are not reopened.
 
 ### What a Chromium background swap releases
 
