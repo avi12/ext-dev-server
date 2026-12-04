@@ -26,6 +26,8 @@ const TARGET_DESTROYED_EVENT: &str = "Target.targetDestroyed";
 const STOPPED_EVENT: &str = "Inspector.targetCrashed";
 /// A stopped context started again, held until it is resumed like a new one.
 const RESTARTED_EVENT: &str = "Inspector.targetReloadedAfterCrash";
+/// A page's own web worker.
+const DEDICATED_WORKER_TARGET: &str = "worker";
 
 fn attach_parameters(kinds: &[&str]) -> Value {
     let filter: Vec<Value> = kinds.iter().map(|kind| json!({ "type": kind })).collect();
@@ -91,9 +93,11 @@ fn on_attached(shared: &Arc<Shared>, parent: Option<String>, event: AttachedToTa
     let is_own_worker =
         target_info.kind == WORKER_TARGET && shared.is_background_url(&target_info.url);
     if is_document {
-        // Frames in another process are targets of their own. Workers attach browser-wide alone: a
-        // second session on one shares its pauses, and resumes a script the first still holds
-        let frames = attach_parameters(&[PAGE_TARGET, FRAME_TARGET]);
+        // Frames in another process are targets of their own. Service workers attach browser-wide
+        // alone: a second session on one shares its pauses, and resumes a script the first still
+        // holds. A page's web workers wait for a debugger too, so they are attached here to be
+        // resumed
+        let frames = attach_parameters(&[PAGE_TARGET, FRAME_TARGET, DEDICATED_WORKER_TARGET]);
         shared.notify(&session, "Target.setAutoAttach", &frames);
         // A new tab is attached before it has its address, which the browser may have told since
         let is_extension_page = target_info.url.starts_with(&shared.extension.origin)

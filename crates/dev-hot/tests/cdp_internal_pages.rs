@@ -138,3 +138,37 @@ async fn the_page_ledger_leaves_the_browsers_own_pages_alone() -> FakeResult<()>
     assert_eq!(taken_over(&source)?, "http: https: file: about:");
     Ok(())
 }
+
+#[tokio::test]
+async fn a_pages_web_workers_are_attached_so_they_can_be_resumed() -> FakeResult<()> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let port = listener.local_addr()?.port();
+    let (sender, mut commands) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        let (version, _peer) = listener.accept().await?;
+        serve_version(version, port).await?;
+        let (browser, _peer) = listener.accept().await?;
+        serve_browser(browser, sender).await
+    });
+    let (loader, _requests) = ExtensionLoader::channel();
+    let client = CdpClient::new(Port::new(port)?, "Extension".to_owned(), loader);
+    let hold = client.holding_loads().await?;
+    let _supervised = client.supervising_loads(hold, "abc", PageRefresh::default());
+
+    let filter = timeout(PATIENCE, async {
+        while let Some(command) = commands.recv().await {
+            let is_the_pages_attach = command.get("method") == Some(&json!("Target.setAutoAttach"))
+                && command.get("sessionId") == Some(&json!("tab"));
+            if is_the_pages_attach {
+                return command.pointer("/params/filter").cloned();
+            }
+        }
+        None
+    })
+    .await?
+    .ok_or("the page attached to nothing")?;
+
+    let kinds = filter.as_array().ok_or("the filter is no list")?;
+    assert!(kinds.contains(&json!({ "type": "worker" })));
+    Ok(())
+}
