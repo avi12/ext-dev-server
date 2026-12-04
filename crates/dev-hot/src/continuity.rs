@@ -3,4 +3,5 @@
 
 pub mod jobs;
 pub mod resume;
+pub(crate) mod state;
 pub mod swap;

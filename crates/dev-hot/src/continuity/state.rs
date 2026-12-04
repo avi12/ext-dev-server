@@ -1,0 +1,155 @@
+//! The runtime state both engines drop with the extension they replace, read and put back through
+//! the extension's own APIs: alarms, registered content and user scripts, and
+//! `declarativeNetRequest`'s session rules and enabled rulesets. It is saved in the background
+//! being replaced and put back in the new one. `storage.session` goes separately, each engine
+//! having its own way to hand it over before the new build's first script.
+
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::error::Result;
+
+/// How long the new build has to set up its own state before the missing rest is put back.
+pub(crate) const SETTLE_TIME: Duration = Duration::from_secs(1);
+
+/// The state the extension's APIs list, in the background. Rulesets are kept as what differs from
+/// the manifest, so a build that changes which ones are on by default is not overruled. An API
+/// that refuses to list holds nothing.
+pub(crate) const SAVE_EXPRESSION: &str = r"(async () => {
+  const api = globalThis.browser ?? globalThis.chrome;
+  const listed = async read => {
+    try {
+      return await read() ?? [];
+    } catch {
+      return [];
+    }
+  };
+  const rules = api.declarativeNetRequest;
+  const byDefault = (api.runtime.getManifest().declarative_net_request?.rule_resources ?? [])
+    .filter(ruleset => ruleset.enabled)
+    .map(ruleset => ruleset.id);
+  const enabled = await rules?.getEnabledRulesets() ?? byDefault;
+  return {
+    alarms: await listed(() => api.alarms?.getAll()),
+    scripts: await listed(() => api.scripting?.getRegisteredContentScripts()),
+    worlds: await listed(() => api.userScripts?.getWorldConfigurations?.()),
+    userScripts: await listed(() => api.userScripts?.getScripts?.()),
+    rules: await listed(() => rules?.getSessionRules()),
+    enabled: enabled.filter(id => !byDefault.includes(id)),
+    disabled: byDefault.filter(id => !enabled.includes(id))
+  };
+})()";
+
+/// Puts back whatever of `__STATE__` the new background doesn't have by now, each item on its
+/// own, since the new build may no longer allow it. Answers what was refused.
+const RESTORE_EXPRESSION: &str = r#"(async () => {
+  const saved = JSON.parse(__STATE__, (_, value) => value ?? undefined);
+  const refused = [];
+  const attempt = async (what, restore) => {
+    try {
+      await restore();
+    } catch (error) {
+      refused.push(what + ": " + error.message);
+    }
+  };
+  const restoreMissing = async ({ kind, items, key, list, add }) => {
+    if (!items.length) return;
+    await attempt(kind, async () => {
+      const present = new Set((await list()).map(item => item[key]));
+      for (const item of items.filter(item => !present.has(item[key]))) {
+        await attempt(kind + " " + item[key], () => add(item));
+      }
+    });
+  };
+  const api = globalThis.browser ?? globalThis.chrome;
+  const { alarms, scripting, userScripts, declarativeNetRequest: rules } = api;
+  await restoreMissing({
+    kind: "alarm", items: saved.alarms, key: "name", list: () => alarms.getAll(),
+    add: ({ name, scheduledTime, periodInMinutes, persistAcrossSessions }) => alarms.create(name, {
+      when: scheduledTime, periodInMinutes,
+      ...(persistAcrossSessions === undefined ? {} : { persistAcrossSessions })
+    })
+  });
+  await restoreMissing({
+    kind: "content script", items: saved.scripts, key: "id",
+    list: () => scripting.getRegisteredContentScripts(),
+    add: script => scripting.registerContentScripts([script])
+  });
+  await restoreMissing({
+    kind: "user script world", items: saved.worlds, key: "worldId",
+    list: () => userScripts.getWorldConfigurations(),
+    add: world => userScripts.configureWorld({ ...world, worldId: world.worldId || undefined })
+  });
+  await restoreMissing({
+    kind: "user script", items: saved.userScripts, key: "id", list: () => userScripts.getScripts(),
+    add: script => userScripts.register([{ ...script, worldId: script.worldId || undefined }])
+  });
+  await restoreMissing({
+    kind: "session rule", items: saved.rules, key: "id", list: () => rules.getSessionRules(),
+    add: rule => rules.updateSessionRules({ addRules: [rule] })
+  });
+  if (saved.enabled.length || saved.disabled.length) {
+    const declared = new Set((api.runtime.getManifest().declarative_net_request?.rule_resources ?? [])
+      .map(ruleset => ruleset.id));
+    await attempt("rulesets", () => rules.updateEnabledRulesets({
+      enableRulesetIds: saved.enabled.filter(id => declared.has(id)),
+      disableRulesetIds: saved.disabled.filter(id => declared.has(id))
+    }));
+  }
+  return refused;
+})()"#;
+
+/// What [`SAVE_EXPRESSION`] lists, each item kept as the engine told it.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct RuntimeState {
+    alarms: Vec<Value>,
+    scripts: Vec<Value>,
+    worlds: Vec<Value>,
+    user_scripts: Vec<Value>,
+    rules: Vec<Value>,
+    enabled: Vec<Value>,
+    disabled: Vec<Value>,
+}
+
+impl RuntimeState {
+    /// Whether there is nothing to put back.
+    pub(crate) const fn is_empty(&self) -> bool {
+        self.alarms.is_empty()
+            && self.scripts.is_empty()
+            && self.worlds.is_empty()
+            && self.user_scripts.is_empty()
+            && self.rules.is_empty()
+            && self.enabled.is_empty()
+            && self.disabled.is_empty()
+    }
+
+    /// Puts this state back in the new background, answering with what was refused, as a list of
+    /// strings.
+    pub(crate) fn restore_expression(&self) -> Result<String> {
+        // As a string literal, which `JSON.parse` takes
+        let state = serde_json::to_string(&serde_json::to_string(self)?)?;
+        Ok(RESTORE_EXPRESSION.replace("__STATE__", &state))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use crate::continuity::state::*;
+
+    #[test]
+    fn state_of_empty_lists_is_nothing_to_put_back() -> Result<()> {
+        let empty: RuntimeState = serde_json::from_value(json!({ "alarms": [], "rules": [] }))?;
+        assert!(empty.is_empty());
+        let kept: RuntimeState = serde_json::from_value(json!({ "userScripts": [{ "id": 1 }] }))?;
+        assert!(!kept.is_empty());
+        assert!(kept
+            .restore_expression()?
+            .contains(r#"\"userScripts\":[{\"id\":1}]"#));
+        Ok(())
+    }
+}

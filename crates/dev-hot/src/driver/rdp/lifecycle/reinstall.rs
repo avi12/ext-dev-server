@@ -6,6 +6,7 @@ use std::future::Future;
 
 use serde_json::Value;
 
+use crate::continuity::state::RuntimeState;
 use crate::driver::rdp::documents::page_world::{mark_installed, prepare_install};
 use crate::driver::rdp::wire::connection::Connection;
 use crate::driver::rdp::{
@@ -17,7 +18,7 @@ use crate::extension::refresh::PageRefresh;
 /// What was read from the running add-on, to be given to the one installed over it.
 struct Carried {
     jobs: Option<Value>,
-    state: Option<Value>,
+    state: Option<RuntimeState>,
     own_tabs: Option<String>,
     menus: Vec<Value>,
 }
