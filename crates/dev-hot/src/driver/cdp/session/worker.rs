@@ -80,30 +80,30 @@ const REDRAW_ICON: &str = r"(async () => {
 pub(in crate::driver::cdp) struct RunningBackground {
     /// What the probe answered there.
     pub(in crate::driver::cdp) state: Value,
-    /// The text of its background script.
-    pub(in crate::driver::cdp) source: String,
+    /// The text of each script asked for, in the order asked.
+    pub(in crate::driver::cdp) sources: Vec<String>,
 }
 
 impl Session {
-    /// What `probe` answers in the worker at `url`, and its script, if it is the extension's
-    /// background, whose script is served from `script_url`.
+    /// What `probe` answers in the worker at `url`, and its scripts, if it is the extension's
+    /// background, whose scripts are served from `script_urls`.
     pub(in crate::driver::cdp) async fn running_background(
         url: &str,
         ownership: &str,
-        script_url: &str,
+        script_urls: &[String],
         probe: &str,
     ) -> Result<Option<RunningBackground>> {
         let Some(mut session) = Self::open_background(url, ownership).await? else {
             return Ok(None);
         };
-        let outcome = session.read_background(script_url, probe).await;
+        let outcome = session.read_background(script_urls, probe).await;
         session.close().await;
         outcome
     }
 
     async fn read_background(
         &mut self,
-        script_url: &str,
+        script_urls: &[String],
         probe: &str,
     ) -> Result<Option<RunningBackground>> {
         let state = self
@@ -115,21 +115,22 @@ impl Session {
             return Ok(None);
         };
         self.call(Method::DebuggerEnable, &NoParams {}).await?;
-        let script = self.scripts.iter().find(|script| script.url == script_url);
-        let Some(script_id) = script.map(|script| script.script_id.clone()) else {
-            return Ok(None);
-        };
-        let parameters = ScriptSourceParams {
-            script_id: &script_id,
-        };
-        let reply = self
-            .call(Method::DebuggerGetScriptSource, &parameters)
-            .await?;
-        let ScriptSource { script_source } = serde_json::from_value(reply)?;
-        Ok(Some(RunningBackground {
-            state,
-            source: script_source,
-        }))
+        let mut sources = Vec::with_capacity(script_urls.len());
+        for script_url in script_urls {
+            let script = self.scripts.iter().find(|script| script.url == *script_url);
+            let Some(script_id) = script.map(|script| script.script_id.clone()) else {
+                return Ok(None);
+            };
+            let parameters = ScriptSourceParams {
+                script_id: &script_id,
+            };
+            let reply = self
+                .call(Method::DebuggerGetScriptSource, &parameters)
+                .await?;
+            let ScriptSource { script_source } = serde_json::from_value(reply)?;
+            sources.push(script_source);
+        }
+        Ok(Some(RunningBackground { state, sources }))
     }
 
     /// An open session on the context at `url`, if `ownership` is true there.

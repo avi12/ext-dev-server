@@ -100,7 +100,11 @@ fn plan(shared: &Shared, session: &str, paused: &Paused) -> Result<Option<(Start
     };
     let is_background_script = shared.is_background_url(&script.url);
     let mut state = shared.state();
-    let is_background = state.worker.as_deref() == Some(session) && is_background_script;
+    let latest = state.swapped.as_ref().unwrap_or(&state.loaded);
+    let is_module = latest.is_module_background && latest.is_background(file);
+    // Modules run before the worker script that imports them, so each gets the hooks
+    let is_background =
+        state.worker.as_deref() == Some(session) && (is_background_script || is_module);
     let start = if is_background {
         let events = state
             .events
@@ -238,6 +242,10 @@ pub(super) async fn on_paused(shared: Arc<Shared>, session: String, paused: Paus
         return;
     };
     let is_background = shared.state().background.as_deref() == Some(planned.file.as_str());
+    let is_module = !is_background && stale::is_background_module(&shared, &session, &planned.file);
+    if is_module {
+        stale::note_module(&shared, &session, &script_id, &planned.file).await;
+    }
     let is_stale =
         is_background && stale::claim_reload(&shared, &session, &script_id, &planned.file).await;
     if let Err(error) = start(&shared, &session, planned, script_id).await {
@@ -248,6 +256,10 @@ pub(super) async fn on_paused(shared: Arc<Shared>, session: String, paused: Paus
     if is_stale {
         // Not told as ready: whoever waits on the background gets the reloaded one
         tokio::spawn(stale::reload(shared, session));
+        return;
+    }
+    // A module runs before the worker script, which is yet to set up
+    if is_module {
         return;
     }
     // Its script has set up `chrome` by now, or never will

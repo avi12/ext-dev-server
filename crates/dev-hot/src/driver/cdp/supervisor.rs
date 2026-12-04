@@ -126,6 +126,9 @@ struct State {
     is_instrumented: bool,
     /// The hot pages' scripts, once there are any.
     hot: Option<ServedScripts>,
+    /// The latest build of a module the starting background imports, when the browser runs an
+    /// earlier one: its worker script is told stale for it.
+    stale_module: Option<String>,
     /// The background build the extension was last reloaded for.
     reloaded_for: Option<String>,
     /// Whether that reload's background has yet to start.

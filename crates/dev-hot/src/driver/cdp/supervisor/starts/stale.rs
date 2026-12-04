@@ -33,6 +33,22 @@ async fn newer_source(
     (!is_same_source(&latest, &running.script_source)).then_some(latest)
 }
 
+/// Whether `file`, starting in `session`, is a module the background imports.
+pub(super) fn is_background_module(shared: &Shared, session: &str, file: &str) -> bool {
+    let state = shared.state();
+    let latest = state.swapped.as_ref().unwrap_or(&state.loaded);
+    state.worker.as_deref() == Some(session)
+        && latest.is_module_background
+        && latest.is_background(file)
+}
+
+/// Remembers a starting module the browser stored before the latest build.
+pub(super) async fn note_module(shared: &Shared, session: &str, script_id: &str, file: &str) {
+    if let Some(latest) = newer_source(shared, session, script_id, file).await {
+        shared.state().stale_module = Some(latest);
+    }
+}
+
 /// Whether the starting background `file` is stale and the extension is to reload for it. Asked
 /// once per build, so a script the reload doesn't refresh runs as stored instead of looping.
 pub(super) async fn claim_reload(
@@ -41,7 +57,9 @@ pub(super) async fn claim_reload(
     script_id: &str,
     file: &str,
 ) -> bool {
-    let Some(latest) = newer_source(shared, session, script_id, file).await else {
+    let newer = newer_source(shared, session, script_id, file).await;
+    let module = shared.state().stale_module.take();
+    let Some(latest) = newer.or(module) else {
         return false;
     };
     let mut state = shared.state();

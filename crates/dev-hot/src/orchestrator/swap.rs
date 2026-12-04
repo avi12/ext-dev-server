@@ -19,12 +19,14 @@ async fn prepare_swap<D: BrowserDriver>(
     mut refresh: PageRefresh,
     changed_files: &[String],
 ) -> Result<(Arc<PageRefresh>, PageRefresh)> {
-    let background = refresh
-        .background
-        .as_ref()
-        .filter(|background| changed_files.contains(&background.file));
+    let is_background_changed = changed_files.iter().any(|file| refresh.is_background(file));
+    let background = if is_background_changed {
+        refresh.background_for_swap().await?
+    } else {
+        None
+    };
     if let Some(background) = background {
-        let is_running = driver.swap_background(background, &refresh.swap).await?;
+        let is_running = driver.swap_background(&background, &refresh.swap).await?;
         if !is_running {
             tracing::info!("The background is asleep - it gets the new build when it wakes");
         }
@@ -98,16 +100,18 @@ fn hold_for_jobs(
     if !held.is_empty() {
         running.hold(&build.refresh).pages(held);
     }
-    let held_background = build
-        .refresh
-        .background
-        .as_ref()
-        .filter(|background| pass.is_busy && build.changed_files.contains(&background.file))
-        .map(|background| background.file.clone());
-    if let Some(background) = held_background {
+    let held_background: Vec<String> = build
+        .changed_files
+        .iter()
+        .filter(|file| pass.is_busy && build.refresh.is_background(file))
+        .cloned()
+        .collect();
+    if !held_background.is_empty() {
         tracing::info!("A job is running - the background swap waits until it ends");
-        running.hold(&build.refresh).files([&background], []);
-        build.changed_files.retain(|file| *file != background);
+        running.hold(&build.refresh).files(&held_background, []);
+        build
+            .changed_files
+            .retain(|file| !held_background.contains(file));
     }
     let mut updates = held_pages;
     for update in now.updates {
@@ -146,7 +150,9 @@ pub(super) async fn swap_build<D: BrowserDriver>(
     };
     let is_content_change = written().any(|file| {
         let refresh = &pass.build.refresh;
-        !refresh.is_extension_page_file(file) && !refresh.is_asset(file)
+        // A module a page shares with the background is both
+        let is_page_alone = refresh.is_extension_page_file(file) && !refresh.is_background(file);
+        !is_page_alone && !refresh.is_asset(file)
     });
     let is_asset_change = written().any(|file| pass.build.refresh.is_asset(file));
     let offscreen = if pass.is_busy {

@@ -226,10 +226,18 @@ impl CdpClient {
             });
             if let Some(url) = worker.and_then(CdpTarget::debugger_url) {
                 let ownership = origin_check(origin)?;
-                let running =
-                    Session::running_background(url, &ownership, &script_url, &probe).await?;
-                let current =
-                    running.filter(|running| is_same_source(&background.source, &running.source));
+                let built: Vec<_> = std::iter::once(background)
+                    .chain(&loaded.background_modules)
+                    .collect();
+                let urls: Vec<String> = built
+                    .iter()
+                    .map(|script| format!("{origin}{}", script.file))
+                    .collect();
+                let running = Session::running_background(url, &ownership, &urls, &probe).await?;
+                let current = running.filter(|running| {
+                    let mut pairs = built.iter().zip(&running.sources);
+                    pairs.all(|(built, running)| is_same_source(&built.source, running))
+                });
                 return Ok(current.and_then(|running| read(running.state)));
             }
         }

@@ -12,15 +12,17 @@ impl PageRefresh {
     pub fn script_source(&self, file: &str) -> Option<&str> {
         self.content_scripts()
             .chain(&self.background)
+            .chain(&self.background_modules)
             .find(|script| script.file == file)
             .map(|script| &*script.source)
     }
 
-    /// Whether `file` is the background's.
+    /// Whether `file` is the service worker's script or a module it imports.
     pub fn is_background(&self, file: &str) -> bool {
         self.background
-            .as_ref()
-            .is_some_and(|background| background.file == file)
+            .iter()
+            .chain(&self.background_modules)
+            .any(|script| script.file == file)
     }
 
     /// Whether a new copy of `file` can be put in place in the running browser, with the

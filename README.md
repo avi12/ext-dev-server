@@ -117,6 +117,8 @@ An `output-template` you set yourself is used as written, so give it `{manifest-
 | Chromium | background page or scripts: not supported by the dev server | a service worker, optionally with an offscreen document; swapped in place |
 | Firefox | `background.scripts` or `background.page`, persistent by default, an event page with `persistent: false` | `background.scripts` or `background.page`, always an event page; no service worker and no offscreen API |
 
+A Chromium module service worker (`"type": "module"`) swaps like a classic one, on a change to it or to any module it imports: a service worker allows no `import()`, so the built modules are bundled into one script (with Bun) and that runs in the worker. When such a worker is stopped and starts again, the browser runs the modules it stored, which the dev server notices, reloading the extension once.
+
 On Firefox a change to anything the background document runs reinstalls the add-on. A suspended event page has no document to reach: sidecar `after` scripts say so, there are no `[resume]` jobs to read, and the `[jobs]` probe asks another of the extension's open pages, if there is one. Each time the server reaches a running event page it restarts its idle timer, as an event would, so a dev session's event page can live longer than a released one. Scripts registered with Manifest V2's `contentScripts.register` can't be listed, so they are not swapped: a rebuild of one reinstalls the add-on.
 
 ### Extension pages

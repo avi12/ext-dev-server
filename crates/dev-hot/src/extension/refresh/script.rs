@@ -111,6 +111,7 @@ impl PageRefresh {
             .iter()
             .chain(&self.isolated_scripts)
             .chain(&self.background)
+            .chain(&self.background_modules)
             .all(|script| script.source.contains(SOURCE_MAP_COMMENT))
     }
 

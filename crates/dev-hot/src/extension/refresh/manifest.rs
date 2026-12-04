@@ -73,11 +73,25 @@ impl Manifest {
 pub(super) struct BackgroundEntry {
     /// Chromium's alone: Firefox's background page links the open tabs again on a reload.
     pub(super) service_worker: Option<String>,
+    /// How the service worker is loaded.
+    #[serde(default, rename = "type")]
+    pub(super) kind: BackgroundKind,
     /// Firefox's background, in either manifest version.
     #[serde(default)]
     pub(super) scripts: Vec<String>,
     /// A background written as a page of its own.
     pub(super) page: Option<String>,
+}
+
+/// A service worker's `type`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum BackgroundKind {
+    /// A classic script.
+    #[default]
+    Classic,
+    /// An ES module, which imports others.
+    Module,
 }
 
 /// An icon entry is one path or a map of sizes to paths.

@@ -59,6 +59,10 @@ pub struct PageRefresh {
     pub swap: Arc<SwapSettings>,
     /// The service worker, when the build has one.
     pub background: Option<Script>,
+    /// The modules a module service worker imports, its own script aside.
+    pub background_modules: Vec<Script>,
+    /// Whether the service worker is an ES module.
+    pub is_module_background: bool,
     /// What a background without a service worker runs, by file.
     pub background_files: BTreeSet<String>,
     /// The toolbar and extension icons.
@@ -138,10 +142,14 @@ impl PageRefresh {
         if let Some(file) = service_worker.and_then(|entry| entry.service_worker.as_deref()) {
             refresh.background = Some(Script::read(output_directory, file)?);
         }
+        if let Some(entry) = service_worker {
+            refresh.read_modules(entry)?;
+        }
         refresh.manifest = manifest_value;
         let scripts = refresh
             .content_scripts()
             .chain(&refresh.background)
+            .chain(&refresh.background_modules)
             .map(|script| script.file.as_str());
         refresh.loaded_files = assets::loaded_files(output_directory, &refresh.manifest, scripts);
         refresh.tag_copies();
