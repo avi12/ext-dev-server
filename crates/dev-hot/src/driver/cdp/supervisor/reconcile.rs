@@ -163,6 +163,29 @@ async fn sync_target(shared: &Shared, tab: Tab<'_>, target: &CdpTarget) -> Resul
     outcome.map(|()| changed)
 }
 
+/// Warns of each tab that failed and is still where it was; one that closed or moved on meanwhile
+/// gets its scripts as its new document starts.
+async fn report_left(shared: &Shared, failed: Vec<(&CdpTarget, Error)>) {
+    if failed.is_empty() {
+        return;
+    }
+    let open = open_targets(shared).await.unwrap_or_default();
+    for (target, error) in failed {
+        let found = open.iter().find(|now| now.id == target.id);
+        let is_still_there = found.is_some_and(|now| now.url == target.url);
+        if is_still_there {
+            tracing::warn!("a tab was left as it was ({}): {error}", target.url);
+        } else {
+            tracing::debug!("a tab closed or moved on while it was synced: {error}");
+        }
+    }
+}
+
+async fn open_targets(shared: &Shared) -> Result<Vec<CdpTarget>> {
+    let list = http::get(&shared.endpoint, TARGETS_PATH).await?;
+    Ok(serde_json::from_str(&list)?)
+}
+
 /// Syncs the tab of `session`, handing both back so a busy one can be tried again.
 async fn sync_open_tab<'target>(
     shared: &Shared,
@@ -195,8 +218,7 @@ async fn reconcile(
         state.access = access.clone();
         state.documents.clone()
     };
-    let list = http::get(&shared.endpoint, TARGETS_PATH).await?;
-    let targets: Vec<CdpTarget> = serde_json::from_str(&list)?;
+    let targets = open_targets(shared).await?;
     let open: Vec<(String, &CdpTarget)> = documents
         .into_iter()
         .filter_map(|(session, target_id)| {
@@ -231,12 +253,14 @@ async fn reconcile(
             Err(_) => busy.push((session, target)),
         }
     }
-    for (_session, _target, outcome) in join_all(busy.into_iter().map(sync)).await {
+    let mut failed = Vec::new();
+    for (_session, target, outcome) in join_all(busy.into_iter().map(sync)).await {
         match outcome {
             Ok(count) => changed += count,
-            Err(error) => tracing::warn!("a tab was left as it was: {error}"),
+            Err(error) => failed.push((target, error)),
         }
     }
+    report_left(shared, failed).await;
     Ok(changed)
 }
 
