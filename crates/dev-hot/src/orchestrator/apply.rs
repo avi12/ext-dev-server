@@ -144,6 +144,25 @@ async fn is_manifest_applied<D: BrowserDriver>(
     }
 }
 
+/// The manifest's `storage.managed_schema` file, which the browser reads as it loads the
+/// extension to filter the policies set for it.
+fn managed_schema(refresh: &PageRefresh) -> Option<&str> {
+    let file = refresh.manifest.get("storage")?.get("managed_schema")?;
+    Some(file.as_str()?.trim_start_matches('/'))
+}
+
+/// Whether no policy reaches the extension, so nothing reads the schema until one is set.
+async fn is_without_policy<D: BrowserDriver>(driver: &D) -> bool {
+    let probe = "(async () => Object.keys(await chrome.storage.managed.get()).length === 0)()";
+    match driver.evaluate_in_background(probe).await {
+        Ok(answer) => answer.and_then(|value| value.as_bool()).unwrap_or(false),
+        Err(error) => {
+            tracing::debug!("asking for the managed storage failed: {error}");
+            false
+        }
+    }
+}
+
 /// Applies a build to the browser: a swap, or a reload when part of it can't be swapped.
 async fn apply_build<D: BrowserDriver>(
     driver: &D,
@@ -176,6 +195,18 @@ async fn apply_build<D: BrowserDriver>(
         let is_applied = is_rest_swappable && is_manifest_applied(driver, running, refresh).await;
         if is_applied {
             applied = named;
+        }
+    }
+    if let Some(schema) = managed_schema(refresh) {
+        let is_schema_changed = changed_files.iter().any(|file| file == schema);
+        let is_unread = is_schema_changed
+            && !driver.is_reloadable_in_place()
+            && is_without_policy(driver).await;
+        if is_unread {
+            tracing::info!(
+                "No policy is set for the extension, so {schema} waits for its next reload"
+            );
+            applied.insert(schema.to_owned());
         }
     }
     let cause = reload_cause(running.manifest_stamp, &applied).cloned();
