@@ -73,6 +73,8 @@ fn host_error(error: &Error) -> dev_hot::Error {
     }
 }
 
+// A method left to the trait's default would silently drop what the client does
+#[deny(clippy::missing_trait_methods)]
 impl BrowserDriver for AndroidDriver {
     fn is_extension_reachable(&self) -> bool {
         self.client.is_extension_reachable()
@@ -101,6 +103,26 @@ impl BrowserDriver for AndroidDriver {
         self.client.is_busy(probe)
     }
 
+    fn built_in_job_check(&self) -> Option<&'static str> {
+        self.client.built_in_job_check()
+    }
+
+    fn offscreen_documents(&self) -> impl Future<Output = dev_hot::Result<Vec<String>>> + Send {
+        self.client.offscreen_documents()
+    }
+
+    fn set_page_prelude(&self, prelude: &str) {
+        self.client.set_page_prelude(prelude);
+    }
+
+    fn release(&self) -> impl Future<Output = usize> + Send {
+        self.client.release()
+    }
+
+    fn user_script_files(&self) -> impl Future<Output = dev_hot::Result<Vec<String>>> + Send {
+        self.client.user_script_files()
+    }
+
     fn redraw_icon(&self) -> impl Future<Output = dev_hot::Result<bool>> + Send {
         self.client.redraw_icon()
     }
@@ -109,6 +131,20 @@ impl BrowserDriver for AndroidDriver {
         self.client.publish_build().await?;
         let published = self.mirror.update_installed().await;
         published.map_err(|error| host_error(&error))
+    }
+
+    async fn apply_manifest(&self, loaded: &Value, built: &PageRefresh) -> dev_hot::Result<bool> {
+        // The device's copy is the one the add-on reads
+        self.publish_build().await?;
+        self.client.apply_manifest(loaded, built).await
+    }
+
+    fn swap_ran_files(
+        &self,
+        refresh: &PageRefresh,
+        changed: &[String],
+    ) -> impl Future<Output = dev_hot::Result<usize>> + Send {
+        self.client.swap_ran_files(refresh, changed)
     }
 
     fn forget_cached_files(
