@@ -62,7 +62,8 @@ pub(super) async fn update_extension_target(
     let Some(url) = target.debugger_url() else {
         return 0;
     };
-    let host = if target.kind == TargetKind::Iframe {
+    let is_frame_target = target.kind == TargetKind::Iframe;
+    let host = if is_frame_target {
         Host::Frame { devtools }
     } else {
         Host::Tab
