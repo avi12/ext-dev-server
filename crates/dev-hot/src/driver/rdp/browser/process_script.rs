@@ -6,8 +6,9 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::driver::rdp::wire::connection::Connection;
-use crate::driver::rdp::{evaluate, evaluate_json, field, text_at, ROOT_ACTOR};
-use crate::error::{Error, Result};
+use crate::driver::rdp::wire::replies::{Process, ProcessTarget};
+use crate::driver::rdp::{evaluate, evaluate_json, ROOT_ACTOR};
+use crate::error::Result;
 
 /// The parent process, whose console runs with the browser's own privileges.
 const PARENT_PROCESS_ID: u64 = 0;
@@ -103,14 +104,14 @@ struct HookConfig<'hook> {
 
 /// The console of the browser's parent process.
 pub(in crate::driver::rdp) async fn parent_console(connection: &Connection) -> Result<String> {
-    let process = connection
-        .request(json!({ "to": ROOT_ACTOR, "type": "getProcess", "id": PARENT_PROCESS_ID }))
+    let process: Process = connection
+        .query(json!({ "to": ROOT_ACTOR, "type": "getProcess", "id": PARENT_PROCESS_ID }))
         .await?;
-    let descriptor = text_at(&process, "/processDescriptor/actor")?;
-    let target = connection
-        .request(json!({ "to": descriptor, "type": "getTarget" }))
+    let descriptor = process.process_descriptor.actor;
+    let target: ProcessTarget = connection
+        .query(json!({ "to": descriptor, "type": "getTarget" }))
         .await?;
-    text_at(&target, "/process/consoleActor")
+    Ok(target.process.console_actor)
 }
 
 /// What `expression` resolves to in the parent process.
@@ -135,8 +136,5 @@ pub(in crate::driver::rdp) async fn load(connection: &Connection, hook: Hook<'_>
         .replace("__SCRIPT__", &script);
     let console = parent_console(connection).await?;
     let loaded = evaluate(connection, &console, &expression).await?;
-    if let Some(thrown) = field(&loaded, "exceptionMessage") {
-        return Err(Error::Protocol(thrown.to_owned()));
-    }
-    Ok(())
+    loaded.checked().map(drop)
 }

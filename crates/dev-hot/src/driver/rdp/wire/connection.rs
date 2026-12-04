@@ -7,6 +7,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
@@ -171,6 +172,14 @@ impl Connection {
             };
             until(deadline, "an RDP packet", arriving).await?;
         }
+    }
+
+    /// [`Self::request`], its reply parsed as `T`.
+    pub(in crate::driver::rdp) async fn query<T: DeserializeOwned>(
+        &self,
+        packet: Value,
+    ) -> Result<T> {
+        Ok(serde_json::from_value(self.request(packet).await?)?)
     }
 
     /// Sends `packet` and waits for its actor's reply; a reply naming an error is one.

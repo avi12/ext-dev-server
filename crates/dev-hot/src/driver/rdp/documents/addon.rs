@@ -8,7 +8,10 @@ use tokio::time::timeout;
 use crate::driver::rdp::browser::process_script::value_in_parent;
 use crate::driver::rdp::documents::page_world::tab_console;
 use crate::driver::rdp::wire::connection::Connection;
-use crate::driver::rdp::{evaluate, evaluate_json, field, text_at, ROOT_ACTOR};
+use crate::driver::rdp::wire::replies::{
+    Actor, Addon, Addons, DocumentTarget, Tabs, TargetAvailable,
+};
+use crate::driver::rdp::{evaluate, evaluate_json, ROOT_ACTOR};
 use crate::driver::PAGE_REFRESH_TIMEOUT;
 use crate::error::Result;
 use crate::extension::pages::expressions::{CLOSE, HOT_APPLIED, RELOAD, RUNS_HOT_BUNDLE};
@@ -31,12 +34,6 @@ const BACKGROUND_EXPRESSION: &str = r#"(() => {
   return extension.baseURI.resolve(extension.manifest.background?.page ?? "_generated_background_page.html");
 })()"#;
 
-/// One of the add-on's live documents.
-struct Document {
-    url: String,
-    console: String,
-}
-
 /// Where an extension page is reached: its own console, or a tab whose console is yet to be asked.
 enum Reach {
     Console(String),
@@ -44,21 +41,21 @@ enum Reach {
 }
 
 /// The temporarily installed add-on, the one the dev server installed, as `listAddons` lists it.
-async fn temporary_addon(connection: &Connection) -> Result<Option<Value>> {
-    let mut reply = connection
-        .request(json!({ "to": ROOT_ACTOR, "type": "listAddons" }))
+async fn temporary_addon(connection: &Connection) -> Result<Option<Addon>> {
+    let Addons { addons } = connection
+        .query(json!({ "to": ROOT_ACTOR, "type": "listAddons" }))
         .await?;
-    let addons = reply.get_mut("addons").and_then(Value::as_array_mut);
     Ok(addons
         .into_iter()
-        .flatten()
-        .map(Value::take)
-        .find(|addon| addon.get("temporarilyInstalled") == Some(&Value::Bool(true))))
+        .find(|addon| addon.is_temporarily_installed))
 }
 
 /// `moz-extension://<uuid>/` of an add-on.
-fn origin_of(addon: &Value) -> Option<&str> {
-    field(addon, "manifestURL")?.strip_suffix(MANIFEST_FILE_NAME)
+fn origin_of(addon: &Addon) -> Option<&str> {
+    addon
+        .manifest_url
+        .as_deref()?
+        .strip_suffix(MANIFEST_FILE_NAME)
 }
 
 /// `moz-extension://<uuid>/` of the temporarily installed add-on.
@@ -70,33 +67,24 @@ pub(in crate::driver::rdp) async fn extension_origin(
 }
 
 /// The add-on's documents. Its watcher announces each of them before it answers `watchTargets`.
-async fn documents(connection: &Connection, addon: &Value) -> Result<Vec<Document>> {
-    let Some(actor) = field(addon, "actor") else {
+async fn documents(connection: &Connection, addon: &Addon) -> Result<Vec<DocumentTarget>> {
+    let Some(actor) = &addon.actor else {
         return Ok(Vec::new());
     };
-    let watcher = connection
-        .request(
-            json!({ "to": actor, "type": "getWatcher", "isServerTargetSwitchingEnabled": true }),
-        )
+    let watcher: Actor = connection
+        .query(json!({ "to": actor, "type": "getWatcher", "isServerTargetSwitchingEnabled": true }))
         .await?;
-    let watcher = text_at(&watcher, "/actor")?;
-    connection
-        .request(json!({ "to": watcher, "type": "watchTargets", "targetType": FRAME_TARGETS }))
-        .await?;
-    let mut documents = Vec::new();
-    while let Some(packet) =
-        connection.received(|packet| field(packet, "type") == Some(TARGET_AVAILABLE_TYPE))
-    {
-        let url = text_at(&packet, "/target/url");
-        let console = text_at(&packet, "/target/consoleActor");
-        let (Ok(url), Ok(console)) = (url, console) else {
-            continue;
-        };
-        if url.starts_with(EXTENSION_SCHEME) {
-            documents.push(Document { url, console });
-        }
-    }
-    Ok(documents)
+    let watching =
+        json!({ "to": watcher.actor, "type": "watchTargets", "targetType": FRAME_TARGETS });
+    connection.request(watching).await?;
+    let is_announcement =
+        |packet: &Value| packet.get("type").and_then(Value::as_str) == Some(TARGET_AVAILABLE_TYPE);
+    let announced = std::iter::from_fn(|| connection.received(is_announcement));
+    Ok(announced
+        .filter_map(|packet| serde_json::from_value::<TargetAvailable>(packet).ok())
+        .map(|available| available.target)
+        .filter(|document| document.url.starts_with(EXTENSION_SCHEME))
+        .collect())
 }
 
 /// The address of the running background document, restarting its idle timer; `None` while an
@@ -121,7 +109,7 @@ pub(in crate::driver::rdp) async fn background_console(
     Ok(documents
         .into_iter()
         .find(|document| document.url == background)
-        .map(|document| document.console))
+        .map(|document| document.console_actor))
 }
 
 /// The console of the background page, or, while it sleeps, of another of the add-on's pages.
@@ -136,7 +124,7 @@ pub(in crate::driver::rdp) async fn any_console(connection: &Connection) -> Resu
     Ok(documents
         .into_iter()
         .next()
-        .map(|document| document.console))
+        .map(|document| document.console_actor))
 }
 
 /// The value of `expression` in the add-on's background, through its own web console.
@@ -158,7 +146,7 @@ async fn swap_components(
 ) -> Result<bool> {
     for expression in expressions {
         let outcome = evaluate(connection, console, expression).await?;
-        let is_applied = field(&outcome, "result") == Some(HOT_APPLIED);
+        let is_applied = outcome.text() == Some(HOT_APPLIED);
         if !is_applied {
             return Ok(false);
         }
@@ -189,8 +177,7 @@ async fn update_page(connection: &Connection, page: Reach, update: &PageUpdate) 
         }
         PageAction::Join => {
             let running = evaluate(connection, &console, RUNS_HOT_BUNDLE).await?;
-            let is_running = running.get("result") == Some(&Value::Bool(true));
-            if is_running {
+            if running.is_true() {
                 return Ok(());
             }
             tracing::info!(
@@ -219,24 +206,17 @@ pub(in crate::driver::rdp) async fn refresh_extension_pages(
     // Its answer is of no use here, only its restarting the background's idle timer
     running_background(connection).await?;
     let documents = documents(connection, &addon).await?;
-    let reply = connection
-        .request(json!({ "to": ROOT_ACTOR, "type": "listTabs" }))
+    let Tabs { tabs } = connection
+        .query(json!({ "to": ROOT_ACTOR, "type": "listTabs" }))
         .await?;
-    let tabs = reply
-        .get("tabs")
-        .and_then(Value::as_array)
+    let tabs: Vec<(String, Reach)> = tabs
         .into_iter()
-        .flatten()
-        .filter_map(|tab| {
-            let url = field(tab, "url")?;
-            let is_watched = documents.iter().any(|document| document.url == url);
-            let actor = field(tab, "actor")?.to_owned();
-            (!is_watched).then(|| (url.to_owned(), Reach::Tab(actor)))
-        })
-        .collect::<Vec<_>>();
+        .filter(|tab| !documents.iter().any(|document| document.url == tab.url))
+        .map(|tab| (tab.url, Reach::Tab(tab.actor)))
+        .collect();
     let pages: Vec<(Reach, &PageUpdate)> = documents
         .into_iter()
-        .map(|document| (document.url, Reach::Console(document.console)))
+        .map(|document| (document.url, Reach::Console(document.console_actor)))
         .chain(tabs)
         .filter_map(|(url, page)| Some((page, plan.update_for(url.strip_prefix(origin)?)?)))
         .collect();

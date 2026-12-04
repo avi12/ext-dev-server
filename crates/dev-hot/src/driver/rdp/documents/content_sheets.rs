@@ -3,9 +3,9 @@
 //! that sheet is removed from each document holding a copy of its file.
 
 use crate::driver::rdp::browser::process_script::parent_console;
+use crate::driver::rdp::evaluate;
 use crate::driver::rdp::wire::connection::Connection;
-use crate::driver::rdp::{evaluate, field};
-use crate::error::{Error, Result};
+use crate::error::Result;
 
 /// Runs once in every content process: only privileged code can remove another sheet's rules.
 const REMOVE_EXPRESSION: &str = r#"(() => {
@@ -30,8 +30,5 @@ const REMOVE_EXPRESSION: &str = r#"(() => {
 pub(in crate::driver::rdp) async fn remove_replaced(connection: &Connection) -> Result<()> {
     let console = parent_console(connection).await?;
     let reply = evaluate(connection, &console, REMOVE_EXPRESSION).await?;
-    if let Some(thrown) = field(&reply, "exceptionMessage") {
-        return Err(Error::Protocol(thrown.to_owned()));
-    }
-    Ok(())
+    reply.checked().map(drop)
 }

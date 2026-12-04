@@ -4,8 +4,8 @@
 
 use crate::driver::rdp::browser::process_script::parent_console;
 use crate::driver::rdp::wire::connection::Connection;
-use crate::driver::rdp::{evaluate_awaited, field, RdpClient};
-use crate::error::{Error, Result};
+use crate::driver::rdp::{evaluate_awaited, RdpClient};
+use crate::error::Result;
 use crate::extension::stage::{Stages, ThemeIdentity};
 
 const KEPT_PLACEHOLDER: &str = "__KEPT__";
@@ -39,9 +39,6 @@ impl RdpClient {
         let console = parent_console(&connection).await?;
         let script = UNINSTALL_OTHERS.replace(KEPT_PLACEHOLDER, &serde_json::to_string(kept)?);
         let reply = evaluate_awaited(&connection, &console, &script).await?;
-        if let Some(thrown) = field(&reply, "exceptionMessage") {
-            return Err(Error::Protocol(thrown.to_owned()));
-        }
-        Ok(())
+        reply.checked().map(drop)
     }
 }

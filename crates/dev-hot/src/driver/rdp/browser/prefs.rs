@@ -5,7 +5,8 @@
 use serde_json::{json, Value};
 
 use crate::driver::rdp::wire::connection::Connection;
-use crate::driver::rdp::{text_at, RdpClient, ROOT_ACTOR};
+use crate::driver::rdp::wire::replies::Root;
+use crate::driver::rdp::{RdpClient, ROOT_ACTOR};
 use crate::error::{Error, Result};
 
 /// A preference's value, typed the way Firefox stores it.
@@ -43,10 +44,10 @@ impl PrefValue {
 }
 
 async fn preference_actor(connection: &Connection) -> Result<String> {
-    let root = connection
-        .request(json!({ "to": ROOT_ACTOR, "type": "getRoot" }))
+    let root: Root = connection
+        .query(json!({ "to": ROOT_ACTOR, "type": "getRoot" }))
         .await?;
-    text_at(&root, "/preferenceActor")
+    Ok(root.preference_actor)
 }
 
 impl RdpClient {

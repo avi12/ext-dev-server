@@ -8,15 +8,16 @@
 use std::collections::BTreeSet;
 
 use futures_util::future::join_all;
-use serde_json::{json, Value};
+use serde_json::json;
 use tokio::time::timeout;
 
 use crate::continuity::swap::SwapOrder;
 use crate::driver::ledger::{self, LEDGER_URL};
 use crate::driver::rdp::browser::process_script::{self, Hook, Moment};
 use crate::driver::rdp::wire::connection::Connection;
+use crate::driver::rdp::wire::replies::{Tab, TabTarget, Tabs};
 use crate::driver::rdp::DROP_STYLE_COPIES;
-use crate::driver::rdp::{evaluate, field, text_at, ROOT_ACTOR};
+use crate::driver::rdp::{evaluate, ROOT_ACTOR};
 use crate::driver::PAGE_REFRESH_TIMEOUT;
 use crate::error::Result;
 use crate::extension::content_scripts::FrameUrl;
@@ -65,25 +66,17 @@ async fn hook_new_documents(connection: &Connection, refresh: &PageRefresh) -> R
     process_script::load(connection, hook).await
 }
 
-/// The actor and url of each open tab `refresh` matches.
+/// Each open tab `refresh` matches.
 pub(in crate::driver::rdp) async fn matching_tabs(
     connection: &Connection,
     refresh: &PageRefresh,
-) -> Result<Vec<(String, String)>> {
-    let reply = connection
-        .request(json!({ "to": ROOT_ACTOR, "type": "listTabs" }))
+) -> Result<Vec<Tab>> {
+    let Tabs { tabs } = connection
+        .query(json!({ "to": ROOT_ACTOR, "type": "listTabs" }))
         .await?;
-    let tabs = reply.get("tabs").and_then(Value::as_array);
     Ok(tabs
         .into_iter()
-        .flatten()
-        .filter_map(|tab| {
-            let url = field(tab, "url").unwrap_or_default();
-            let actor = field(tab, "actor")?;
-            refresh
-                .is_matching(url)
-                .then(|| (actor.to_owned(), url.to_owned()))
-        })
+        .filter(|tab| refresh.is_matching(&tab.url))
         .collect())
 }
 
@@ -92,10 +85,10 @@ pub(in crate::driver::rdp) async fn tab_console(
     connection: &Connection,
     tab: &str,
 ) -> Result<String> {
-    let target = connection
-        .request(json!({ "to": tab, "type": "getTarget" }))
+    let target: TabTarget = connection
+        .query(json!({ "to": tab, "type": "getTarget" }))
         .await?;
-    text_at(&target, "/frame/consoleActor")
+    Ok(target.frame.console_actor)
 }
 
 /// Runs `expressions` one after another in a single evaluation, each as its own step: one that
@@ -149,10 +142,10 @@ pub(in crate::driver::rdp) async fn prepare_install(
     }
     let files = page_world_files(loaded);
     let tabs = matching_tabs(connection, loaded).await?;
-    let releasing = tabs.iter().map(|(tab, _url)| {
+    let releasing = tabs.iter().map(|Tab { actor, .. }| {
         timeout(
             PAGE_REFRESH_TIMEOUT,
-            release_tab(connection, tab, loaded, &files),
+            release_tab(connection, actor, loaded, &files),
         )
     });
     for outcome in join_all(releasing).await {
@@ -180,11 +173,11 @@ pub(in crate::driver::rdp) async fn mark_installed(
         loaded.installed_mark_expression()
     );
     let tabs = matching_tabs(connection, loaded).await?;
-    let marking = tabs.iter().map(|(tab, url)| {
+    let marking = tabs.iter().map(|Tab { actor, url }| {
         let mark = &mark;
         async move {
             let marking = async {
-                let console = tab_console(connection, tab).await?;
+                let console = tab_console(connection, actor).await?;
                 evaluate(connection, &console, mark).await
             };
             match timeout(PAGE_REFRESH_TIMEOUT, marking).await {
@@ -236,10 +229,7 @@ async fn page_copies<'refresh>(
         .collect::<Result<Vec<_>>>()?;
     let answer = format!("[{}].map(Number).join(\"\")", lookups.join(", "));
     let reply = evaluate(connection, console, &answer).await?;
-    let present = reply
-        .get("result")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let present = reply.text().unwrap_or_default();
     let running = refresh
         .injected_scripts
         .iter()

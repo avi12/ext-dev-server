@@ -4,9 +4,9 @@
 //! meanwhile.
 
 use crate::driver::rdp::browser::process_script::parent_console;
+use crate::driver::rdp::evaluate;
 use crate::driver::rdp::wire::connection::Connection;
-use crate::driver::rdp::{evaluate, field};
-use crate::error::{Error, Result};
+use crate::error::Result;
 
 /// The temporary add-on's tabs as JSON text, after a blank tab is added to each window holding
 /// only those. A phone's windows have no `gBrowser`, and no tabs are listed there.
@@ -62,10 +62,7 @@ const NO_TABS: &str = "[]";
 async fn evaluate_in_parent(connection: &Connection, expression: &str) -> Result<Option<String>> {
     let console = parent_console(connection).await?;
     let reply = evaluate(connection, &console, expression).await?;
-    if let Some(thrown) = field(&reply, "exceptionMessage") {
-        return Err(Error::Protocol(thrown.to_owned()));
-    }
-    Ok(field(&reply, "result").map(str::to_owned))
+    Ok(reply.checked()?.text().map(str::to_owned))
 }
 
 /// The add-on's open tabs, if it has any.

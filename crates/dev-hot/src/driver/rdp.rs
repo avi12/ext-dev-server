@@ -25,6 +25,7 @@ use self::documents::content_sheets;
 use self::documents::page_world::{hand_over, matching_tabs, tab_console, top_frame};
 use self::wire::connection::Connection;
 pub use self::wire::packet::{encode_packet, PacketDecoder};
+use self::wire::replies::{Evaluation, EvaluationStarted, Tab, Tabs};
 use crate::continuity::swap::SwapSettings;
 use crate::driver::{BrowserDriver, PAGE_REFRESH_TIMEOUT};
 use crate::error::{Error, Result};
@@ -61,34 +62,20 @@ pub struct RdpClient {
     themes: Option<Arc<Stages>>,
 }
 
-/// The string at `pointer`, or a protocol error naming what is missing.
-fn text_at(packet: &Value, pointer: &'static str) -> Result<String> {
-    packet
-        .pointer(pointer)
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .ok_or_else(|| Error::Protocol(format!("no {pointer} in {packet}")))
-}
-
-/// The string a packet holds under `key`.
-fn field<'packet>(packet: &'packet Value, key: &str) -> Option<&'packet str> {
-    packet.get(key).and_then(Value::as_str)
-}
-
-/// The packet carrying the result of `expression`: each evaluation replies at once with an id, and
+/// The result of `expression`: each evaluation replies at once with an id, and
 /// later with its result as an event.
-async fn evaluate(connection: &Connection, console: &str, expression: &str) -> Result<Value> {
+async fn evaluate(connection: &Connection, console: &str, expression: &str) -> Result<Evaluation> {
     let evaluation = json!({ "to": console, "type": "evaluateJSAsync", "text": expression });
     evaluation_result(connection, evaluation).await
 }
 
-/// The packet carrying what the promise `expression` resolves to: the console awaits it as it
-/// does a top-level `await`.
+/// What the promise `expression` resolves to: the console awaits it as it
+/// does a top-level `await`, and answers how it settled.
 async fn evaluate_awaited(
     connection: &Connection,
     console: &str,
     expression: &str,
-) -> Result<Value> {
+) -> Result<Evaluation> {
     let evaluation = json!({
         "to": console,
         "type": "evaluateJSAsync",
@@ -102,23 +89,27 @@ async fn evaluate_awaited(
 /// crosses as JSON text instead.
 async fn evaluate_json(connection: &Connection, console: &str, expression: &str) -> Result<Value> {
     let text = format!("(async () => JSON.stringify(await ({expression})) ?? \"null\")()");
-    let evaluated = evaluate_awaited(connection, console, &text).await?;
-    if let Some(thrown) = field(&evaluated, "exceptionMessage") {
-        return Err(Error::Protocol(thrown.to_owned()));
-    }
-    let json = text_at(&evaluated, "/result")?;
-    Ok(serde_json::from_str(&json)?)
+    let evaluated = evaluate_awaited(connection, console, &text)
+        .await?
+        .checked()?;
+    let json = evaluated
+        .text()
+        .ok_or_else(|| Error::Protocol("an evaluation answered no JSON".to_owned()))?;
+    Ok(serde_json::from_str(json)?)
 }
 
-async fn evaluation_result(connection: &Connection, evaluation: Value) -> Result<Value> {
-    let reply = connection.request(evaluation).await?;
-    let result_id = text_at(&reply, "/resultID")?;
-    connection
-        .wait_for(|packet| {
-            field(packet, "type") == Some(EVALUATION_RESULT_TYPE)
-                && field(packet, "resultID") == Some(result_id.as_str())
-        })
-        .await
+async fn evaluation_result(connection: &Connection, evaluation: Value) -> Result<Evaluation> {
+    let EvaluationStarted { result_id } = connection.query(evaluation).await?;
+    let result = connection
+        .wait_for(|packet| is_result_of(packet, &result_id))
+        .await?;
+    Ok(serde_json::from_value(result)?)
+}
+
+/// Whether `packet` is the event carrying the result of the evaluation `result_id`.
+fn is_result_of(packet: &Value, result_id: &str) -> bool {
+    let holds = |key, expected| packet.get(key).and_then(Value::as_str) == Some(expected);
+    holds("type", EVALUATION_RESULT_TYPE) && holds("resultID", result_id)
 }
 
 /// A tab's web console evaluates in the page's own context regardless of the page's CSP. Tells
@@ -137,8 +128,7 @@ async fn refresh_tab(
     }
     let console = tab_console(connection, tab).await?;
     let stale = evaluate(connection, &console, &refresh.is_stale_expression()).await?;
-    let is_stale = stale.get("result") == Some(&Value::Bool(true));
-    if !is_stale {
+    if !stale.is_true() {
         return Ok(false);
     }
     let style_sheets = refresh.frame_scripts(top_frame(url), None).style_sheets;
@@ -154,10 +144,12 @@ async fn refresh_tab(
 }
 
 async fn navigate_first_tab(connection: &Connection, url: &str) -> Result<()> {
-    let reply = connection
-        .request(json!({ "to": ROOT_ACTOR, "type": "listTabs" }))
+    let Tabs { tabs } = connection
+        .query(json!({ "to": ROOT_ACTOR, "type": "listTabs" }))
         .await?;
-    let tab = text_at(&reply, "/tabs/0/actor")?;
+    let Some(Tab { actor: tab, .. }) = tabs.into_iter().next() else {
+        return Err(Error::Protocol("no tab is open".to_owned()));
+    };
     let navigate = json!({ "to": tab, "type": "navigateTo", "url": url, "waitForLoad": false });
     connection.request(navigate).await?;
     Ok(())
@@ -250,7 +242,7 @@ impl BrowserDriver for RdpClient {
             return Ok(false);
         };
         let reply = evaluate_awaited(&connection, &console, probe).await?;
-        Ok(reply.get("result") == Some(&Value::Bool(true)))
+        Ok(reply.is_true())
     }
 
     fn redraw_icon(&self) -> impl Future<Output = Result<bool>> + Send {
@@ -280,10 +272,10 @@ impl BrowserDriver for RdpClient {
     async fn refresh_pages(&self, refresh: &PageRefresh) -> Result<usize> {
         let connection = Connection::open(self.port).await?;
         let tabs = matching_tabs(&connection, refresh).await?;
-        let refreshing = tabs.iter().map(|(tab, url)| {
+        let refreshing = tabs.iter().map(|Tab { actor, url }| {
             timeout(
                 PAGE_REFRESH_TIMEOUT,
-                refresh_tab(&connection, tab, refresh, url),
+                refresh_tab(&connection, actor, refresh, url),
             )
         });
         let mut reached = 0;

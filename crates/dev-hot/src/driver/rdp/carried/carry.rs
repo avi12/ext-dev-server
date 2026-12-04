@@ -7,13 +7,14 @@ use std::time::Duration;
 
 use base64::prelude::{Engine, BASE64_STANDARD};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::json;
 use tokio::time::Instant;
 
 use crate::continuity::resume::{Cache, Ranged};
 use crate::driver::rdp::browser::process_script::parent_console;
 use crate::driver::rdp::wire::connection::Connection;
-use crate::driver::rdp::{evaluate, field, text_at, EVALUATION_RESULT_TYPE};
+use crate::driver::rdp::wire::replies::{Evaluation, EvaluationStarted};
+use crate::driver::rdp::{evaluate, is_result_of};
 use crate::error::{Error, Result};
 use crate::types::Port;
 
@@ -123,10 +124,7 @@ async fn evaluate_in_parent(port: Port, expression: &str) -> Result<()> {
     let connection = Connection::open(port).await?;
     let console = parent_console(&connection).await?;
     let reply = evaluate(&connection, &console, expression).await?;
-    match field(&reply, "exceptionMessage") {
-        Some(thrown) => Err(Error::Protocol(thrown.to_owned())),
-        None => Ok(()),
-    }
+    reply.checked().map(drop)
 }
 
 /// The next request held, however long it takes to come.
@@ -137,15 +135,16 @@ async fn next_held(connection: &Connection, console: &str) -> Result<Held> {
         "text": format!("{CARRIER}.next()"),
         "mapped": { "await": true },
     });
-    let reply = connection.request(evaluation).await?;
-    let result_id = text_at(&reply, "/resultID")?;
-    let is_result = |packet: &Value| {
-        field(packet, "type") == Some(EVALUATION_RESULT_TYPE)
-            && field(packet, "resultID") == Some(result_id.as_str())
-    };
+    let EvaluationStarted { result_id } = connection.query(evaluation).await?;
     let deadline = Instant::now() + NEXT_REQUEST_WAIT;
-    let result = connection.wait_until(deadline, is_result).await?;
-    Ok(serde_json::from_str(&text_at(&result, "/result")?)?)
+    let result = connection
+        .wait_until(deadline, |packet| is_result_of(packet, &result_id))
+        .await?;
+    let result: Evaluation = serde_json::from_value(result)?;
+    let held = result
+        .text()
+        .ok_or_else(|| Error::Protocol("no held request was answered".to_owned()))?;
+    Ok(serde_json::from_str(held)?)
 }
 
 /// Answers one held request from the cache, or lets it go on to the network.

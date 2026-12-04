@@ -2,9 +2,9 @@
 //! address, so the parent process's privileged console empties that cache.
 
 use crate::driver::rdp::browser::process_script::parent_console;
+use crate::driver::rdp::evaluate;
 use crate::driver::rdp::wire::connection::Connection;
-use crate::driver::rdp::{evaluate, field};
-use crate::error::{Error, Result};
+use crate::error::Result;
 
 /// Empties the image cache of every process.
 const CLEAR_IMAGES_EXPRESSION: &str =
@@ -14,8 +14,5 @@ const CLEAR_IMAGES_EXPRESSION: &str =
 pub(in crate::driver::rdp) async fn forget_images(connection: &Connection) -> Result<()> {
     let console = parent_console(connection).await?;
     let reply = evaluate(connection, &console, CLEAR_IMAGES_EXPRESSION).await?;
-    if let Some(thrown) = field(&reply, "exceptionMessage") {
-        return Err(Error::Protocol(thrown.to_owned()));
-    }
-    Ok(())
+    reply.checked().map(drop)
 }

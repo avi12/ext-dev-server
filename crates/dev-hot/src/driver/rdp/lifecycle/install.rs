@@ -7,7 +7,8 @@ use serde_json::json;
 use tokio::time::timeout;
 
 use crate::driver::rdp::wire::connection::Connection;
-use crate::driver::rdp::{text_at, RdpClient, ROOT_ACTOR};
+use crate::driver::rdp::wire::replies::{Installed, Root};
+use crate::driver::rdp::{RdpClient, ROOT_ACTOR};
 use crate::error::{Error, Result};
 
 /// Firefox answers an install only once the add-on has started, and one that just started holds
@@ -23,10 +24,10 @@ impl RdpClient {
     /// id.
     pub async fn install_temporary_addon(&self, addon_path: &str) -> Result<String> {
         let connection = Connection::open(self.port).await?;
-        let root = connection
-            .request(json!({ "to": ROOT_ACTOR, "type": "getRoot" }))
+        let root: Root = connection
+            .query(json!({ "to": ROOT_ACTOR, "type": "getRoot" }))
             .await?;
-        let addons = text_at(&root, "/addonsActor")?;
+        let addons = root.addons_actor;
         let install = json!({
             "to": addons,
             "type": "installTemporaryAddon",
@@ -48,6 +49,7 @@ impl RdpClient {
             Error::Timeout(_) => Error::Timeout("Firefox to install the extension"),
             other => other,
         })?;
-        text_at(&reply, "/addon/id")
+        let installed: Installed = serde_json::from_value(reply)?;
+        Ok(installed.addon.id)
     }
 }
