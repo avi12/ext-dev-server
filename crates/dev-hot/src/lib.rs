@@ -2,6 +2,7 @@
 //! rebuilt content scripts into the open pages over the browser's own debugging protocol. Pages
 //! never reload, and the extension only for an output that can't be swapped.
 
+pub mod backoff;
 pub mod changes;
 pub mod continuity;
 pub mod driver;

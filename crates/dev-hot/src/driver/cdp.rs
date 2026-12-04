@@ -21,7 +21,7 @@ use futures_util::future::join_all;
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::mpsc;
-use tokio::time::{sleep, timeout, Instant};
+use tokio::time::{timeout, Instant};
 
 pub use self::access::endpoint::Endpoint;
 use self::access::http;
@@ -32,6 +32,7 @@ pub use self::access::target::{
 use self::session::Session;
 use self::supervisor::Command;
 pub use self::supervisor::LoadHold;
+use crate::backoff::Backoff;
 use crate::continuity::resume::{RestartSettings, ResumeSettings};
 use crate::driver::{BrowserDriver, PAGE_REFRESH_TIMEOUT};
 use crate::error::Result;
@@ -281,18 +282,18 @@ impl CdpClient {
 
     async fn is_new_worker_started(&self, previous: &[TargetId]) -> bool {
         let deadline = Instant::now() + BACKGROUND_START_TIMEOUT;
+        let mut backoff = Backoff::new(BACKGROUND_POLL_INTERVAL);
         loop {
             let is_out_of_time = Instant::now() >= deadline;
             if is_out_of_time {
-                break;
+                return false;
             }
             let ids = self.background_worker_ids().await;
             if ids.iter().any(|id| !previous.contains(id)) {
                 return true;
             }
-            sleep(BACKGROUND_POLL_INTERVAL).await;
+            backoff.wait().await;
         }
-        false
     }
 
     /// Runs `operation` on every running background worker; tells whether one was the extension's.

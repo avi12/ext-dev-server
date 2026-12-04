@@ -3,6 +3,7 @@
 //! can attach; both set `navigator.webdriver`, which makes Google refuse sign-in, so they can be
 //! left off.
 
+use dev_hot::backoff::Backoff;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -14,7 +15,7 @@ use serde::Deserialize;
 use tokio::process::{Child, Command};
 use tokio::time::Instant;
 
-use crate::browser::startup::{claim_port, Backoff, CONNECT_RETRY_DELAY, STARTUP_TIMEOUT};
+use crate::browser::startup::{claim_port, CONNECT_RETRY_DELAY, STARTUP_TIMEOUT};
 use crate::browser::{language_argument, Browser, Launch};
 use crate::error::{Error, Result};
 use crate::launcher::log_event;

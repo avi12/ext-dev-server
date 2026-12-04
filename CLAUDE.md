@@ -8,7 +8,7 @@ A reusable Rust dev server for browser extensions (Chrome, Edge, Opera, Firefox 
 - Rust only, a Cargo workspace. No JavaScript or TypeScript files: JavaScript sent into a browser lives as strings in Rust. Bun only runs the toolchain
 - `crates/devtool` (library + binary): `launcher/` (the `dev` command and its arguments, build, `--attach`, `--extension`, sidecars, hidden desktop), `project/` (settings), `browser/` (launch or attach per browser, adb, `theme/`), `profile/`, `snapshot.rs` (which files changed, by fingerprint), `crx.rs`
 - `crates/dev-hot` (library `dev_hot`):
-  - `changes/` watcher and env files, `orchestrator/` the rebuild loop and what to apply
+  - `changes/` watcher and env files, `backoff.rs` retry waits, `orchestrator/` the rebuild loop and what to apply
   - `extension/`: `refresh/` reads the built manifest, `pages/` extension pages and HMR, `content_scripts.rs`, `stage.rs` theme copies
   - `continuity/`: `jobs.rs` holds during long jobs, `resume/` downloads that outlive a reload, `swap.rs` swap settings
   - `driver/cdp/` Chromium (`access/` debug port and pipe, `bridge/` a browser the server didn't launch, `session/` per target, `supervisor/` browser-wide), `driver/rdp/` Firefox (`wire/`, `lifecycle/`, `documents/`, `browser/`, `carried/`)

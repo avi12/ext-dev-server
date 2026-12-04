@@ -1,13 +1,12 @@
 //! Whether the browser really took a theme: it writes the theme pack it built beside the theme's
 //! files, and its colors stylesheet names the theme's colors.
 
+use dev_hot::backoff::Backoff;
 use std::path::Path;
 use std::time::Duration;
 
 use dev_hot::driver::cdp::CdpClient;
 use tokio::time::Instant;
-
-use crate::browser::startup::Backoff;
 
 const THEME_PACK: &str = "Cached Theme.pak";
 const REPAINT_TIMEOUT: Duration = Duration::from_secs(5);

@@ -9,6 +9,7 @@ mod mirror;
 mod ownership;
 mod tar;
 
+use dev_hot::backoff::Backoff;
 use std::future::Future;
 use std::sync::Arc;
 
@@ -27,7 +28,7 @@ use tokio_util::sync::CancellationToken;
 use self::adb::Adb;
 use self::mirror::DeviceMirror;
 use crate::browser::firefox::gecko_id;
-use crate::browser::startup::{Backoff, CONNECT_RETRY_DELAY, STARTUP_TIMEOUT};
+use crate::browser::startup::{CONNECT_RETRY_DELAY, STARTUP_TIMEOUT};
 use crate::browser::Launch;
 use crate::error::{Error, Result};
 use crate::launcher::log_event;
