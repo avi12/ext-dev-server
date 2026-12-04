@@ -146,6 +146,17 @@ fn hold_for_jobs(
     (build, now)
 }
 
+/// The offscreen documents, which only a running job makes worth listing.
+async fn offscreen_while_busy<D: BrowserDriver>(driver: &D, is_busy: bool) -> Vec<String> {
+    if !is_busy {
+        return Vec::new();
+    }
+    driver.offscreen_documents().await.unwrap_or_else(|error| {
+        tracing::warn!("the offscreen documents could not be listed: {error}");
+        Vec::new()
+    })
+}
+
 pub(super) async fn swap_build<D: BrowserDriver>(
     driver: &D,
     running: &mut Running,
@@ -186,14 +197,7 @@ pub(super) async fn swap_build<D: BrowserDriver>(
         !is_page_alone && !refresh.is_asset(file)
     });
     let is_asset_change = written().any(|file| pass.build.refresh.is_asset(file));
-    let offscreen = if pass.is_busy {
-        driver.offscreen_documents().await.unwrap_or_else(|error| {
-            tracing::warn!("the offscreen documents could not be listed: {error}");
-            Vec::new()
-        })
-    } else {
-        Vec::new()
-    };
+    let offscreen = offscreen_while_busy(driver, pass.is_busy).await;
     let (build, plan) = hold_for_jobs(
         running,
         pass,
