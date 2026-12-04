@@ -77,10 +77,37 @@ pub(in crate::driver::cdp::supervisor) fn worker_prelude<'path>(
 
 #[cfg(test)]
 mod tests {
+    use std::process::Command;
+
+    use serde_json::json;
+
     use crate::driver::cdp::supervisor::relay::shim::*;
     use crate::driver::cdp::supervisor::relay::PERMISSION_EVENTS;
 
     const TAB: i64 = 7;
+
+    /// The rebuilt messages replace `getMessage` in a relayed world too, as bun runs it.
+    #[test]
+    fn a_relayed_world_keeps_what_a_script_puts_in_its_chrome() -> Result<()> {
+        let manifest = json!({ "default_locale": "en" });
+        let locales = json!({});
+        let shim = page_shim(&ShimConfig {
+            id: "a",
+            origin: "chrome-extension://a/",
+            manifest: &manifest,
+            locales: &locales,
+            locale: None,
+            server: 1,
+        })?;
+        let probe = format!(
+            "globalThis.__devRelay = () => {{}};{shim};chrome.i18n.getMessage = () => 'rebuilt';\
+             console.log(chrome.i18n.getMessage('hello'), browser.i18n.getMessage('hello'));"
+        );
+        let output = Command::new("bun").args(["-e", &probe]).output()?;
+        let answered = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(answered.trim(), "rebuilt rebuilt");
+        Ok(())
+    }
 
     #[test]
     fn the_prelude_follows_each_event_once() -> Result<()> {

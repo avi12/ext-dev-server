@@ -151,6 +151,12 @@ pub(super) const PAGE_SHIM: &str = r#"((config, makeI18n, dispatch) => {
       if (full in fixed) return fixed[full]();
       return isEvent(key) ? event(full) : namespace(full);
     },
+    // A namespace is made anew on each read, so what a script puts in one is kept here: the
+    // rebuilt messages replace `i18n.getMessage`
+    set(_, key, value) {
+      fixed[path ? `${path}.${key}` : key] = () => value;
+      return true;
+    },
     apply(_, __, args) {
       const callback = typeof args.at(-1) === "function" ? args.pop() : null;
       return withCallback(call(path, args), callback);
