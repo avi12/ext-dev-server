@@ -103,8 +103,10 @@ impl PageRefresh {
         if self.is_tab_reloading_script(file) {
             return false;
         }
+        // Chromium's stand-ins are set from the background
+        let is_ruleset = self.rulesets.iter().any(|ruleset| ruleset.file == file);
         let is_applied_in_place = (self.swap.in_place.should_apply_locales && is_locale_file(file))
-            || self.rulesets.iter().any(|ruleset| ruleset.file == file);
+            || (is_ruleset && (self.background.is_some() || !is_extension_reachable));
         // A swapped content script carries what it imports at runtime
         let is_lazy = self.lazy_files().any(|lazy| lazy == file);
         // A restarted background document reads every file it runs anew

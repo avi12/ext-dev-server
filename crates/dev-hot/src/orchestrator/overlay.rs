@@ -14,7 +14,9 @@ use serde_json::Value;
 
 use self::pages::{clear_page_messages, write_page_messages, PAGE_MESSAGES_FILE};
 use crate::driver::BrowserDriver;
-use crate::extension::refresh::{restore_expression, stand_in_expression, PageRefresh, Ruleset};
+use crate::extension::refresh::{
+    hook_expression, restore_expression, stand_in_expression, PageRefresh, Ruleset,
+};
 use crate::orchestrator::Build;
 
 /// Leaves the dev server's own file out of what the build changed. A build that doesn't empty its
@@ -24,6 +26,10 @@ pub(super) fn forget_own_files(build: &mut Build) {
     build.changed_files.retain(is_built);
     build.removed_files.retain(is_built);
 }
+
+/// A toolbar popup is attached to only after its scripts ran, and with no script of the dev
+/// server's in its folder it has run the loaded build: loaded again, it runs the prelude first.
+const RELOAD_LATE_POPUP: &str = "if (document.readyState === \"complete\" && globalThis.chrome?.extension?.getViews?.({ type: \"popup\" }).includes(window)) location.reload()";
 
 /// How rebuilt messages reach the running extension.
 #[derive(Debug, PartialEq, Eq)]
@@ -50,10 +56,12 @@ pub(super) struct Overlay {
     messages: Arc<Value>,
     /// Whether they are no longer the ones it was loaded with.
     is_overriding_messages: bool,
-    /// The static rulesets it applies.
+    /// The static rulesets of the build before, or as loaded.
     rulesets: Vec<Ruleset>,
-    /// The ids of the static rulesets session rules stand in for.
-    replaced: BTreeSet<String>,
+    /// The ids of the rulesets rebuilt since the load, which stand-ins take over from.
+    rebuilt: BTreeSet<String>,
+    /// What extension pages run ahead of their own scripts, once anything stands in.
+    page_prelude: Option<String>,
 }
 
 impl Overlay {
@@ -63,8 +71,14 @@ impl Overlay {
             messages: Arc::clone(&loaded.messages),
             is_overriding_messages: false,
             rulesets: loaded.rulesets.clone(),
-            replaced: BTreeSet::new(),
+            rebuilt: BTreeSet::new(),
+            page_prelude: None,
         }
+    }
+
+    /// What extension pages are to run ahead of their own scripts.
+    pub(super) fn page_prelude(&self) -> Option<&str> {
+        self.page_prelude.as_deref()
     }
 
     /// Has the build's scripts and pages answer with its messages, once they differ from the
@@ -74,10 +88,7 @@ impl Overlay {
     pub(super) fn messages(&mut self, build: &mut Build, is_writable: bool) -> Option<Messages> {
         forget_own_files(build);
         let is_applied = is_writable || build.refresh.swap.in_place.should_apply_locales;
-        if !is_applied {
-            return None;
-        }
-        let is_changed = self.messages != build.refresh.messages;
+        let is_changed = is_applied && self.messages != build.refresh.messages;
         self.is_overriding_messages |= is_changed;
         let previous = std::mem::replace(&mut self.messages, Arc::clone(&build.refresh.messages));
         if is_writable {
@@ -86,38 +97,80 @@ impl Overlay {
                 Messages::Written
             });
         }
-        if !self.is_overriding_messages {
-            return None;
+        let expression = self
+            .is_overriding_messages
+            .then(|| build.refresh.message_override_expression(&previous))
+            .and_then(|expression| {
+                expression
+                    .map_err(|error| {
+                        tracing::warn!("the rebuilt messages were not applied: {error}");
+                    })
+                    .ok()
+            });
+        if let Some(expression) = &expression {
+            build
+                .refresh
+                .prepend_to_extension_scripts(&format!("{expression};"));
+            build.refresh.set_message_override(expression);
         }
-        let expression = match build.refresh.message_override_expression(&previous) {
-            Ok(expression) => expression,
-            Err(error) => {
-                tracing::warn!("the rebuilt messages were not applied: {error}");
-                return None;
-            }
-        };
-        build
-            .refresh
-            .prepend_to_extension_scripts(&format!("{expression};"));
-        build.refresh.set_message_override(&expression);
-        if let Err(error) = write_page_messages(&build.refresh, &expression) {
-            tracing::warn!("pages opened from now on show the loaded messages: {error}");
+        self.keep_page_prelude(&mut build.refresh, expression.as_deref());
+        let expression = expression.filter(|_| is_changed)?;
+        rerun_for_messages(build);
+        Some(Messages::StandIn(expression))
+    }
+
+    /// Notes the rulesets this build rebuilt, hooks the background's later starts for them, and
+    /// keeps what extension pages run first: that hook and the `messages` override.
+    fn keep_page_prelude(&mut self, refresh: &mut PageRefresh, messages: Option<&str>) {
+        let rebuilt = refresh
+            .rulesets
+            .iter()
+            .filter(|ruleset| !self.rulesets.contains(ruleset))
+            .map(|ruleset| ruleset.id.clone());
+        self.rebuilt.extend(rebuilt);
+        let standing = self.standing(refresh);
+        let hook = (!standing.is_empty())
+            .then(|| hook_expression(&standing))
+            .and_then(|hook| {
+                hook.map_err(|error| tracing::warn!("the rulesets keep their old rules: {error}"))
+                    .ok()
+            });
+        if let Some(hook) = &hook {
+            refresh.prepend_to_background(&format!("{hook};"));
         }
-        is_changed.then(|| {
-            rerun_for_messages(build);
-            Messages::StandIn(expression)
-        })
+        let parts: Vec<&str> = messages.into_iter().chain(hook.as_deref()).collect();
+        if parts.is_empty() {
+            return;
+        }
+        let prelude = parts.join(";");
+        if refresh.swap.in_place.is_build_read_only {
+            self.page_prelude = Some(format!("{prelude};{RELOAD_LATE_POPUP}"));
+            return;
+        }
+        if let Err(error) = write_page_messages(refresh, &prelude) {
+            tracing::warn!("popups opened from now on may run the loaded build: {error}");
+        }
+        self.page_prelude = Some(prelude);
+    }
+
+    fn standing<'refresh>(&self, refresh: &'refresh PageRefresh) -> Vec<&'refresh Ruleset> {
+        refresh
+            .rulesets
+            .iter()
+            .filter(|ruleset| self.rebuilt.contains(&ruleset.id))
+            .collect()
     }
 
     /// Brings the running background up to date: its messages with `messages`, and the rules of
-    /// the static rulesets this build changed.
+    /// the static rulesets this build changed. False when the browser refused the rules, which a
+    /// reload is then needed for.
     pub(super) async fn apply<D: BrowserDriver>(
         &mut self,
         driver: &D,
         refresh: &PageRefresh,
         messages: Option<&Messages>,
         has_native_rulesets: bool,
-    ) {
+    ) -> bool {
         let outcome = match messages {
             Some(Messages::Written) => driver.write_messages(refresh).await,
             Some(Messages::StandIn(expression)) => {
@@ -128,66 +181,61 @@ impl Overlay {
         if let Err(error) = outcome {
             tracing::warn!("the extension keeps the loaded messages: {error}");
         }
-        if !has_native_rulesets {
-            self.apply_rulesets(driver, refresh).await;
+        if let Some(prelude) = self.page_prelude() {
+            driver.set_page_prelude(prelude);
         }
+        has_native_rulesets || self.apply_rulesets(driver, refresh).await
     }
 
-    async fn apply_rulesets<D: BrowserDriver>(&mut self, driver: &D, refresh: &PageRefresh) {
-        let changed: Vec<&Ruleset> = refresh
+    async fn apply_rulesets<D: BrowserDriver>(
+        &mut self,
+        driver: &D,
+        refresh: &PageRefresh,
+    ) -> bool {
+        let changed: Vec<&str> = refresh
             .rulesets
             .iter()
             .filter(|ruleset| !self.rulesets.contains(ruleset))
+            .map(|ruleset| ruleset.id.as_str())
             .collect();
         if changed.is_empty() {
-            return;
+            return true;
         }
-        // One call sets every stand-in, so those of unchanged rulesets are set again
-        let standing: Vec<&Ruleset> = refresh
-            .rulesets
-            .iter()
-            .filter(|ruleset| changed.contains(ruleset) || self.replaced.contains(&ruleset.id))
-            .collect();
-        let replaced = match stand_in_expression(&standing, &self.replaced) {
-            Ok(expression) => ran::<BTreeSet<String>, D>(driver, &expression).await,
+        let replaced = match stand_in_expression(&self.standing(refresh), &changed) {
+            Ok(expression) => ran::<Vec<String>, D>(driver, &expression).await,
             Err(error) => Err(error.to_string()),
         };
-        let replaced = match replaced {
-            Ok(replaced) => replaced,
-            Err(error) => {
-                tracing::warn!(
-                    "The rebuilt rulesets wait for the extension's next reload: {error}"
-                );
-                return;
-            }
-        };
-        for ruleset in changed.iter().filter(|set| !replaced.contains(&set.id)) {
-            tracing::info!(
-                "The ruleset {} is disabled - its new rules wait for a reload",
-                ruleset.id
-            );
-        }
-        for id in &replaced {
-            tracing::info!("Session rules stand in for the ruleset {id}");
-        }
-        self.replaced = replaced;
         self.rulesets.clone_from(&refresh.rulesets);
+        match replaced {
+            Ok(replaced) => {
+                for id in &changed {
+                    if replaced.iter().any(|one| one == id) {
+                        tracing::info!("Session rules stand in for the ruleset {id}");
+                    } else {
+                        tracing::info!("The ruleset {id} is off - its new rules apply once on");
+                    }
+                }
+                true
+            }
+            Err(error) => {
+                tracing::warn!("The rebuilt rulesets were refused: {error}");
+                false
+            }
+        }
     }
 
     /// Undoes the stand-ins ahead of a reload into `refresh`, which reads the build natively.
     pub(super) async fn retire<D: BrowserDriver>(&mut self, driver: &D, refresh: &PageRefresh) {
-        if !self.replaced.is_empty() {
-            let restored = match restore_expression(&self.replaced) {
-                Ok(expression) => ran::<IgnoredAny, D>(driver, &expression).await.map(drop),
-                Err(error) => Err(error.to_string()),
-            };
+        if !self.rebuilt.is_empty() {
+            let restored = ran::<IgnoredAny, D>(driver, &restore_expression()).await;
             if let Err(error) = restored {
                 tracing::warn!("the static rulesets may stay disabled: {error}");
             }
         }
-        if refresh.swap.in_place.should_apply_locales {
+        if self.page_prelude.is_some() {
+            driver.set_page_prelude("");
             if let Err(error) = clear_page_messages(refresh) {
-                tracing::warn!("pages may show messages of an earlier build: {error}");
+                tracing::warn!("pages may run what an earlier build prepared: {error}");
             }
         }
         *self = Self::new(refresh);

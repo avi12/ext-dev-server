@@ -159,6 +159,17 @@ impl PageRefresh {
         self.tag_copies();
     }
 
+    /// Runs `prelude`, statements on one line, ahead of the service worker's script alone.
+    pub fn prepend_to_background(&mut self, prelude: &str) {
+        for script in self.scripts_mut() {
+            script.untag();
+        }
+        if let Some(background) = &mut self.background {
+            background.prepend(prelude);
+        }
+        self.tag_copies();
+    }
+
     /// Names every copy after the build, which the same files always give the same tag.
     pub(super) fn tag_copies(&mut self) {
         let texts: Vec<&str> = self

@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use tokio::sync::oneshot;
 
+use crate::driver::cdp::supervisor::carry::mirror;
 use crate::driver::cdp::supervisor::requests::intercept;
 use crate::driver::cdp::supervisor::{carry, extensions_page, reconcile, relay, Shared, Swapped};
 use crate::error::{Error, Result};
@@ -25,6 +26,8 @@ pub enum Command {
     Carry(oneshot::Sender<()>),
     /// Put back what [`Command::Carry`] saved into the reloaded extension, then answer.
     Restore(oneshot::Sender<()>),
+    /// What extension pages run ahead of their own scripts.
+    PagePrelude(String),
     /// Serve these scripts in place of the hot pages' built entry scripts.
     ServeHot(ServedScripts),
     /// Answer with the content scripts the extension registered at runtime, as last read.
@@ -143,6 +146,7 @@ pub(super) fn on_command(shared: &Arc<Shared>, command: Command) {
                 reply.send(value).ok();
             });
         }
+        Command::PagePrelude(prelude) => mirror::set_page_prelude(shared, prelude),
         Command::ServeHot(scripts) => {
             shared.state().hot = Some(scripts);
             intercept::enable(shared);

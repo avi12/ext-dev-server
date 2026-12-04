@@ -1,8 +1,9 @@
 //! The manifest's `declarativeNetRequest` static rulesets, which the browser indexes once as it
-//! loads the extension. A project that asks has a rebuilt one stand in as session rules, set from
-//! the extension's own background with the permission the extension already has.
+//! loads the extension. A rebuilt one stands in as session rules, set with the permission the
+//! extension already has. The extension's own contexts are hooked so that switching such a ruleset
+//! on or off, one that was off when it was rebuilt included, switches its stand-in.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -12,7 +13,11 @@ use crate::error::Result;
 
 /// The first id of the session rules standing in for static ones, far above the ids an extension
 /// gives its own.
-const STAND_IN_ID_BASE: u32 = 1_000_000_000;
+const STAND_IN_ID_BASE: usize = 1_000_000_000;
+/// The ids kept for one ruleset's stand-in.
+const STAND_IN_ID_SPAN: usize = 1_000_000;
+/// How many session rules a browser takes, which all stand-ins have to fit in.
+const MAX_SESSION_RULES: usize = 5000;
 /// The extension's `declarativeNetRequest`, under the namespace whose calls answer with promises.
 const RULES_API: &str = "(globalThis.browser ?? chrome).declarativeNetRequest";
 
@@ -24,6 +29,8 @@ pub struct Ruleset {
     /// The output file, as the changed files name it.
     #[serde(skip)]
     pub file: String,
+    /// Where the ids of the session rules standing in for it start.
+    pub base: usize,
     /// Its rules, as written.
     pub rules: Vec<Map<String, Value>>,
 }
@@ -53,8 +60,9 @@ pub(super) fn read_rulesets(output_directory: &Path, manifest: &Value) -> Vec<Ru
         return Vec::new();
     };
     let resources = declared.declarative_net_request.rule_resources.into_iter();
-    resources
-        .filter_map(|resource| {
+    let rulesets: Vec<Ruleset> = resources
+        .enumerate()
+        .filter_map(|(i_ruleset, resource)| {
             let path = resource.path.trim_start_matches("./");
             let file = path.trim_start_matches('/');
             let text = std::fs::read_to_string(output_directory.join(file)).ok()?;
@@ -62,49 +70,109 @@ pub(super) fn read_rulesets(output_directory: &Path, manifest: &Value) -> Vec<Ru
             Some(Ruleset {
                 id: resource.id,
                 file: file.to_owned(),
+                base: STAND_IN_ID_BASE + i_ruleset * STAND_IN_ID_SPAN,
                 rules,
             })
         })
-        .collect()
+        .collect();
+    // More rules than a browser takes could not stand in, so a change to them reloads
+    let total: usize = rulesets.iter().map(|ruleset| ruleset.rules.len()).sum();
+    if total > MAX_SESSION_RULES {
+        return Vec::new();
+    }
+    rulesets
 }
 
-/// Run in the background: puts the rules of `rulesets` in place of the static ones as session
-/// rules, for those the browser has enabled or that are in `replaced` already, and answers with
-/// their ids. The rules are added before the static ruleset is disabled, so a rejected rule changes
-/// nothing.
-pub fn stand_in_expression(rulesets: &[&Ruleset], replaced: &BTreeSet<String>) -> Result<String> {
-    let rulesets = serde_json::to_string(rulesets)?;
-    let replaced = serde_json::to_string(replaced)?;
+/// Called with the rebuilt rulesets by id: hooks this context's `declarativeNetRequest` so that
+/// each is listed, enabled and disabled through the session rules standing in for it. Calling it
+/// again takes the newer rules.
+const HOOK: &str = r"(table => {
+  const api = (globalThis.browser ?? globalThis.chrome)?.declarativeNetRequest;
+  if (!api?.updateSessionRules) return;
+  api.devTable = table;
+  if (api.devStandIns) return;
+  const listed = api.getEnabledRulesets.bind(api);
+  const update = api.updateEnabledRulesets.bind(api);
+  const isIn = ({ base }) => ({ id }) => id >= base && id < base + __SPAN__;
+  const standing = async () => {
+    const rules = await api.getSessionRules();
+    return Object.entries(api.devTable).filter(([, set]) => rules.some(isIn(set))).map(([id]) => id);
+  };
+  const put = async (id, isOn) => {
+    const set = api.devTable[id];
+    const removeRuleIds = (await api.getSessionRules()).filter(isIn(set)).map(rule => rule.id);
+    const addRules = isOn ? set.rules.map((rule, i) => ({ ...rule, id: set.base + i })) : [];
+    await api.updateSessionRules({ removeRuleIds, addRules });
+  };
+  api.devStandIns = {
+    // The ruleset as built stands in for the browser's copy, where that one or an earlier stand-in
+    // is on
+    replace: async ids => {
+      const on = new Set([...await listed(), ...await standing()]);
+      const replaced = ids.filter(id => id in api.devTable && on.has(id));
+      for (const id of replaced) {
+        await put(id, true);
+      }
+      await update({ disableRulesetIds: replaced });
+      return replaced;
+    },
+    // Gives the browser its own rulesets back
+    restore: async () => {
+      const on = await standing();
+      for (const id of on) {
+        await put(id, false);
+      }
+      await update({ enableRulesetIds: on }).catch(() => {});
+    }
+  };
+  const withCallback = (outcome, callback) => callback ? void outcome.then(callback) : outcome;
+  api.getEnabledRulesets = callback => withCallback(
+    Promise.all([listed(), standing()]).then(([own, ids]) => [...new Set([...own, ...ids])]),
+    callback
+  );
+  api.updateEnabledRulesets = (options, callback) => withCallback((async () => {
+    const { enableRulesetIds = [], disableRulesetIds = [] } = options;
+    const isOwn = id => !(id in api.devTable);
+    await update({ enableRulesetIds: enableRulesetIds.filter(isOwn), disableRulesetIds: disableRulesetIds.filter(isOwn) });
+    for (const id of disableRulesetIds.filter(id => !isOwn(id))) {
+      await put(id, false);
+    }
+    for (const id of enableRulesetIds.filter(id => !isOwn(id))) {
+      await put(id, true);
+      await update({ disableRulesetIds: [id] });
+    }
+  })(), callback);
+})";
+
+/// The statements that hook a context for the rebuilt `rulesets`, on one line.
+pub fn hook_expression(rulesets: &[&Ruleset]) -> Result<String> {
+    let table: BTreeMap<&str, &Ruleset> = rulesets
+        .iter()
+        .map(|ruleset| (ruleset.id.as_str(), *ruleset))
+        .collect();
+    let hook = HOOK.replace("__SPAN__", &STAND_IN_ID_SPAN.to_string());
+    let lines: Vec<&str> = hook
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with("//"))
+        .collect();
+    Ok(format!("{}({})", lines.join(" "), serde_json::to_string(&table)?))
+}
+
+/// Run in the background: has the stand-ins of the rulesets `ids` take their latest rules, where
+/// the rulesets are on, and answers with those. One that is off takes them as it is switched on.
+pub fn stand_in_expression(rulesets: &[&Ruleset], ids: &[&str]) -> Result<String> {
+    let hook = hook_expression(rulesets)?;
+    let ids = serde_json::to_string(ids)?;
     Ok(format!(
-        r"(async () => {{
-  const api = {RULES_API};
-  const enabled = new Set(await api.getEnabledRulesets());
-  const replaced = new Set({replaced});
-  const standing = {rulesets}.filter(({{ id }}) => replaced.has(id) || enabled.has(id));
-  const own = (await api.getSessionRules()).map(({{ id }}) => id).filter(id => id >= {STAND_IN_ID_BASE});
-  const addRules = standing.flatMap(({{ rules }}) => rules).map((rule, i) => ({{ ...rule, id: {STAND_IN_ID_BASE} + i }}));
-  await api.updateSessionRules({{ removeRuleIds: own, addRules }});
-  const ids = standing.map(({{ id }}) => id);
-  await api.updateEnabledRulesets({{ disableRulesetIds: ids }});
-  return ids;
-}})()"
+        "(async () => {{ {hook}; return await {RULES_API}.devStandIns.replace({ids}); }})()"
     ))
 }
 
-/// Run in the background before a reload: takes the stand-ins out and enables the rulesets in
-/// `replaced` again, since Firefox carries both across its reinstall. Chromium can't enable a
-/// ruleset whose file changed since it was indexed, and its reload enables the manifest's anyway.
-pub fn restore_expression(replaced: &BTreeSet<String>) -> Result<String> {
-    let replaced = serde_json::to_string(replaced)?;
-    Ok(format!(
-        r"(async () => {{
-  const api = {RULES_API};
-  const own = (await api.getSessionRules()).map(({{ id }}) => id).filter(id => id >= {STAND_IN_ID_BASE});
-  await api.updateSessionRules({{ removeRuleIds: own }});
-  await api.updateEnabledRulesets({{ enableRulesetIds: {replaced} }}).catch(() => {{}});
-  return true;
-}})()"
-    ))
+/// Run in the background before a reload: takes the stand-ins out and enables their rulesets
+/// again, since Firefox carries both across its reinstall.
+pub fn restore_expression() -> String {
+    format!("(async () => {{ await {RULES_API}?.devStandIns?.restore(); return true; }})()")
 }
 
 #[cfg(test)]
@@ -122,6 +190,7 @@ mod tests {
         let ruleset = Ruleset {
             id: "a".to_owned(),
             file: "rules.json".to_owned(),
+            base: STAND_IN_ID_BASE,
             rules: Vec::new(),
         };
         let asked = PageRefresh {
@@ -129,6 +198,7 @@ mod tests {
                 in_place: InPlace {
                     should_apply_locales: true,
                     should_apply_rulesets: true,
+                    is_build_read_only: false,
                 },
                 ..SwapSettings::default()
             }),

@@ -236,10 +236,14 @@ pub(super) async fn swap_build<D: BrowserDriver>(
             .cloned()
             .collect();
     }
-    running
+    let is_applied = running
         .overlay
         .apply(driver, &build.refresh, messages.as_ref(), is_reloadable)
         .await;
+    if !is_applied {
+        // The browser reads the rulesets itself as it loads, which says what is wrong with them
+        driver.reload_extension(&build.refresh).await?;
+    }
     let written = build
         .changed_files
         .iter()

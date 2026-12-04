@@ -135,6 +135,10 @@ pub trait BrowserDriver: Send + Sync {
         ready(Ok(()))
     }
 
+    /// Has extension pages, the open ones and those opened from now on, run `prelude` ahead of
+    /// their own scripts; an empty one stops that.
+    fn set_page_prelude(&self, _prelude: &str) {}
+
     /// Takes out what the dev server put in the browser that would not work without it, before it
     /// stops; returns how many content script worlds that was.
     fn release(&self) -> impl Future<Output = usize> + Send {

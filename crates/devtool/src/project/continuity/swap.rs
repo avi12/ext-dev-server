@@ -58,7 +58,7 @@ pub struct SwapConfig {
     /// Globals of the page's own world restored when the copy that overwrote them is released.
     pub restore_globals: Vec<String>,
     /// What the browser reads only as it loads the extension, applied to the running one all the
-    /// same instead of reloading it. Locales by default; an empty list reloads for both.
+    /// same instead of reloading it. Both by default; an empty list reloads for both.
     pub apply_without_reload: Vec<LoadedOnce>,
 }
 
@@ -74,7 +74,7 @@ impl Default for SwapConfig {
             should_fire_installed_event: true,
             injected_scripts: Vec::new(),
             restore_globals: DEFAULT_RESTORED_GLOBALS.map(str::to_owned).to_vec(),
-            apply_without_reload: vec![LoadedOnce::Locales],
+            apply_without_reload: vec![LoadedOnce::Locales, LoadedOnce::Rulesets],
         }
     }
 }
@@ -95,6 +95,7 @@ impl SwapConfig {
             in_place: InPlace {
                 should_apply_locales: self.apply_without_reload.contains(&LoadedOnce::Locales),
                 should_apply_rulesets: self.apply_without_reload.contains(&LoadedOnce::Rulesets),
+                is_build_read_only: false,
             },
         })
     }
@@ -112,7 +113,7 @@ mod tests {
         assert_eq!(settings.order, SwapOrder::OldFirst);
         assert!(!settings.is_ledger_kept());
         assert!(!settings.is_installed_event_skipped);
-        assert!(settings.in_place.should_apply_locales && !settings.in_place.should_apply_rulesets);
+        assert!(settings.in_place.should_apply_locales && settings.in_place.should_apply_rulesets);
         assert_eq!(settings.restored_globals, DEFAULT_RESTORED_GLOBALS);
     }
 

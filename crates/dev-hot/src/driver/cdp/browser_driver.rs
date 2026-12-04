@@ -227,6 +227,10 @@ impl BrowserDriver for CdpClient {
         Ok(())
     }
 
+    fn set_page_prelude(&self, prelude: &str) {
+        self.tell(Command::PagePrelude(prelude.to_owned()));
+    }
+
     fn serve_hot_scripts(&self, scripts: ServedScripts) -> bool {
         self.tell(Command::ServeHot(scripts));
         self.supervisor.is_some()

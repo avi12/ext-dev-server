@@ -36,7 +36,7 @@ use manifest::{icon_paths, manifest_stamp, Manifest};
 use marks::style_expression;
 pub use marks::Stamps;
 use rulesets::read_rulesets;
-pub use rulesets::{restore_expression, stand_in_expression, Ruleset};
+pub use rulesets::{hook_expression, restore_expression, stand_in_expression, Ruleset};
 use script::Known;
 pub use script::{is_same_source, Script, BUILD_QUERY};
 

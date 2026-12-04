@@ -128,6 +128,8 @@ struct State {
     /// Contexts whose scripts the dev server stopped, by session.
     stopped: HashSet<(String, u64)>,
     is_instrumented: bool,
+    /// What extension pages run ahead of their own scripts.
+    page_prelude: String,
     /// The hot pages' scripts, once there are any.
     hot: Option<ServedScripts>,
     /// The latest build of a module the starting background imports, when the browser runs an

@@ -57,6 +57,8 @@ pub struct InPlace {
     pub should_apply_locales: bool,
     /// Rebuilt static rulesets, as session rules.
     pub should_apply_rulesets: bool,
+    /// Whether the loaded folder is the user's own, which nothing is written into.
+    pub is_build_read_only: bool,
 }
 
 /// How the project's scripts are swapped.

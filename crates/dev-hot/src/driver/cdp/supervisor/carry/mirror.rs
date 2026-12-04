@@ -190,6 +190,7 @@ pub(in crate::driver::cdp::supervisor) fn on_target(shared: &Arc<Shared>, change
         return;
     }
     // Attaching changes a target too, and reading what is open attaches
+    let attach = target_id.clone();
     let (is_same, sessions) = {
         let mut state = shared.state();
         let sessions: Vec<String> = state
@@ -203,6 +204,14 @@ pub(in crate::driver::cdp::supervisor) fn on_target(shared: &Arc<Shared>, change
     };
     if is_same {
         return;
+    }
+    // The browser attaches nobody to a toolbar popup, which needs what the others are handed
+    let is_popup_missed = sessions.is_empty() && !shared.state().page_prelude.is_empty();
+    if is_popup_missed {
+        let parameters = json!({ "targetId": attach, "flatten": true });
+        shared
+            .connection
+            .notify(None, "Target.attachToTarget", &parameters);
     }
     // A tab is attached before it has its address, so it is followed once it does
     for session in sessions {
@@ -269,22 +278,45 @@ async fn read_open(shared: &Shared, change: u64) -> Result<()> {
     Ok(())
 }
 
+/// Has the open extension pages run `prelude` now, and those opened from now on run it first.
+pub(in crate::driver::cdp::supervisor) fn set_page_prelude(shared: &Shared, prelude: String) {
+    let sessions: Vec<String> = {
+        let mut state = shared.state();
+        let is_same = state.page_prelude == prelude;
+        if is_same {
+            return;
+        }
+        state.page_prelude = prelude;
+        let own = state
+            .documents
+            .iter()
+            .filter(|(_, target)| state.mirror.is_own_document(target));
+        own.map(|(session, _)| session.clone()).collect()
+    };
+    for session in sessions {
+        if let Err(error) = watch_page(shared, &session) {
+            tracing::debug!("an extension page was not handed the rebuilt build: {error}");
+        }
+    }
+}
+
 /// Has an extension page report what it changes. With no background to hand the state to, it also
 /// puts back what `storage.session` is missing.
 pub(in crate::driver::cdp::supervisor) fn watch_page(shared: &Shared, session: &str) -> Result<()> {
-    let restored = {
+    let (restored, prelude) = {
         let state = shared.state();
         let has_nothing = state.background.is_some() || state.mirror.session.is_empty();
-        if has_nothing {
+        let restored = if has_nothing {
             String::new()
         } else {
             let items = serde_json::to_string(&state.mirror.session)?;
             format!("{};", RESTORE_SESSION.replace("__ITEMS__", &items))
-        }
+        };
+        (restored, state.page_prelude.clone())
     };
     let origin = serde_json::to_string(&shared.extension.origin)?;
     let source = format!(
-        "if (location.href.startsWith({origin})) {{ {restored}{} }}",
+        "if (location.href.startsWith({origin})) {{ {restored}{prelude};\n{} }}",
         report_changes()
     );
     shared.notify(
