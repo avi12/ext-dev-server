@@ -1,7 +1,8 @@
-//! The menus an event page's add-on persists. Firefox drops them on a version change alone, so a
+//! The add-on's menus. Firefox drops an event page's persisted ones on a version change alone, so a
 //! reinstall of the same version, or a restarted background, brings back menus the new build no
-//! longer makes, and refuses to make the others again under their id. They are cleared first; a
-//! build that then makes none, as one that makes them on a first install only, gets them back.
+//! longer makes, and refuses to make the others again under their id. A persistent background's
+//! are held in memory alone, and go with it. Either way they are read and cleared first; a build
+//! that then makes none, as one that makes them on a first install only, gets them back.
 
 use std::time::Duration;
 
@@ -13,13 +14,13 @@ use crate::driver::rdp::wire::connection::Connection;
 use crate::driver::rdp::RdpClient;
 use crate::error::Result;
 
-/// Clears the running add-on's persisted menus and answers them. They are also left in the parent
+/// Clears the running add-on's menus and answers them. They are also left in the parent
 /// process, for the add-on to take back should the install fail and leave it running.
 const CLEAR_EXPRESSION: &str = r#"(async () => {
   const extension = WebExtensionPolicy.getActiveExtensions()
     .find(policy => policy.temporarilyInstalled)?.extension;
   const { ExtensionMenus } = ChromeUtils.importESModule("resource://gre/modules/ExtensionMenus.sys.mjs");
-  if (!extension || !ExtensionMenus.shouldPersistMenus(extension)) return [];
+  if (!extension) return [];
   let menus;
   try {
     menus = [...ExtensionMenus.getMenus(extension).values()].map(menu => ({ ...menu }));
@@ -29,6 +30,7 @@ const CLEAR_EXPRESSION: &str = r#"(async () => {
   if (!menus.length) return menus;
   Cu.getGlobalForObject(Services)[Symbol.for("ext-dev-server.menus")] = { extension, menus };
   ExtensionMenus.deleteAllMenus(extension);
+  if (!ExtensionMenus.shouldPersistMenus(extension)) return menus;
   await ExtensionMenus._getStoreForTesting().updatePersistedMenus(extension.id, extension.version, new Map());
   return menus;
 })()"#;
@@ -58,16 +60,24 @@ const FORGET_EXPRESSION: &str =
     r#"delete Cu.getGlobalForObject(Services)[Symbol.for("ext-dev-server.menus")]"#;
 
 /// Makes the `__MENUS__` again, in the background.
-const CREATE_EXPRESSION: &str = r"(async () => {
+const CREATE_EXPRESSION: &str = r#"(async () => {
+  const api = browser.menus ?? browser.contextMenus;
+  // Firefox numbered the menus a persistent background gave no id, and numbers them anew
+  const renumbered = new Map();
   for (const menu of __MENUS__) {
     const properties = Object.fromEntries(Object.entries(menu).filter(([, value]) => value !== null));
-    await new Promise(resolve => browser.menus.create(properties, () => {
-      void browser.runtime.lastError;
-      resolve();
-    }));
+    const { id } = properties;
+    if (typeof id === "number") delete properties.id;
+    if (renumbered.has(properties.parentId)) properties.parentId = renumbered.get(properties.parentId);
+    await new Promise(resolve => {
+      renumbered.set(id, api.create(properties, () => {
+        void browser.runtime.lastError;
+        resolve();
+      }));
+    });
   }
   return true;
-})()";
+})()"#;
 
 /// How long a new build has to make a menu of its own, and how often it is asked.
 const SETTLE_TIME: Duration = Duration::from_millis(1500);

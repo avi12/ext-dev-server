@@ -53,7 +53,7 @@ const FIRE_INSTALLED_EXPRESSION: &str = r#"(() => {
   return true;
 })()"#;
 /// Takes out the menus the ending background made, which a persistent one's outlive it.
-const REMOVE_MENUS_EXPRESSION: &str = "browser.menus?.removeAll()";
+const REMOVE_MENUS_EXPRESSION: &str = "(browser.menus ?? browser.contextMenus)?.removeAll()";
 /// How many times a background whose suspension was called off is ended again.
 const END_ATTEMPTS: u32 = 5;
 
