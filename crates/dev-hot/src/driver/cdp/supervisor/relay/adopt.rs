@@ -4,6 +4,7 @@
 
 use serde_json::{json, Value};
 
+use crate::driver::cdp::protocol::{ObjectReply, QueriedObjects, RemoteObject};
 use crate::driver::cdp::supervisor::Shared;
 use crate::error::{Error, Result};
 
@@ -26,11 +27,9 @@ const ADOPT_LISTENERS: &str = r"function () {
   return registry.message.size + registry.connect.size;
 }";
 
-fn object_id(reply: &Value, pointer: &str) -> Result<String> {
-    reply
-        .pointer(pointer)
-        .and_then(Value::as_str)
-        .map(str::to_owned)
+fn handle_of(object: RemoteObject) -> Result<String> {
+    object
+        .object_id
         .ok_or_else(|| Error::Protocol("the context handed back no object".to_owned()))
 }
 
@@ -42,22 +41,28 @@ async fn adopt(shared: &Shared, session: &str) -> Result<u64> {
             json!({ "expression": "Function.prototype", "objectGroup": ADOPT_OBJECT_GROUP }),
         )
         .await?;
-    let prototype = object_id(&prototype, "/result/objectId")?;
-    let parameters = json!({ "prototypeObjectId": prototype, "objectGroup": ADOPT_OBJECT_GROUP });
+    let prototype: ObjectReply = serde_json::from_value(prototype)?;
+    let parameters = json!({
+        "prototypeObjectId": handle_of(prototype.result)?,
+        "objectGroup": ADOPT_OBJECT_GROUP,
+    });
     let functions = shared
         .call(session, "Runtime.queryObjects", parameters)
         .await?;
-    let functions = object_id(&functions, "/objects/objectId")?;
+    let functions: QueriedObjects = serde_json::from_value(functions)?;
     let parameters = json!({
-        "objectId": functions,
+        "objectId": handle_of(functions.objects)?,
         "functionDeclaration": ADOPT_LISTENERS,
         "returnByValue": true,
     });
     let kept = shared
         .call(session, "Runtime.callFunctionOn", parameters)
         .await?;
+    let kept: ObjectReply = serde_json::from_value(kept)?;
     Ok(kept
-        .pointer("/result/value")
+        .result
+        .value
+        .as_ref()
         .and_then(Value::as_u64)
         .unwrap_or_default())
 }

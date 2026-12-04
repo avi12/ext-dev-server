@@ -49,6 +49,51 @@ pub struct RemoteObject {
     pub object_id: Option<String>,
 }
 
+/// A reply that hands back one remote object, as an evaluation or a function call does.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObjectReply {
+    /// The object handed back.
+    #[serde(default)]
+    pub result: RemoteObject,
+    /// What the evaluation threw.
+    pub exception_details: Option<Value>,
+}
+
+/// A target as `Target.getTargets` and the target events describe it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TargetInfo {
+    /// The browser's name for the target.
+    pub target_id: String,
+    /// What the target is, as `page` or `service_worker`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// The address it is at.
+    #[serde(default)]
+    pub url: String,
+    /// Its title.
+    #[serde(default)]
+    pub title: String,
+}
+
+/// What `Target.getTargets` returns.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TargetInfos {
+    /// Every target of the browser.
+    #[serde(default)]
+    pub target_infos: Vec<TargetInfo>,
+}
+
+/// What `Target.createTarget` returns.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatedTarget {
+    /// The new target.
+    pub target_id: String,
+}
+
 /// The parameters of the script-parsed event.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]

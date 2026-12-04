@@ -10,6 +10,7 @@ use tokio::sync::mpsc;
 use tokio::time::sleep;
 
 use crate::driver::cdp::bridge::upstream::Upstream;
+use crate::driver::cdp::protocol::{CreatedTarget, ObjectReply};
 use crate::driver::cdp::{LoadRequest, PipeCommand};
 use crate::error::{Error, Result};
 
@@ -47,11 +48,7 @@ impl<'upstream> Page<'upstream> {
         let created = upstream
             .call(None, "Target.createTarget", parameters)
             .await?;
-        let target = created
-            .get("targetId")
-            .and_then(Value::as_str)
-            .ok_or_else(|| Error::Protocol("the browser opened no page".to_owned()))?
-            .to_owned();
+        let CreatedTarget { target_id: target } = serde_json::from_value(created)?;
         let parameters = json!({ "targetId": &target, "flatten": true });
         let session = upstream.attach("Target.attachToTarget", parameters).await?;
         let page = Self {
@@ -77,16 +74,15 @@ impl<'upstream> Page<'upstream> {
             "awaitPromise": true,
             "returnByValue": true,
         });
-        let mut reply = self
+        let reply = self
             .upstream
             .call(Some(&self.session), "Runtime.evaluate", parameters)
             .await?;
-        if let Some(details) = reply.get("exceptionDetails") {
+        let reply: ObjectReply = serde_json::from_value(reply)?;
+        if let Some(details) = reply.exception_details {
             return Err(Error::Protocol(format!("evaluation threw: {details}")));
         }
-        Ok(reply
-            .pointer_mut("/result/value")
-            .map_or_default(Value::take))
+        Ok(reply.result.value.unwrap_or_default())
     }
 
     async fn close(self) {

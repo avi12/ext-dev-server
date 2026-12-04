@@ -1,6 +1,7 @@
 //! The typed shape of the messages the browser-wide connection reads, and the one way it writes a
 //! command. Chrome sends more than is read here, so unknown fields are ignored.
 
+use crate::driver::cdp::protocol::TargetInfo;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -50,16 +51,6 @@ pub(in crate::driver::cdp::supervisor) struct AttachedToTarget {
     pub(in crate::driver::cdp::supervisor) target_info: TargetInfo,
     #[serde(default, rename = "waitingForDebugger")]
     pub(in crate::driver::cdp::supervisor) is_waiting_for_debugger: bool,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(in crate::driver::cdp::supervisor) struct TargetInfo {
-    pub(in crate::driver::cdp::supervisor) target_id: String,
-    #[serde(rename = "type")]
-    pub(in crate::driver::cdp::supervisor) kind: String,
-    #[serde(default)]
-    pub(in crate::driver::cdp::supervisor) url: String,
 }
 
 #[derive(Debug, Deserialize)]

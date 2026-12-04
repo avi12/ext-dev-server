@@ -18,6 +18,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_util::sync::CancellationToken;
 
 use crate::driver::cdp::bridge::upstream::{Upstream, MAX_MESSAGE_BYTES};
+use crate::driver::cdp::protocol::TargetInfos;
 use crate::driver::cdp::Endpoint;
 use crate::driver::net::{within, LOOPBACK};
 use crate::error::{Error, Result};
@@ -75,16 +76,16 @@ fn asked_path<'head>(head: &'head str, base: &str) -> Option<&'head str> {
 
 async fn list(upstream: &Upstream, endpoint: &Endpoint) -> Result<Value> {
     let reply = upstream.call(None, "Target.getTargets", json!({})).await?;
-    let targets = reply.get("targetInfos").and_then(Value::as_array);
-    let listed = targets.into_iter().flatten().filter_map(|target| {
-        let id = target.get("targetId")?.as_str()?;
-        Some(json!({
-            "id": id,
-            "type": target.get("type")?,
-            "url": target.get("url")?,
-            "title": target.get("title").cloned().unwrap_or_default(),
+    let TargetInfos { target_infos } = serde_json::from_value(reply)?;
+    let listed = target_infos.into_iter().map(|target| {
+        let id = target.target_id;
+        json!({
             "webSocketDebuggerUrl": socket_url(endpoint, &format!("{PAGE_PATH}{id}")),
-        }))
+            "id": id,
+            "type": target.kind,
+            "url": target.url,
+            "title": target.title,
+        })
     });
     Ok(Value::Array(listed.collect()))
 }

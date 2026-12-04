@@ -9,7 +9,8 @@ pub use self::commands::{
     NavigateParams, NoParams, ObjectGroupParams, QueryObjectsParams, ScriptSourceParams,
 };
 pub use self::replies::{
-    relayed_world_name, AuxData, ContextCreated, EventListener, EventListeners, ExecutionContext,
-    Frame, FrameTree, FrameTreeResult, Incoming, QueriedObjects, RemoteObject, ScriptParsed,
-    ScriptSource, CONTEXT_CREATED_EVENT, RELAYED_WORLD_PREFIX, SCRIPT_PARSED_EVENT,
+    relayed_world_name, AuxData, ContextCreated, CreatedTarget, EventListener, EventListeners,
+    ExecutionContext, Frame, FrameTree, FrameTreeResult, Incoming, ObjectReply, QueriedObjects,
+    RemoteObject, ScriptParsed, ScriptSource, TargetInfo, TargetInfos, CONTEXT_CREATED_EVENT,
+    RELAYED_WORLD_PREFIX, SCRIPT_PARSED_EVENT,
 };
