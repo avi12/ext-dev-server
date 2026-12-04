@@ -12,12 +12,15 @@ use dev_hot::extension::refresh::MANIFEST_FILE;
 use rayon::prelude::*;
 use zip::ZipArchive;
 
+use crate::browser::Browser;
 use crate::error::{Error, Result};
 use crate::snapshot::{fingerprint, relative_name, snapshot};
 
 /// `swap` for an extension built elsewhere, whose folder the dev server writes nothing into.
-pub(super) fn without_writes(mut swap: Arc<SwapSettings>) -> Arc<SwapSettings> {
-    if swap.in_place.should_apply_locales {
+/// Firefox takes rebuilt messages into its own tables; elsewhere they are written beside the pages.
+pub(super) fn without_writes(mut swap: Arc<SwapSettings>, browser: Browser) -> Arc<SwapSettings> {
+    let is_written = swap.in_place.should_apply_locales && !browser.is_firefox();
+    if is_written {
         tracing::warn!("applying locales writes into the build, so it is off with --extension");
         Arc::make_mut(&mut swap).in_place.should_apply_locales = false;
     }

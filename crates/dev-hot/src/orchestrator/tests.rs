@@ -129,6 +129,7 @@ impl Builder for FakeBuilder {
 struct FakeDriver {
     log: Log,
     is_extension_reachable: bool,
+    is_reloadable: bool,
     /// What each busy probe answers in turn, none being a failed one; idle once they run out.
     busy_answers: Mutex<VecDeque<Option<bool>>>,
 }
@@ -136,6 +137,10 @@ struct FakeDriver {
 impl BrowserDriver for FakeDriver {
     fn is_extension_reachable(&self) -> bool {
         self.is_extension_reachable
+    }
+
+    fn is_reloadable_in_place(&self) -> bool {
+        self.is_reloadable
     }
 
     fn is_load_intercepted(&self) -> bool {
@@ -236,6 +241,8 @@ struct Scenario {
     is_extension_reachable: bool,
     /// What the busy probe answers in turn; none means the project has no jobs.
     busy_answers: &'static [Option<bool>],
+    /// Whether the browser reads again whatever the extension was loaded with.
+    is_reloadable: bool,
 }
 
 async fn run_batches(
@@ -248,6 +255,7 @@ async fn run_batches(
         outcome,
         is_extension_reachable,
         busy_answers: &[],
+        is_reloadable: false,
     })
     .await
 }
@@ -258,11 +266,13 @@ async fn run_scenario(scenario: Scenario) -> Vec<String> {
         outcome,
         is_extension_reachable,
         busy_answers,
+        is_reloadable,
     } = scenario;
     let log = Log::default();
     let driver = FakeDriver {
         log: log.clone(),
         is_extension_reachable,
+        is_reloadable,
         busy_answers: Mutex::new(busy_answers.iter().copied().collect()),
     };
     let jobs = if busy_answers.is_empty() {
@@ -345,13 +355,39 @@ async fn only_what_is_out_of_reach_reloads_the_extension() {
         manifest_stamp: LOADED_MANIFEST + 1,
     };
     assert_eq!(run_one(manifest, true).await, reloaded);
-    let extension_files: [&'static [&'static str]; 3] =
-        [&[BACKGROUND_SCRIPT], &[ISOLATED_SCRIPT], &[ICON]];
+    let extension_files: [&'static [&'static str]; 2] = [&[BACKGROUND_SCRIPT], &[ICON]];
     for files in extension_files {
         assert_eq!(run_one(changed(files), false).await, reloaded);
     }
     let page_only = ["build", "intercept on", "swap pages, 1 isolated"];
     assert_eq!(run_one(changed(&[PAGE_SCRIPT]), false).await, page_only);
+}
+
+#[tokio::test]
+async fn a_browser_that_reads_anything_again_reloads_for_the_manifest_alone() {
+    let run = |outcome| {
+        run_scenario(Scenario {
+            batch_count: 1,
+            outcome,
+            is_extension_reachable: false,
+            busy_answers: &[],
+            is_reloadable: true,
+        })
+    };
+    let swapped = run(changed(&[ICON, "chunk.js"])).await;
+    assert!(
+        !swapped.iter().any(|line| line == "reload extension"),
+        "{swapped:?}"
+    );
+    let manifest = Outcome::Changed {
+        files: &[MANIFEST_FILE],
+        manifest_stamp: LOADED_MANIFEST + 1,
+    };
+    let reloaded = run(manifest).await;
+    assert!(
+        reloaded.iter().any(|line| line == "reload extension"),
+        "{reloaded:?}"
+    );
 }
 
 #[tokio::test]

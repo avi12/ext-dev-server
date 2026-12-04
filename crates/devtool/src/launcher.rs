@@ -271,7 +271,7 @@ pub async fn run(args: DevArgs) -> Result<()> {
     );
     let batches = watcher::spawn(watched, shutdown.clone())?;
     let swap = match prebuilt {
-        Some(_) => prebuilt::without_writes(project.swap.settings()),
+        Some(_) => prebuilt::without_writes(project.swap.settings(), browser),
         None => project.swap.settings(),
     };
     let mut builder = ExtensionBuilder {

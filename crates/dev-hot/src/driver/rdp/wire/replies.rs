@@ -130,6 +130,26 @@ pub(in crate::driver::rdp) struct ProcessTarget {
     pub(in crate::driver::rdp) process: ConsoleHolder,
 }
 
+/// The descriptor actor of one of the browser's processes.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(transparent)]
+pub(in crate::driver::rdp) struct DescriptorActor(String);
+
+/// One process, as `listProcesses` lists it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::driver::rdp) struct ListedProcess {
+    pub(in crate::driver::rdp) actor: DescriptorActor,
+    #[serde(default)]
+    pub(in crate::driver::rdp) is_parent: bool,
+}
+
+/// `listProcesses`.
+#[derive(Debug, Deserialize)]
+pub(in crate::driver::rdp) struct Processes {
+    pub(in crate::driver::rdp) processes: Vec<ListedProcess>,
+}
+
 /// An add-on, as `listAddons` lists it.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

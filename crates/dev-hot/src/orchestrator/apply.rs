@@ -7,7 +7,7 @@ use crate::continuity::jobs::JobSettings;
 use crate::driver::BrowserDriver;
 use crate::error::Result;
 use crate::extension::pages::PageUpdate;
-use crate::extension::refresh::PageRefresh;
+use crate::extension::refresh::{PageRefresh, MANIFEST_FILE};
 use crate::orchestrator::overlay::forget_own_files;
 use crate::orchestrator::report::{report, Applied};
 use crate::orchestrator::swap::swap_build;
@@ -132,7 +132,12 @@ async fn apply_build<D: BrowserDriver>(
     let cause = changed_files
         .iter()
         .filter(|file| !removed_files.contains(file))
-        .find(|file| !refresh.is_swappable(file, is_extension_reachable, running.manifest_stamp))
+        .find(|file| {
+            // A browser that reads anything again takes every file but the manifest
+            let is_reread = driver.is_reloadable_in_place() && *file != MANIFEST_FILE;
+            !is_reread
+                && !refresh.is_swappable(file, is_extension_reachable, running.manifest_stamp)
+        })
         .cloned();
     let Some(cause) = cause else {
         return swap_build(driver, running, pass).await;

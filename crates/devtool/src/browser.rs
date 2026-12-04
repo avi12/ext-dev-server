@@ -61,6 +61,11 @@ impl Browser {
         }
     }
 
+    /// Whether the browser is Firefox, desktop's or Android's.
+    pub const fn is_firefox(self) -> bool {
+        matches!(self, Self::Firefox | Self::FirefoxAndroid)
+    }
+
     /// How the browser takes an extension theme (a manifest `theme` key), the one place that says
     /// which browsers can apply one.
     pub const fn theme_support(self) -> ThemeSupport {

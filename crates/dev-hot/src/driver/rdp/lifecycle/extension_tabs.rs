@@ -2,14 +2,14 @@
 //! they are listed before and opened again after. Desktop's go back into their windows from the
 //! parent process, each in its place; a window of nothing else would close with them, and the last
 //! window takes the browser along, so it holds a blank tab meanwhile. A phone's tabs belong to
-//! the app, which opens one when the add-on asks, so its new background does.
+//! the app, which opens one when asked on the add-on's behalf: the parent process asks as
+//! `tabs.create` would, so an add-on without a background gets its tabs back too.
 
 use serde::{Deserialize, Serialize};
 
 use crate::driver::rdp::browser::process_script::{parent_console, value_in_parent};
 use crate::driver::rdp::evaluate;
 use crate::driver::rdp::wire::connection::Connection;
-use crate::driver::rdp::RdpClient;
 use crate::error::Result;
 
 /// Where a desktop window holds a tab.
@@ -85,12 +85,41 @@ const REOPEN_EXPRESSION: &str = r#"(() => {
   return true;
 })()"#;
 
-/// Opens the phone's `__TABS__` again, in the background, the one that was shown last.
-const CREATE_EXPRESSION: &str = r"(async () => {
+/// Opens each of the phone's `__TABS__` that is no longer open, the one that was shown last. The
+/// app takes a moment to listen for a just installed add-on's requests.
+const CREATE_EXPRESSION: &str = r#"(async () => {
+  const extension = WebExtensionPolicy.getActiveExtensions()
+    .find(policy => policy.temporarilyInstalled)?.extension;
+  if (!extension) return false;
+  const { GeckoViewTabBridge } = ChromeUtils.importESModule("resource://gre/modules/GeckoViewTab.sys.mjs");
+  const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
+  const { setTimeout } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
+  const create = async createProperties => {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await GeckoViewTabBridge.createNewTab({ extensionId: extension.id, createProperties });
+      } catch (error) {
+        if (attempt === 50) throw error;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+    }
+  };
+  const open = [...Services.wm.getEnumerator("navigator:geckoview")].map(window => window.browser?.currentURI.spec);
   const tabs = __TABS__.sort((first, second) => first.isSelected - second.isSelected);
-  for (const { url, isSelected } of tabs) await browser.tabs.create({ url, active: isSelected });
+  for (const { url, isSelected } of tabs) {
+    const index = open.indexOf(url);
+    if (index !== -1) {
+      open.splice(index, 1);
+      continue;
+    }
+    const { browser } = await create({ url, active: isSelected });
+    browser.fixupAndLoadURIString(url, { triggeringPrincipal: extension.principal });
+    if (isSelected) {
+      ExtensionParent.apiManager.global.mobileWindowTracker?.setTabActive(browser.documentGlobal ?? browser.ownerGlobal, true);
+    }
+  }
   return true;
-})()";
+})()"#;
 
 /// The add-on's open tabs.
 pub(in crate::driver::rdp) async fn list(connection: &Connection) -> Result<Vec<OwnTab>> {
@@ -98,32 +127,26 @@ pub(in crate::driver::rdp) async fn list(connection: &Connection) -> Result<Vec<
     Ok(serde_json::from_value(listed)?)
 }
 
-impl RdpClient {
-    /// Opens the `listed` tabs again, over the add-on installed now.
-    pub(in crate::driver::rdp) async fn reopen_tabs(
-        &self,
-        connection: &Connection,
-        listed: Vec<OwnTab>,
-    ) -> Result<()> {
-        let (placed, phone): (Vec<OwnTab>, Vec<OwnTab>) =
-            listed.into_iter().partition(|tab| tab.place.is_some());
-        if !placed.is_empty() {
-            let expression =
-                REOPEN_EXPRESSION.replace("__TABS__", &serde_json::to_string(&placed)?);
-            let console = parent_console(connection).await?;
-            evaluate(connection, &console, &expression)
-                .await?
-                .checked()?;
-        }
-        if phone.is_empty() {
-            return Ok(());
-        }
-        let expression = CREATE_EXPRESSION.replace("__TABS__", &serde_json::to_string(&phone)?);
-        if self.evaluate_woken(&expression).await?.is_none() {
-            tracing::warn!("an add-on without a background can't open its tabs again on a phone");
-        }
-        Ok(())
+/// Opens the `listed` tabs again, over the add-on installed now.
+pub(in crate::driver::rdp) async fn reopen(
+    connection: &Connection,
+    listed: Vec<OwnTab>,
+) -> Result<()> {
+    let (placed, phone): (Vec<OwnTab>, Vec<OwnTab>) =
+        listed.into_iter().partition(|tab| tab.place.is_some());
+    if !placed.is_empty() {
+        let expression = REOPEN_EXPRESSION.replace("__TABS__", &serde_json::to_string(&placed)?);
+        let console = parent_console(connection).await?;
+        evaluate(connection, &console, &expression)
+            .await?
+            .checked()?;
     }
+    if phone.is_empty() {
+        return Ok(());
+    }
+    let expression = CREATE_EXPRESSION.replace("__TABS__", &serde_json::to_string(&phone)?);
+    value_in_parent(connection, &expression).await?;
+    Ok(())
 }
 
 #[cfg(test)]

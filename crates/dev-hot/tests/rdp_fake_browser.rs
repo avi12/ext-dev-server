@@ -41,9 +41,9 @@ const PARENT_EVALUATION: [&str; 3] = [
     "parent evaluateJSAsync",
 ];
 /// What is asked before the install of an add-on with no tabs of its own and no content scripts:
-/// the runtime state; its open pages; then its sidebars, tabs, added host permissions and
-/// menus.
-const BEFORE_PAGES: usize = 1;
+/// the content scripts' hook and the runtime state; its open pages; then its sidebars, tabs, added
+/// host permissions and menus.
+const BEFORE_PAGES: usize = 2;
 const AFTER_PAGES: usize = 4;
 
 fn replies(request: &Value, calls: &[String]) -> Vec<Value> {
@@ -289,6 +289,10 @@ async fn a_reinstall_releases_the_page_world_copies_first_and_marks_the_tabs_aft
             "tab1 getTarget",
             "console evaluateJSAsync",
             "console evaluateJSAsync",
+            // The hook that gives content script contexts their ledger
+            "root getProcess",
+            "process getTarget",
+            "parent evaluateJSAsync",
             // The runtime state to hand over
             "root getProcess",
             "process getTarget",
@@ -334,6 +338,7 @@ async fn the_add_ons_tabs_are_listed_before_an_install_and_opened_again_after() 
     let install = ["root getRoot", "addons installTemporaryAddon"];
     let expected = [
         &[HAS_OWN_TABS][..],
+        &PARENT_EVALUATION,
         &PARENT_EVALUATION,
         &["root listAddons"],
         &PARENT_EVALUATION,

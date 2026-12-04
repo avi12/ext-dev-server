@@ -12,6 +12,7 @@ async fn run_busy(outcome: Outcome, busy_answers: &'static [Option<bool>]) -> Ve
         outcome,
         is_extension_reachable: true,
         busy_answers,
+        is_reloadable: false,
     })
     .await
 }
@@ -43,6 +44,7 @@ async fn a_running_job_holds_a_background_document_restart_until_it_ends() {
         outcome: changed(&[EVENT_PAGE_SCRIPT]),
         is_extension_reachable: false,
         busy_answers: &[Some(true), Some(false)],
+        is_reloadable: false,
     })
     .await;
     let restarts = lines.iter().position(|line| line == "swap background");

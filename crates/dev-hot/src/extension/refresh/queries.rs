@@ -69,7 +69,8 @@ impl PageRefresh {
     }
 
     /// Whether a new copy of `file` can be put in place in the running browser, with the
-    /// extension's own contexts in reach or not, and the loaded manifest's stamp.
+    /// extension's background in reach or not, and the loaded manifest's stamp. Every driver
+    /// reaches the content scripts' own worlds.
     pub fn is_swappable(
         &self,
         file: &str,
@@ -88,17 +89,13 @@ impl PageRefresh {
             .any(|script| script.file == file);
         let is_extension_file = self.is_background(file)
             || self.user_script_files.contains(file)
-            || self.icon_files.contains(file)
-            || is_isolated;
+            || self.icon_files.contains(file);
         let is_descriptive_manifest_change =
             file == MANIFEST_FILE && self.manifest_stamp == loaded_stamp;
         // Chromium, whose contexts are in reach, ignores a document beside its service worker
         let is_document_file = !is_extension_reachable && self.background_files.contains(file);
-        // The browser runs the copy it loaded in a reloaded tab until the extension is reloaded,
-        // and an isolated script out of reach too, even one the background document also runs
-        let is_loaded_copy_kept =
-            self.is_tab_reloading_script(file) || (is_document_file && is_isolated);
-        if is_loaded_copy_kept {
+        // The browser runs the copy it loaded in a reloaded tab until the extension is reloaded
+        if self.is_tab_reloading_script(file) {
             return false;
         }
         let is_applied_in_place = (self.swap.in_place.should_apply_locales && is_locale_file(file))
@@ -106,6 +103,7 @@ impl PageRefresh {
         // A restarted background document reads every file it runs anew
         is_document_file
             || is_page_file
+            || is_isolated
             || is_applied_in_place
             || self.is_asset(file)
             || self.is_extension_page_file(file)
@@ -135,7 +133,7 @@ impl PageRefresh {
         self.pages.iter().any(|page| page.files.contains(file))
     }
 
-    /// The same refresh for pages whose isolated context is out of reach.
+    /// The same refresh for pages whose isolated scripts a reload has already started.
     #[must_use]
     pub fn without_isolated(self) -> Self {
         Self {

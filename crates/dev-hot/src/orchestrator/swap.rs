@@ -32,12 +32,8 @@ async fn prepare_swap<D: BrowserDriver>(
             Err(error) => tracing::warn!("The background was not swapped: {error}"),
         }
         // Scripts that hold on to the old background (a port, say) start again in every page
-        refresh.rerun_files = refresh
-            .swap
-            .rerun_after_background_swap
-            .iter()
-            .cloned()
-            .collect();
+        let held_on = refresh.swap.rerun_after_background_swap.iter().cloned();
+        refresh.rerun_files.extend(held_on);
     }
     let is_icon_changed = changed_files
         .iter()
@@ -48,9 +44,11 @@ async fn prepare_swap<D: BrowserDriver>(
     }
     // Before the pages: a tab reloaded instead of swapped starts the latest build
     let rerun_files = std::mem::take(&mut refresh.rerun_files);
+    let reload_files = std::mem::take(&mut refresh.reload_files);
     let settled = Arc::new(refresh.clone());
     driver.intercept_loads(Some(Arc::clone(&settled)));
     refresh.rerun_files = rerun_files;
+    refresh.reload_files = reload_files;
     Ok((settled, refresh))
 }
 
@@ -153,7 +151,9 @@ pub(super) async fn swap_build<D: BrowserDriver>(
     running: &mut Running,
     mut pass: Pass<'_>,
 ) -> Result<Applied> {
-    let messages = running.overlay.messages(&mut pass.build);
+    let messages = running
+        .overlay
+        .messages(&mut pass.build, driver.is_reloadable_in_place());
     let changed: BTreeSet<&str> = pass
         .build
         .changed_files
@@ -164,7 +164,8 @@ pub(super) async fn swap_build<D: BrowserDriver>(
         .pages
         .plan(&pass.build.refresh, &changed, pass.sources)
         .await;
-    if let Some(expression) = &messages {
+    if let Some(messages) = &messages {
+        let expression = messages.page_expression();
         running
             .pages
             .include_every_page(&mut plan, &pass.build.refresh, expression);
@@ -198,14 +199,28 @@ pub(super) async fn swap_build<D: BrowserDriver>(
     );
     plan.announce();
     driver.publish_build().await?;
-    if is_asset_change {
+    let mut build = build;
+    let is_reloadable = driver.is_reloadable_in_place();
+    let is_forgetting = is_asset_change || is_reloadable;
+    if is_forgetting {
         if let Err(error) = driver.forget_cached_files(&build.refresh).await {
             tracing::warn!("open pages may show the cached copy of a changed file: {error}");
         }
     }
+    if is_reloadable {
+        if let Err(error) = driver.reload_rulesets(&build.changed_files).await {
+            tracing::warn!("the rebuilt rulesets wait for the extension's next reload: {error}");
+        }
+        // A script that can't run twice in a document has its tabs reloaded onto the new copy
+        let changed = build.changed_files.iter();
+        build.refresh.reload_files = changed
+            .filter(|file| build.refresh.is_tab_reloading_script(file))
+            .cloned()
+            .collect();
+    }
     running
         .overlay
-        .apply(driver, &build.refresh, messages.as_deref())
+        .apply(driver, &build.refresh, messages.as_ref(), is_reloadable)
         .await;
     let written = build
         .changed_files

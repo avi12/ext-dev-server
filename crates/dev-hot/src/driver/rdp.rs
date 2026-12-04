@@ -3,36 +3,31 @@
 //! One connection serves one operation and is dropped afterwards.
 
 mod browser;
+mod browser_driver;
 mod carried;
 mod documents;
 mod lifecycle;
 mod wire;
 
-use std::future::{ready, Future};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use futures_util::future::join_all;
 use serde_json::{json, Value};
-use tokio::time::{sleep, timeout};
+use tokio::time::sleep;
 
-use self::browser::caches;
 pub use self::browser::prefs::PrefValue;
 use self::carried::resume::Resume;
-use self::documents::addon::{self, any_console, evaluate_in_addon, extension_origin};
-use self::documents::content_sheets;
-use self::documents::page_world::{hand_over, matching_tabs, tab_console, top_frame};
+use self::documents::addon::extension_origin;
+use self::documents::isolated::{Handover, Hooked};
+use self::documents::page_world::{hand_over, tab_console, top_frame};
 use self::wire::connection::Connection;
 pub use self::wire::packet::{encode_packet, PacketDecoder};
 use self::wire::replies::{
     ConsoleActor, Evaluation, EvaluationStarted, Header, Tab, TabActor, Tabs,
 };
-use crate::driver::{BrowserDriver, PAGE_REFRESH_TIMEOUT};
 use crate::error::{Error, Result};
-use crate::extension::content_scripts::ContentScriptEntry;
 use crate::extension::pages::hot::ServedScripts;
-use crate::extension::pages::PagePlan;
 use crate::extension::refresh::PageRefresh;
 use crate::extension::stage::Stages;
 use crate::types::Port;
@@ -44,8 +39,6 @@ const ROOT_ACTOR: &str = "root";
 const DROP_STYLE_COPIES: &str =
     r#"for (const copy of document.querySelectorAll("style[data-ext-dev-style]")) copy.remove()"#;
 const EVALUATION_RESULT_TYPE: &str = "evaluationResult";
-/// The content scripts the add-on registered at runtime, or none without `scripting`.
-const REGISTERED_EXPRESSION: &str = "browser.scripting?.getRegisteredContentScripts?.() ?? []";
 
 /// How often, and how many times, the first tab is asked to go to the start page.
 const FIRST_TAB_DELAY: Duration = Duration::from_millis(100);
@@ -59,6 +52,7 @@ pub struct RdpClient {
     /// The hot bundles, once the hot compiler serves them.
     hot: Arc<OnceLock<ServedScripts>>,
     resume: Arc<Resume>,
+    isolated: Hooked,
     /// Where a theme's copies go, when the extension is one.
     themes: Option<Arc<Stages>>,
 }
@@ -172,6 +166,7 @@ impl RdpClient {
             extension_directory,
             hot: Arc::default(),
             resume: Arc::default(),
+            isolated: Hooked::default(),
             themes: None,
         }
     }
@@ -207,6 +202,28 @@ impl RdpClient {
         navigate_first_tab(&connection, &url).await
     }
 
+    /// The first half of the swap of the content scripts' own worlds, when the build has any.
+    async fn start_isolated<'refresh>(
+        &self,
+        connection: &Connection,
+        refresh: &'refresh PageRefresh,
+    ) -> Option<Handover<'refresh>> {
+        if refresh.isolated_scripts.is_empty() {
+            return None;
+        }
+        let starting = async {
+            self.isolated.load(connection, refresh, false).await?;
+            Handover::start(connection, refresh).await
+        };
+        match starting.await {
+            Ok(handover) => Some(handover),
+            Err(error) => {
+                tracing::warn!("the content scripts were not swapped: {error}");
+                None
+            }
+        }
+    }
+
     /// Resolves once the debugger server goes away: the browser closed or stopped debugging.
     pub async fn wait_closed(&self) -> Result<()> {
         Connection::open(self.port)
@@ -214,121 +231,5 @@ impl RdpClient {
             .drain_until_closed()
             .await;
         Ok(())
-    }
-}
-
-impl BrowserDriver for RdpClient {
-    /// The web console reaches the page's own context alone.
-    fn is_extension_reachable(&self) -> bool {
-        false
-    }
-
-    /// A page that loads after a swap is found by polling instead.
-    fn is_load_intercepted(&self) -> bool {
-        false
-    }
-
-    fn intercept_loads(&self, _swapped: Option<Arc<PageRefresh>>) {}
-
-    /// A reinstall starts every content script in the open tabs.
-    fn is_reload_restarting_scripts(&self) -> bool {
-        true
-    }
-
-    /// A background document, event page or persistent, is ended and started again, which reads
-    /// its files anew and leaves the rest of the add-on as it is.
-    async fn swap_background(&self, refresh: &PageRefresh) -> Result<bool> {
-        self.restart_background(refresh).await
-    }
-
-    /// Asks the add-on's background page, which a reinstall would end, or another of its pages
-    /// while that one sleeps.
-    async fn is_busy(&self, probe: &str) -> Result<bool> {
-        let connection = Connection::open(self.port).await?;
-        let Some(console) = any_console(&connection).await? else {
-            return Ok(false);
-        };
-        let reply = evaluate_awaited(&connection, &console, probe).await?;
-        Ok(reply.is_true())
-    }
-
-    fn redraw_icon(&self) -> impl Future<Output = Result<bool>> + Send {
-        ready(Ok(false))
-    }
-
-    /// Installing an installed temporary add-on again is how Firefox reloads it.
-    async fn reload_extension(&self, loaded: &PageRefresh) -> Result<usize> {
-        self.write_hot_scripts().await?;
-        let directory = self.extension_directory.to_string_lossy();
-        let install = async { self.install_temporary_addon(&directory).await.map(drop) };
-        self.reinstall(loaded, install).await
-    }
-
-    fn publish_build(&self) -> impl Future<Output = Result<()>> + Send {
-        self.write_hot_scripts()
-    }
-
-    /// Firefox applies a static theme as it installs it.
-    async fn repaint_theme(&self, theme: &PageRefresh) -> Result<()> {
-        match &self.themes {
-            Some(stages) => self.switch_theme(stages).await,
-            None => self.reload_extension(theme).await.map(drop),
-        }
-    }
-
-    async fn refresh_pages(&self, refresh: &PageRefresh) -> Result<usize> {
-        let connection = Connection::open(self.port).await?;
-        let tabs = matching_tabs(&connection, refresh).await?;
-        let refreshing = tabs.iter().map(|Tab { actor, url }| {
-            timeout(
-                PAGE_REFRESH_TIMEOUT,
-                refresh_tab(&connection, actor, refresh, url),
-            )
-        });
-        let mut reached = 0;
-        for outcome in join_all(refreshing).await {
-            match outcome {
-                Ok(Ok(is_swapped)) => reached += usize::from(is_swapped),
-                Ok(Err(error)) => tracing::warn!("RDP refresh of a tab skipped: {error}"),
-                Err(_elapsed) => tracing::warn!("a tab stopped answering"),
-            }
-        }
-        let is_restyled = reached > 0 && !refresh.style_sheets.is_empty();
-        if is_restyled {
-            if let Err(error) = content_sheets::remove_replaced(&connection).await {
-                tracing::warn!("the older stylesheets still apply: {error}");
-            }
-        }
-        Ok(reached)
-    }
-
-    /// The add-on's background page, through its own web console; an event page that is
-    /// suspended is not reached.
-    async fn evaluate_in_background(&self, expression: &str) -> Result<Option<Value>> {
-        let connection = Connection::open(self.port).await?;
-        evaluate_in_addon(&connection, expression).await
-    }
-
-    async fn registered_content_scripts(&self) -> Result<Vec<ContentScriptEntry>> {
-        let registered = self
-            .evaluate_in_background(REGISTERED_EXPRESSION)
-            .await?
-            .unwrap_or_default();
-        Ok(serde_json::from_value(registered).unwrap_or_default())
-    }
-
-    async fn forget_cached_files(&self, _refresh: &PageRefresh) -> Result<()> {
-        let connection = Connection::open(self.port).await?;
-        caches::forget_images(&connection).await
-    }
-
-    /// Written into the build as it is published, rather than served as a page asks.
-    fn serve_hot_scripts(&self, scripts: ServedScripts) -> bool {
-        self.hot.set(scripts).is_ok()
-    }
-
-    async fn refresh_extension_pages(&self, plan: &PagePlan) -> Result<usize> {
-        let connection = Connection::open(self.port).await?;
-        addon::refresh_extension_pages(&connection, plan).await
     }
 }

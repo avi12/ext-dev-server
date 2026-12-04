@@ -24,8 +24,7 @@ const PAGE_REFRESH_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Operations on a running browser.
 pub trait BrowserDriver: Send + Sync {
-    /// Whether the extension's own contexts, its background and isolated content scripts, can be
-    /// evaluated into.
+    /// Whether the extension's background can be evaluated into, rather than only started again.
     fn is_extension_reachable(&self) -> bool;
 
     /// Whether everything that starts gets the latest swapped build, so nothing has to look for
@@ -78,8 +77,8 @@ pub trait BrowserDriver: Send + Sync {
     /// had them yet, without reloading it; returns how many pages were handed them.
     fn refresh_pages(&self, refresh: &PageRefresh) -> impl Future<Output = Result<usize>> + Send;
 
-    /// Has the open documents read the extension's files off disk again, which they would
-    /// otherwise answer from their caches; nothing to do where none are kept.
+    /// Has the open documents, and the scripts started from now on, read the extension's files off
+    /// disk again, which they would otherwise get from caches; nothing to do where none are kept.
     fn forget_cached_files(
         &self,
         _refresh: &PageRefresh,
@@ -107,6 +106,23 @@ pub trait BrowserDriver: Send + Sync {
         _expression: &str,
     ) -> impl Future<Output = Result<Option<Value>>> + Send {
         ready(Ok(None))
+    }
+
+    /// Whether the running browser can be made to read anything the extension was loaded with
+    /// again: its files ([`Self::forget_cached_files`]), messages ([`Self::write_messages`]) and
+    /// static rulesets ([`Self::reload_rulesets`]). Then only a manifest change needs a reload.
+    fn is_reloadable_in_place(&self) -> bool {
+        false
+    }
+
+    /// Has the browser take in the static ruleset files among `changed`.
+    fn reload_rulesets(&self, _changed: &[String]) -> impl Future<Output = Result<()>> + Send {
+        ready(Ok(()))
+    }
+
+    /// Has the browser answer every context of the extension with the messages of `refresh`.
+    fn write_messages(&self, _refresh: &PageRefresh) -> impl Future<Output = Result<()>> + Send {
+        ready(Ok(()))
     }
 
     /// Takes out what the dev server put in the browser that would not work without it, before it

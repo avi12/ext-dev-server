@@ -5,7 +5,7 @@ use serde_json::json;
 
 use crate::continuity::swap::{InPlace, SwapSettings};
 use crate::extension::refresh::{PageRefresh, Script};
-use crate::orchestrator::overlay::{forget_own_files, Overlay};
+use crate::orchestrator::overlay::{forget_own_files, Messages, Overlay};
 use crate::orchestrator::Build;
 
 fn output_directory() -> PathBuf {
@@ -58,21 +58,37 @@ fn rebuilt_messages_override_the_loaded_ones_from_the_first_change_on() -> std::
     let mut overlay = Overlay::new(&refresh_with("one"));
 
     let mut same = build_of("one");
-    assert_eq!(overlay.messages(&mut same), None);
+    assert_eq!(overlay.messages(&mut same, false), None);
     assert_eq!(same.changed_files, Vec::<String>::new());
 
     let mut changed = build_of("two");
-    assert!(overlay.messages(&mut changed).is_some());
+    assert!(overlay.messages(&mut changed, false).is_some());
     assert_eq!(changed.changed_files, ["content.js"]);
 
     // Later builds keep the override, which counts as no further change
     let mut later = build_of("two");
-    assert_eq!(overlay.messages(&mut later), None);
+    assert_eq!(overlay.messages(&mut later, false), None);
     let script = later.refresh.isolated_scripts.first();
     assert!(script.is_some_and(|script| script.source.contains("getMessage")));
 
     // Back to the loaded messages is a change too, since the contexts answer with the last ones
     let mut reverted = build_of("one");
-    assert!(overlay.messages(&mut reverted).is_some());
+    assert!(overlay.messages(&mut reverted, false).is_some());
     std::fs::remove_dir_all(output_directory())
+}
+
+#[test]
+fn written_tables_take_changed_messages_without_a_stand_in() {
+    let mut overlay = Overlay::new(&refresh_with("one"));
+
+    let mut changed = build_of("two");
+    let written = overlay.messages(&mut changed, true);
+    assert_eq!(written, Some(Messages::Written));
+    assert_eq!(changed.changed_files, ["content.js"]);
+    assert!(changed.refresh.rerun_files.contains("content.js"));
+    let script = changed.refresh.isolated_scripts.first();
+    assert!(script.is_some_and(|script| !script.source.contains("getMessage")));
+
+    let mut later = build_of("two");
+    assert_eq!(overlay.messages(&mut later, true), None);
 }

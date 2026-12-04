@@ -126,6 +126,21 @@ pub(in crate::driver::rdp) async fn value_in_parent(
     evaluate_json(connection, &console, expression).await
 }
 
+/// Has every content process run `script`, now and in those started later, in place of the one
+/// loaded under `name` before it.
+pub(in crate::driver::rdp) async fn load_script(
+    connection: &Connection,
+    name: &str,
+    script: &str,
+) -> Result<()> {
+    let expression = LOAD_EXPRESSION
+        .replace("__NAME__", name)
+        .replace("__SCRIPT__", &serde_json::to_string(script)?);
+    let console = parent_console(connection).await?;
+    let loaded = evaluate(connection, &console, &expression).await?;
+    loaded.checked().map(drop)
+}
+
 /// Has every content process run `hook` from now on.
 pub(in crate::driver::rdp) async fn load(connection: &Connection, hook: Hook<'_>) -> Result<()> {
     let name = hook.name;
@@ -133,11 +148,6 @@ pub(in crate::driver::rdp) async fn load(connection: &Connection, hook: Hook<'_>
         hook,
         modules: DEBUGGER_MODULES,
     })?;
-    let script = serde_json::to_string(&PROCESS_SCRIPT.replace("__CONFIG__", &config))?;
-    let expression = LOAD_EXPRESSION
-        .replace("__NAME__", name)
-        .replace("__SCRIPT__", &script);
-    let console = parent_console(connection).await?;
-    let loaded = evaluate(connection, &console, &expression).await?;
-    loaded.checked().map(drop)
+    let script = PROCESS_SCRIPT.replace("__CONFIG__", &config);
+    load_script(connection, name, &script).await
 }

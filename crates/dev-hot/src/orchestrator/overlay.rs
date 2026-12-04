@@ -1,7 +1,7 @@
 //! What the browser reads only as it loads the extension, applied to the running one when the
-//! project asks (`SwapSettings`): rebuilt messages stand in for `chrome.i18n.getMessage`, and
-//! rebuilt static rulesets stand in as session rules. A reload takes both in natively, so they are
-//! undone before one.
+//! project asks (`SwapSettings`): rebuilt messages are written into the browser's own tables where
+//! it can, else they stand in for `chrome.i18n.getMessage`, and rebuilt static rulesets stand in
+//! as session rules. A reload takes both in natively, so they are undone before one.
 
 mod pages;
 
@@ -22,6 +22,25 @@ pub(super) fn forget_own_files(build: &mut Build) {
     let is_built = |file: &String| file != PAGE_MESSAGES_FILE;
     build.changed_files.retain(is_built);
     build.removed_files.retain(is_built);
+}
+
+/// How rebuilt messages reach the running extension.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Messages {
+    /// The browser's own tables are rewritten.
+    Written,
+    /// An expression stands in for `getMessage` in each open context.
+    StandIn(String),
+}
+
+impl Messages {
+    /// What an open page runs before it is brought up to date.
+    pub(super) fn page_expression(&self) -> &str {
+        match self {
+            Self::Written => "",
+            Self::StandIn(expression) => expression,
+        }
+    }
 }
 
 /// What the running extension has in place of what it loaded.
@@ -48,15 +67,24 @@ impl Overlay {
     }
 
     /// Has the build's scripts and pages answer with its messages, once they differ from the
-    /// loaded ones. When this build changed them, its extension scripts count as changed and the
-    /// expression that brings an open context up to date is returned.
-    pub(super) fn messages(&mut self, build: &mut Build) -> Option<String> {
-        if !build.refresh.swap.in_place.should_apply_locales {
+    /// loaded ones, by the browser's own tables (`is_writable`) or a stand-in. When this build
+    /// changed them, its extension scripts count as changed and how an open context is brought up
+    /// to date is returned.
+    pub(super) fn messages(&mut self, build: &mut Build, is_writable: bool) -> Option<Messages> {
+        forget_own_files(build);
+        let is_applied = is_writable || build.refresh.swap.in_place.should_apply_locales;
+        if !is_applied {
             return None;
         }
         let is_changed = self.messages != build.refresh.messages;
         self.is_overriding_messages |= is_changed;
         self.messages = Arc::clone(&build.refresh.messages);
+        if is_writable {
+            return is_changed.then(|| {
+                rerun_for_messages(build);
+                Messages::Written
+            });
+        }
         if !self.is_overriding_messages {
             return None;
         }
@@ -73,16 +101,10 @@ impl Overlay {
         if let Err(error) = write_page_messages(&build.refresh, &expression) {
             tracing::warn!("pages opened from now on show the loaded messages: {error}");
         }
-        if !is_changed {
-            return None;
-        }
-        let refresh = &build.refresh;
-        for script in refresh.isolated_scripts.iter().chain(&refresh.background) {
-            if !build.changed_files.contains(&script.file) {
-                build.changed_files.push(script.file.clone());
-            }
-        }
-        Some(expression)
+        is_changed.then(|| {
+            rerun_for_messages(build);
+            Messages::StandIn(expression)
+        })
     }
 
     /// Brings the running background up to date: its messages with `messages`, and the rules of
@@ -91,14 +113,22 @@ impl Overlay {
         &mut self,
         driver: &D,
         refresh: &PageRefresh,
-        messages: Option<&str>,
+        messages: Option<&Messages>,
+        has_native_rulesets: bool,
     ) {
-        if let Some(expression) = messages {
-            if let Err(error) = driver.evaluate_in_background(expression).await {
-                tracing::warn!("the background keeps the loaded messages: {error}");
+        let outcome = match messages {
+            Some(Messages::Written) => driver.write_messages(refresh).await,
+            Some(Messages::StandIn(expression)) => {
+                driver.evaluate_in_background(expression).await.map(drop)
             }
+            None => Ok(()),
+        };
+        if let Err(error) = outcome {
+            tracing::warn!("the extension keeps the loaded messages: {error}");
         }
-        self.apply_rulesets(driver, refresh).await;
+        if !has_native_rulesets {
+            self.apply_rulesets(driver, refresh).await;
+        }
     }
 
     async fn apply_rulesets<D: BrowserDriver>(&mut self, driver: &D, refresh: &PageRefresh) {
@@ -159,6 +189,26 @@ impl Overlay {
             }
         }
         *self = Self::new(refresh);
+    }
+}
+
+/// Counts the extension's scripts as changed, so they are swapped and run again to read the
+/// messages anew.
+fn rerun_for_messages(build: &mut Build) {
+    let refresh = &mut build.refresh;
+    let scripts = refresh.isolated_scripts.iter().chain(&refresh.background);
+    let files: Vec<String> = scripts
+        .map(|script| script.file.clone())
+        .chain(refresh.background_files.iter().cloned())
+        .collect();
+    let isolated = refresh.isolated_scripts.iter();
+    refresh
+        .rerun_files
+        .extend(isolated.map(|script| script.file.clone()));
+    for file in files {
+        if !build.changed_files.contains(&file) {
+            build.changed_files.push(file);
+        }
     }
 }
 

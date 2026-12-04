@@ -160,7 +160,9 @@ fn only_files_in_reach_swap() -> Result<()> {
     let refresh = read_fixture(&fixture_manifest("1", &["storage"]))?;
     let loaded = refresh.manifest_stamp;
     assert!(refresh.is_swappable("a.css", false, loaded));
-    for extension_file in ["isolated.js", "worker.js", "icons/16.png"] {
+    // Every driver reaches the content scripts' own worlds
+    assert!(refresh.is_swappable("isolated.js", false, loaded));
+    for extension_file in ["worker.js", "icons/16.png"] {
         assert!(refresh.is_swappable(extension_file, true, loaded));
         assert!(!refresh.is_swappable(extension_file, false, loaded));
     }

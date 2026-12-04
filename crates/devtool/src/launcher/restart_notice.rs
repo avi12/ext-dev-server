@@ -79,7 +79,7 @@ impl LaunchSettings {
 
 /// The add-on id of the build in `output`, on Firefox.
 fn built_gecko_id(browser: Browser, output: &Path) -> Option<String> {
-    let is_firefox = matches!(browser, Browser::Firefox | Browser::FirefoxAndroid);
+    let is_firefox = browser.is_firefox();
     if !is_firefox {
         return None;
     }

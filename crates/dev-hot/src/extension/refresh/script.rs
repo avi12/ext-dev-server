@@ -41,6 +41,12 @@ impl Script {
         })
     }
 
+    /// Identifies the script's text, whatever build its copy is named after.
+    pub fn text_hash(&self) -> u64 {
+        let named = self.source.rsplit_once(SOURCE_URL_LINE);
+        hash_of(&named.map_or(&*self.source, |(text, _name)| text))
+    }
+
     /// Takes the copy's name off the source again.
     fn untag(&mut self) {
         let named = self.source.rsplit_once(SOURCE_URL_LINE);

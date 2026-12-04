@@ -137,6 +137,24 @@ impl BrowserDriver for AndroidDriver {
         self.client.refresh_pages(refresh)
     }
 
+    fn is_reloadable_in_place(&self) -> bool {
+        self.client.is_reloadable_in_place()
+    }
+
+    fn reload_rulesets(
+        &self,
+        changed: &[String],
+    ) -> impl Future<Output = dev_hot::Result<()>> + Send {
+        self.client.reload_rulesets(changed)
+    }
+
+    fn write_messages(
+        &self,
+        refresh: &PageRefresh,
+    ) -> impl Future<Output = dev_hot::Result<()>> + Send {
+        self.client.write_messages(refresh)
+    }
+
     fn serve_hot_scripts(&self, scripts: ServedScripts) -> bool {
         self.client.serve_hot_scripts(scripts)
     }

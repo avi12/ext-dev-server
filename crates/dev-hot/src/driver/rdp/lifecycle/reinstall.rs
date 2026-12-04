@@ -51,12 +51,17 @@ impl RdpClient {
         );
         let connection = Connection::open(self.port).await?;
         prepare_install(&connection, loaded).await?;
+        // Before the install, so the add-on's first content scripts already keep a ledger
+        or_warn(
+            self.isolated.load(&connection, loaded, true).await,
+            "the content scripts will be swapped without a ledger",
+        );
         let carried = self.take_over(&connection, loaded).await;
         let installed = install.await;
         // Even after a failed install, so no blank tab stays behind and the running add-on keeps
         // its menus
         or_warn(
-            self.reopen_tabs(&connection, carried.own_tabs).await,
+            extension_tabs::reopen(&connection, carried.own_tabs).await,
             "the extension's tabs were not opened again",
         );
         or_warn(
