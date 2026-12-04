@@ -17,6 +17,11 @@ pub struct SidecarSettings {
     pub watch: Vec<String>,
     /// The program and its arguments, run from the project root.
     pub command: Vec<String>,
+    /// Files the command writes, relative to the project root or globs like `watch`, that a running
+    /// program may be, such as a native messaging host: each is moved out of the command's way first and left in place
+    /// as an unused copy, so the next connection starts what the command built.
+    #[serde(default)]
+    pub binaries: Vec<String>,
     /// Whether a project without the watched files (a submodule public clones lack, say) skips it
     /// silently.
     #[serde(default, rename = "optional")]
@@ -49,6 +54,7 @@ mod tests {
             command = ["bun", "run", "journeys"]
             optional = true
             after = "globalThis.reconnect?.()"
+            binaries = ["companion/target/release/companion.exe"]
 
             [[sidecars]]
             name = "plain"
@@ -62,6 +68,11 @@ mod tests {
         };
         assert_eq!(companion.command, ["bun", "run", "journeys"]);
         assert!(companion.is_optional);
+        assert_eq!(
+            companion.binaries,
+            ["companion/target/release/companion.exe"]
+        );
+        assert_eq!(plain.binaries, Vec::<String>::new());
         assert_eq!(companion.after.as_deref(), Some("globalThis.reconnect?.()"));
         assert!(!plain.is_optional);
         assert_eq!(plain.after, None);

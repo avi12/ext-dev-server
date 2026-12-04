@@ -1,8 +1,12 @@
 //! Programs built beside the extension (`[[sidecars]]`), such as a native messaging host. Each one
 //! watches its own files on its own debounce and runs its command from the project root, its output
-//! prefixed with its name. One run at a time: edits made during a run queue exactly one more. Once
+//! prefixed with its name. The `binaries` it writes are first moved out of its way, since one a
+//! browser is running can't be overwritten. One run at a time: edits made during a run queue exactly one more. Once
 //! the command succeeds, its `after` script runs in the extension's background. Nothing here waits
 //! on the extension's rebuilds or holds them up.
+
+mod binaries;
+mod glob;
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -15,88 +19,12 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+use self::glob::{is_watched, watch_root};
 use crate::error::Result;
 use crate::launcher::log::{log_event, log_output};
 use crate::launcher::WATCH_POLL_INTERVAL;
 use crate::process::Invocation;
 use crate::project::SidecarSettings;
-
-const ANY_CHARACTERS: char = '*';
-const ANY_CHARACTER: char = '?';
-const ANY_SEGMENTS: &str = "**";
-const SEPARATOR: char = '/';
-
-/// The part of a watch entry before its first wildcard segment: the folder (or file) to watch.
-fn watch_root(entry: &str) -> &str {
-    let Some(wildcard) = entry.find([ANY_CHARACTERS, ANY_CHARACTER]) else {
-        return entry;
-    };
-    let literal = entry.get(..wildcard).unwrap_or_default();
-    literal
-        .rfind(SEPARATOR)
-        .and_then(|end| literal.get(..end))
-        .unwrap_or_default()
-}
-
-/// `*` matches within one path segment, `**/` any number of whole segments, `**` anything, `?` one
-/// character of a segment.
-fn is_glob_match(pattern: &str, path: &str) -> bool {
-    if let Some(rest) = pattern.strip_prefix(ANY_SEGMENTS) {
-        if let Some(after_segments) = rest.strip_prefix(SEPARATOR) {
-            return is_glob_match(after_segments, path)
-                || path
-                    .split_once(SEPARATOR)
-                    .is_some_and(|(_, below)| is_glob_match(pattern, below));
-        }
-        return path
-            .char_indices()
-            .map(|(start, _)| start)
-            .chain(std::iter::once(path.len()))
-            .any(|start| {
-                path.get(start..)
-                    .is_some_and(|tail| is_glob_match(rest, tail))
-            });
-    }
-    let mut pattern_chars = pattern.chars();
-    let Some(first) = pattern_chars.next() else {
-        return path.is_empty();
-    };
-    let rest = pattern_chars.as_str();
-    let is_wildcard = first == ANY_CHARACTERS;
-    if is_wildcard {
-        let segment_end = path.find(SEPARATOR).unwrap_or(path.len());
-        return path
-            .char_indices()
-            .map(|(start, _)| start)
-            .chain(std::iter::once(path.len()))
-            .take_while(|&start| start <= segment_end)
-            .any(|start| {
-                path.get(start..)
-                    .is_some_and(|tail| is_glob_match(rest, tail))
-            });
-    }
-    let mut path_chars = path.chars();
-    let Some(next) = path_chars.next() else {
-        return false;
-    };
-    let is_same = next == first || (first == ANY_CHARACTER && next != SEPARATOR);
-    is_same && is_glob_match(rest, path_chars.as_str())
-}
-
-/// Whether a changed `path` (project-relative) is one of `entries`: the entry itself or a file
-/// below it, or a match of its glob.
-fn is_watched(entries: &[String], path: &str) -> bool {
-    entries.iter().any(|entry| {
-        let is_glob = watch_root(entry) != entry;
-        if is_glob {
-            return is_glob_match(entry, path);
-        }
-        path == entry
-            || path
-                .strip_prefix(entry.as_str())
-                .is_some_and(|below| below.starts_with(SEPARATOR))
-    })
-}
 
 /// One run of a sidecar's command.
 trait Job: Send {
@@ -180,6 +108,10 @@ impl<D: BrowserDriver> Job for CommandJob<D> {
             "Change detected - running {}",
             self.settings.command.join(" ")
         ));
+        for (binary, error) in binaries::release(&self.project_root, &self.settings.binaries).await
+        {
+            self.log(&format!("{binary} stays in the command's way: {error}"));
+        }
         let started = Instant::now();
         let prefix = format!("[{}]", self.settings.name);
         let outcome = Invocation::new(program)
@@ -256,28 +188,6 @@ mod tests {
     use dev_hot::changes::watcher::{ChangeEvent, ChangeKind};
 
     use crate::launcher::sidecar::*;
-
-    #[test]
-    fn globs_match_within_and_across_segments() {
-        assert!(is_glob_match("companion/**/*.rs", "companion/src/main.rs"));
-        assert!(is_glob_match("companion/**/*.rs", "companion/main.rs"));
-        assert!(!is_glob_match("companion/*.rs", "companion/src/main.rs"));
-        assert!(is_glob_match("companion/src/?.rs", "companion/src/a.rs"));
-        assert!(!is_glob_match("companion/**/*.rs", "companion/src/main.ts"));
-        assert_eq!(watch_root("companion/**/*.rs"), "companion");
-        assert_eq!(watch_root("*.toml"), "");
-        assert_eq!(watch_root("companion/src"), "companion/src");
-    }
-
-    #[test]
-    fn a_plain_entry_takes_itself_and_what_is_below_it() {
-        let entries = ["companion".to_owned(), "native/**/*.cs".to_owned()];
-        assert!(is_watched(&entries, "companion"));
-        assert!(is_watched(&entries, "companion/src/main.rs"));
-        assert!(!is_watched(&entries, "companion-docs/readme.md"));
-        assert!(is_watched(&entries, "native/host/program.cs"));
-        assert!(!is_watched(&entries, "native/host/program.json"));
-    }
 
     /// Counts its runs, each held until the test lets it finish.
     struct HeldJob {
