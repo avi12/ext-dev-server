@@ -18,6 +18,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::join_all;
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -225,23 +226,32 @@ impl CdpClient {
                 return Ok(current.and_then(|running| read(running.state)));
             }
         }
-        let pages = targets
+        // Every matching tab is asked at once, and the first to answer settles it
+        let mut asking: FuturesUnordered<_> = targets
             .iter()
             .filter(|target| target.kind.is_frame_host() && loaded.is_matching(&target.url))
-            .filter_map(CdpTarget::debugger_url);
-        for url in pages {
-            let mut session = Session::open(url).await?;
-            let state = session
-                .loaded_state(&self.extension_name, origin, &probe)
-                .await;
-            session.close().await;
-            match state {
+            .filter_map(CdpTarget::debugger_url)
+            .map(|url| self.state_told_by(url, origin, &probe))
+            .collect();
+        while let Some(told) = asking.next().await {
+            match told {
                 Ok(Some(state)) => return Ok(read(state)),
                 Ok(None) => {}
                 Err(error) => tracing::debug!("an open tab did not tell its manifest: {error}"),
             }
         }
         Ok(None)
+    }
+
+    /// What the tab at `url` tells of the extension served from `origin`, through its content
+    /// script's world.
+    async fn state_told_by(&self, url: &str, origin: &str, probe: &str) -> Result<Option<Value>> {
+        let mut session = Session::open(url).await?;
+        let state = session
+            .loaded_state(&self.extension_name, origin, probe)
+            .await;
+        session.close().await;
+        state
     }
 
     /// Hands the open tabs `loaded` as a swap, and whatever starts from now on, in a browser that
