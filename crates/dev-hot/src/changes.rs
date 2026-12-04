@@ -2,6 +2,11 @@
 
 pub mod watcher;
 
+/// Chromium writes this folder into an unpacked extension as it loads it (indexed rulesets, content
+/// hashes). No extension may ship a name starting with `_` beyond `_locales`, so what changes there
+/// is never a change of the extension.
+pub const BROWSER_METADATA_FOLDER: &str = "_metadata";
+
 /// The mode of every development build, which names part of its dotenv cascade.
 pub const DEVELOPMENT_MODE: &str = "development";
 

@@ -2,6 +2,7 @@
 
 use std::path::{Component, Path};
 
+use crate::changes::BROWSER_METADATA_FOLDER;
 use crate::types::RelPath;
 
 /// Resolves `.` and `..` lexically, without touching the file system.
@@ -65,9 +66,24 @@ pub fn relativize(root: &Path, watches: &[RelPath], event_path: &Path) -> Option
     None
 }
 
+/// Whether the browser wrote it, into the extension folder it loaded.
+pub(super) fn is_browser_written(path: &RelPath) -> bool {
+    path.as_str()
+        .split('/')
+        .any(|part| part == BROWSER_METADATA_FOLDER)
+}
+
 #[cfg(test)]
 mod tests {
     use crate::changes::watcher::paths::*;
+
+    #[test]
+    fn the_browsers_own_folder_is_not_a_change() {
+        let indexed = RelPath::new("ext/_metadata/generated_indexed_rulesets/_ruleset1");
+        let messages = RelPath::new("ext/_locales/en/messages.json");
+        assert!(is_browser_written(&indexed));
+        assert!(!is_browser_written(&messages));
+    }
 
     #[test]
     fn relativize_handles_directories_and_files() {

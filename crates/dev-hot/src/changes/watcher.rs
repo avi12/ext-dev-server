@@ -28,6 +28,7 @@ mod paths;
 
 pub use debounce::Debouncer;
 use debounce::{run_loop, LoopTiming};
+use paths::is_browser_written;
 pub use paths::relativize;
 
 /// Capacity of the batch channel.
@@ -115,7 +116,8 @@ fn event_handler(
             .paths
             .iter()
             .filter(|path| !path.is_dir())
-            .filter_map(|path| relativize(&root, &watches, path));
+            .filter_map(|path| relativize(&root, &watches, path))
+            .filter(|path| !is_browser_written(path));
         for path in changes {
             if sender.blocking_send(ChangeEvent { path, kind }).is_err() {
                 return;

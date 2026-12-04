@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use dev_hot::changes::BROWSER_METADATA_FOLDER;
 use rayon::prelude::*;
 use xxhash_rust::xxh3::xxh3_128;
 
@@ -28,7 +29,7 @@ pub(crate) fn relative_name(path: &Path, directory: &Path) -> String {
     relative.to_string_lossy().replace('\\', "/")
 }
 
-/// Every file under `directory`; a missing folder has none.
+/// Every file under `directory` but the browser's own; a missing folder has none.
 fn files_under(directory: &Path) -> Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     let mut pending = vec![directory.to_path_buf()];
@@ -41,6 +42,10 @@ fn files_under(directory: &Path) -> Result<Vec<PathBuf>> {
         for entry in entries {
             let entry = entry?;
             let is_folder = entry.file_type()?.is_dir();
+            let is_browser_written = is_folder && entry.file_name() == BROWSER_METADATA_FOLDER;
+            if is_browser_written {
+                continue;
+            }
             let list = if is_folder { &mut pending } else { &mut files };
             list.push(entry.path());
         }
