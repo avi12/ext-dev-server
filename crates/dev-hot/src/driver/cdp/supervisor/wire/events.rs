@@ -19,6 +19,7 @@ use crate::extension::refresh::PageRefresh;
 
 /// A document committed in a frame.
 const NAVIGATED_EVENT: &str = "Page.frameNavigated";
+const CONTENT_LOADED_EVENT: &str = "Page.domContentEventFired";
 const PAGE_TARGET: &str = "page";
 const FRAME_TARGET: &str = "iframe";
 const WORKER_TARGET: &str = "service_worker";
@@ -215,6 +216,7 @@ pub(in crate::driver::cdp::supervisor) fn on_event(
             session.unwrap_or_default(),
             serde_json::from_value(parameters)?,
         ),
+        CONTENT_LOADED_EVENT => styles::on_content_loaded(shared, session.unwrap_or_default()),
         STOPPED_EVENT => on_stopped(shared, &session.unwrap_or_default()),
         RESTARTED_EVENT => shared.notify(
             &session.unwrap_or_default(),

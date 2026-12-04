@@ -29,6 +29,18 @@ struct NavigatedFrame {
     url: String,
 }
 
+/// What `Page.getFrameTree` answers, its root frame alone.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RootTree {
+    frame_tree: Root,
+}
+
+#[derive(Deserialize)]
+struct Root {
+    frame: NavigatedFrame,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CreatedWorld {
@@ -80,13 +92,9 @@ async fn put(shared: &Shared, session: &str, frame: &str, expression: &str) -> R
         .map_err(Error::Protocol)
 }
 
-pub(in crate::driver::cdp::supervisor) fn on_navigated(
-    shared: &Arc<Shared>,
-    session: String,
-    navigated: FrameNavigated,
-) {
-    let frame = navigated.frame;
-    let expression = match statement(shared, &session, &frame) {
+/// Puts the swapped stylesheets in a document `frame` committed to.
+async fn restyle(shared: &Shared, session: &str, frame: &NavigatedFrame) {
+    let expression = match statement(shared, session, frame) {
         Ok(Some(expression)) => expression,
         Ok(None) => return,
         Err(error) => {
@@ -94,10 +102,33 @@ pub(in crate::driver::cdp::supervisor) fn on_navigated(
             return;
         }
     };
+    if let Err(error) = put(shared, session, &frame.id, &expression).await {
+        tracing::debug!("a new document keeps the loaded stylesheets: {error}");
+    }
+}
+
+pub(in crate::driver::cdp::supervisor) fn on_navigated(
+    shared: &Arc<Shared>,
+    session: String,
+    navigated: FrameNavigated,
+) {
+    let shared = Arc::clone(shared);
+    tokio::spawn(async move { restyle(&shared, &session, &navigated.frame).await });
+}
+
+/// A new tab can commit its first document before its page events are on, which only its load
+/// then tells of.
+pub(in crate::driver::cdp::supervisor) fn on_content_loaded(shared: &Arc<Shared>, session: String) {
+    if shared.state().swapped.is_none() {
+        return;
+    }
     let shared = Arc::clone(shared);
     tokio::spawn(async move {
-        if let Err(error) = put(&shared, &session, &frame.id, &expression).await {
-            tracing::debug!("a new document keeps the loaded stylesheets: {error}");
+        let reply = shared.call(&session, "Page.getFrameTree", json!({})).await;
+        let tree = reply.and_then(|reply| Ok(serde_json::from_value::<RootTree>(reply)?));
+        match tree {
+            Ok(RootTree { frame_tree }) => restyle(&shared, &session, &frame_tree.frame).await,
+            Err(error) => tracing::debug!("a new document's frame was not read: {error}"),
         }
     });
 }
