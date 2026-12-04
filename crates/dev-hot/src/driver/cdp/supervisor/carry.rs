@@ -5,6 +5,7 @@
 //! (`identities`).
 
 mod identities;
+mod offscreen;
 mod pages;
 
 use std::collections::HashMap;
@@ -13,6 +14,7 @@ use serde_json::{Map, Value};
 use tokio::time::sleep;
 
 pub(super) use self::identities::FrameIdentity;
+use self::offscreen::OffscreenDocument;
 use self::pages::OpenPages;
 use crate::continuity::state::{RuntimeState, SAVE_EXPRESSION, SETTLE_TIME};
 use crate::driver::cdp::supervisor::relay::{self, extension_pages};
@@ -47,6 +49,7 @@ pub(super) struct Carried {
     /// The statements that create the alarms, until the new background takes them.
     alarms: String,
     pages: OpenPages,
+    offscreen: Option<OffscreenDocument>,
 }
 
 impl Carried {
@@ -118,6 +121,12 @@ pub(super) async fn save(shared: &Shared, old: Option<String>) {
         tracing::warn!("the extension's open pages are not brought back: {error}");
         OpenPages::default()
     });
+    let offscreen = offscreen::describe(shared, &session)
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!("the offscreen document will not be made again: {error}");
+            None
+        });
     // Last, since it holds back the old background's message listeners
     let frames = if is_background {
         identities::learn(shared, &session).await
@@ -138,6 +147,7 @@ pub(super) async fn save(shared: &Shared, old: Option<String>) {
         runtime: runtime.filter(|runtime| !runtime.is_empty()),
         alarms: alarms.unwrap_or_default(),
         pages: open,
+        offscreen,
     };
 }
 
@@ -172,6 +182,11 @@ async fn restore_in_background(
     Ok(())
 }
 
+async fn make_offscreen(shared: &Shared, saved: &OffscreenDocument) -> Result<()> {
+    let worker = relay::worker(shared).await?;
+    offscreen::make(shared, &worker, saved).await
+}
+
 /// Puts what [`save`] kept into the reloaded extension, once.
 pub(super) async fn restore(shared: &Shared) {
     let (carried, has_background) = {
@@ -187,11 +202,17 @@ pub(super) async fn restore(shared: &Shared) {
         runtime,
         alarms: _,
         pages,
+        offscreen,
     } = carried;
     if has_background {
         let restored = restore_in_background(shared, fallback_session, runtime).await;
         if let Err(error) = restored {
             tracing::warn!("the runtime state was not put back: {error}");
+        }
+        if let Some(saved) = offscreen {
+            if let Err(error) = make_offscreen(shared, &saved).await {
+                tracing::warn!("the offscreen document was not made again: {error}");
+            }
         }
     }
     if let Err(error) = pages::reopen(shared, &pages, has_background).await {

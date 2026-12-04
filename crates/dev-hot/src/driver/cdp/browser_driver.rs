@@ -158,7 +158,6 @@ impl BrowserDriver for CdpClient {
         let new_tabs = self.overridden_new_tabs(loaded).await;
         let jobs = self.save_jobs().await;
         self.ask_supervisor(Command::Carry).await;
-        let offscreen = self.save_offscreen(loaded).await;
         // Told first: the new worker attaches before the reload is over, maybe under a new name
         let incoming = Arc::new(loaded.clone());
         self.tell(Command::Reloading(Arc::clone(&incoming)));
@@ -173,7 +172,6 @@ impl BrowserDriver for CdpClient {
                 self.reopen_new_tabs(&new_tabs).await;
                 // The state first, which the jobs may rely on
                 self.ask_supervisor(Command::Restore).await;
-                self.restore_offscreen(offscreen).await;
                 self.restart_jobs(jobs).await;
                 return Ok(0);
             }
